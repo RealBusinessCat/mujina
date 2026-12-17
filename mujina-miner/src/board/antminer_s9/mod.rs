@@ -257,6 +257,8 @@ fn check_abort(abort: &AtomicBool) -> Result<()> {
 struct ChainState {
     chain: u8,
     chips: usize,
+    /// Initial baud divisor, re-applied whenever the core is re-enabled.
+    baud_divisor: u32,
     pic_version: u8,
     power: PowerGuard<PicI2c>,
     reset: Gpio,
@@ -275,6 +277,10 @@ impl ChainState {
         sleep_or_abort(INIT_DELAY * 2, abort)?;
         self.reset.set(true)?;
         self.io.enable();
+        // Disabling the core hard-resets its buffers. Restore the baud
+        // divisor and clear the FIFOs in case anything else was reset.
+        self.io.set_baud_divisor(self.baud_divisor);
+        self.io.reset_fifos();
         sleep_or_abort(INIT_DELAY, abort)?;
         let stale = self.io.flush_responses()?;
         if stale > 0 {
@@ -317,22 +323,19 @@ fn bring_up_chain(
         bail!("no s9io core answered (version {version}, build id {build_id:#010x})");
     }
     info!(chain, version = %version, build_id, "s9io IP core found.");
-    if (version.major, version.minor) != (0, 2) {
+    if !version.is_known_register_map() {
         warn!(
             chain,
             version = %version,
-            "s9io version differs from the 0.2 reference register map."
+            "s9io version is not a known register map (0.2 or 1.0)."
         );
     }
     io.reset_fifos();
-    let (divisor, baud) = bm1387::uart_divisor(
-        INIT_BAUD_RATE,
-        s9io::IP_CORE_CLK_HZ,
-        s9io::IP_CORE_BASE_BAUD_DIV,
-    )?;
+    let base_div = version.base_baud_div();
+    let (divisor, baud) = bm1387::uart_divisor(INIT_BAUD_RATE, s9io::IP_CORE_CLK_HZ, base_div)?;
     io.set_baud_divisor(divisor);
     io.set_midstate_count_log2(0);
-    info!(chain, baud, divisor, "IP core baud rate set.");
+    info!(chain, baud, divisor, base_div, "IP core baud rate set.");
 
     // Hold the chips in reset until the supply is up.
     let reset = Gpio::output(gpio::reset_gpio(chain)?, false)?;
@@ -354,6 +357,7 @@ fn bring_up_chain(
     let mut state = ChainState {
         chain,
         chips: 0,
+        baud_divisor: divisor,
         pic_version,
         power,
         reset,
@@ -364,6 +368,14 @@ fn bring_up_chain(
     for attempt in 0..=config.enum_retries {
         let last = attempt == config.enum_retries;
         state.reset_and_power_cycle(abort)?;
+        debug!(
+            chain,
+            ctrl = %format!("{:#010x}", state.io.ctrl()),
+            baud = %format!("{:#010x}", state.io.baud_divisor()),
+            cmd_stat = %format!("{:#010x}", state.io.cmd_stat()),
+            err_cnt = state.io.crc_errors(),
+            "s9io registers before enumeration."
+        );
         info!(chain, attempt = attempt + 1, "Enumerating chips.");
         match chain::detect_chips(&mut state.io, CMD_TIMEOUT) {
             Ok(chips) if chips.len() >= EXPECTED_CHIPS_ON_CHAIN || last => {
