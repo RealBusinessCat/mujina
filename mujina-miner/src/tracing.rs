@@ -172,7 +172,14 @@ mod journald {
             return false;
         }
 
-        stat.st_dev == expected_dev && stat.st_ino == expected_ino
+        // st_dev and st_ino are 32-bit on some 32-bit targets (for
+        // example glibc armv7 without 64-bit file offsets), so widen
+        // them before comparing with the 64-bit JOURNAL_STREAM values.
+        // The casts are no-ops where the fields are already 64-bit.
+        #[allow(clippy::unnecessary_cast)]
+        let same_device =
+            (stat.st_dev as u64) == expected_dev && (stat.st_ino as u64) == expected_ino;
+        same_device
     }
 }
 
