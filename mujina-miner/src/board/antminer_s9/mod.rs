@@ -225,6 +225,10 @@ impl S9Config {
 const CMD_TIMEOUT: Duration = Duration::from_millis(100);
 /// Delay between CHAIN_INACTIVE repeats.
 const INACTIVE_DELAY: Duration = Duration::from_millis(100);
+/// Settle time after each SET_ADDRESS.
+const SET_ADDRESS_DELAY: Duration = Duration::from_millis(2);
+/// Settle time between the last SET_ADDRESS and the verification read.
+const POST_ADDRESS_DELAY: Duration = Duration::from_millis(50);
 /// Base delay quantum during hashboard reset.
 const INIT_DELAY: Duration = Duration::from_secs(1);
 /// Delay between enumeration attempts.
@@ -408,8 +412,47 @@ fn bring_up_chain(
         "BM1387 chips detected."
     );
 
-    chain::assign_addresses(&mut state.io, found.len(), INACTIVE_DELAY)?;
-    let verified = chain::verify_addresses(&mut state.io, found.len(), CMD_TIMEOUT)?;
+    chain::assign_addresses(
+        &mut state.io,
+        found.len(),
+        INACTIVE_DELAY,
+        SET_ADDRESS_DELAY,
+    )?;
+    sleep_or_abort(POST_ADDRESS_DELAY, abort)?;
+    debug!(
+        chain,
+        cmd_stat = %format!("{:#010x}", state.io.cmd_stat()),
+        err_cnt = state.io.crc_errors(),
+        "s9io registers after addressing."
+    );
+    let verified = match chain::verify_addresses(&mut state.io, found.len(), CMD_TIMEOUT) {
+        Ok(verified) => verified,
+        Err(e) => {
+            // Diagnostic: did chip 0 take its address?
+            match chain::query_chip0_address(&mut state.io, CMD_TIMEOUT) {
+                Ok(replies) => debug!(
+                    chain,
+                    responses = replies.len(),
+                    values = %replies
+                        .iter()
+                        .map(|r| format!("{:#010x}", r.value))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    cmd_stat = %format!("{:#010x}", state.io.cmd_stat()),
+                    err_cnt = state.io.crc_errors(),
+                    "Unicast CHIP_ADDRESS query to chip 0 after failed verification."
+                ),
+                Err(qe) => debug!(
+                    chain,
+                    error = %qe,
+                    cmd_stat = %format!("{:#010x}", state.io.cmd_stat()),
+                    err_cnt = state.io.crc_errors(),
+                    "Unicast CHIP_ADDRESS query to chip 0 failed."
+                ),
+            }
+            return Err(e);
+        }
+    };
     let last_addr = verified.last().map(|c| c.address).unwrap_or(0);
     info!(
         chain,
