@@ -44,6 +44,11 @@ starting point:
   board
 - Broader support for commercial mining machines
 
+**Experimental**
+
+- **[Antminer S9](docs/antminer-s9.md)** (BM1387 hashboards on the S9
+  control board): bring-up, hashing, and fan and thermal control.
+
 APIs are still moving and parts of the docs lag the code.
 
 ## Quick Start

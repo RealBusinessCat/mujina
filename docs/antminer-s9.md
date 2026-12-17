@@ -1,46 +1,223 @@
 # Antminer S9 (experimental)
 
 Mujina can drive the hashboards of an Antminer S9 from its own control
-board (Xilinx Zynq-7010, 32-bit ARMv7). Support is at an early stage:
-the daemon finds the plugged hashboards, brings them up at conservative
-settings (8.60 V, 250 MHz), and hashes jobs from a pool or the built-in
-dummy job source. Every nonce is checked in software before it is
-reported as a share.
+board (Xilinx Zynq-7010, 32-bit ARMv7). Support is experimental: it has
+hashed on one hashboard at the default settings, and it has not yet been
+run for long periods or on all three boards at once.
+
+With no configuration beyond `MUJINA_S9_ENABLE=1`, the daemon finds the
+plugged hashboards, brings them up at conservative settings (8.60 V,
+250 MHz), controls the fans from the board temperatures, and hashes jobs
+from a pool or from the built-in dummy job source. Every nonce is checked
+in software before it is reported as a share.
+
+## Contents
+
+- [Requirements](#requirements)
+- [Quick test from /tmp (non-destructive)](#quick-test-from-tmp-non-destructive)
+- [Persistent install](#persistent-install)
+- [Configuration reference](#configuration-reference)
+- [Safety behavior](#safety-behavior)
+- [Building from source](#building-from-source)
+- [Bring-up sequence](#bring-up-sequence)
+- [Hardware interfaces](#hardware-interfaces)
+- [Troubleshooting](#troubleshooting)
 
 ## Requirements
 
+- An Antminer S9, S9i or S9j control board (the S9i and S9j use the same
+  control board and BM1387 hashboards).
 - A Linux image on the control board that loads an s9io FPGA bitstream
   and exposes its register windows as UIO devices named
   `chainN-common`, `chainN-cmd-rx`, `chainN-work-rx`, `chainN-work-tx`
   and `fan-control`, plus `/dev/i2c-0` and the sysfs GPIO interface.
-  Braiins OS provides all of these.
-- A static ARMv7 musl build of `mujina-minerd`:
+  Braiins OS (OpenWrt based) provides all of these. Check with:
 
   ```sh
-  cargo build --release --target armv7-unknown-linux-musleabihf --bin mujina-minerd
+  ls /sys/class/uio/
+  grep -H . /sys/class/uio/uio*/name
   ```
 
-  This needs an `armv7l-linux-musleabihf` cross toolchain for the C
-  parts of the dependency tree, for example:
+- Root access over SSH, and a way to copy files to the miner (`scp`).
+- A static ARMv7 musl build of `mujina-minerd` (see
+  [Building from source](#building-from-source)). Being static, it runs
+  without installing libraries on the miner.
 
-  ```sh
-  export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=armv7l-linux-musleabihf-gcc
-  export CC_armv7_unknown_linux_musleabihf=armv7l-linux-musleabihf-gcc
-  ```
+Stop any other miner process that uses the FPGA, the fans, or the PICs
+before starting Mujina, and stay with the machine during first power-up.
 
-## Hardware interfaces
+## Quick test from /tmp (non-destructive)
 
-| Function             | Interface                                            |
-|----------------------|------------------------------------------------------|
-| Chip commands, work  | s9io core per connector JN, UIO `chainN-*` windows    |
-| Fans                 | `fan-control` UIO window: RPS x4 at 0x00, PWM at 0x10 |
-| Hashboard voltage    | PIC16F1704 on `/dev/i2c-0`, address 0x50 + N - 1       |
-| Hashboard reset      | sysfs GPIO 888 + N - 1 (low = reset)                 |
-| Hashboard present    | sysfs GPIO 897 + N - 1 (high = present)              |
+`/tmp` is a RAM disk: nothing installed this way survives a reboot, and
+the existing miner stays installed.
 
-The S9 uses connectors J6, J7 and J8. Register maps and protocol details
-follow Braiins' GPL-3.0-or-later open-source S9 work (the
-`zynq-io-am1-s9` FPGA design and the `bosminer-am1-s9` driver).
+1. Copy the binary to the miner:
+
+   ```sh
+   scp mujina-minerd root@<miner>:/tmp/
+   ssh root@<miner>
+   chmod +x /tmp/mujina-minerd
+   ```
+
+2. Stop the running miner so it does not fight over the FPGA, fans and
+   voltage controllers:
+
+   ```sh
+   /etc/init.d/bosminer stop      # Braiins OS
+   ```
+
+3. Start Mujina with the dummy job source. It hashes real work (a known
+   block), but submits nothing to any pool:
+
+   ```sh
+   cd /tmp
+   MUJINA_S9_ENABLE=1 MUJINA_USB_DISABLE=1 RUST_LOG=info ./mujina-minerd
+   ```
+
+   Within a few seconds the log should show, for each plugged board:
+
+   - `Hashboard present.`
+   - `Chip addresses assigned and verified.` with `chips=63`
+   - `Chip PLLs set.` with `mhz=250.00`
+   - `All chips answer at the new baud rate; ticket mask set.`
+   - `Temperature sensor found.`
+   - `Hashing started.`
+   - every 30 s, `Chain status.` with `hashrate`, `valid_nonces`,
+     `hw_errors`, `duplicates` and the temperatures
+   - every 10 s, `Board status.` with fan RPM, PWM, `hottest_c` and
+     `ths`
+
+4. In a second SSH session, check the API (it listens on
+   `127.0.0.1:7785` by default):
+
+   ```sh
+   curl -s http://127.0.0.1:7785/api/v0/health
+   curl -s http://127.0.0.1:7785/api/v0/miner
+   ```
+
+5. Stop it with Ctrl-C (or `kill -TERM <pid>`). The log ends with
+   `Antminer S9 shut down: hashboards off, fans at fail-safe speed.`
+
+6. Try a pool:
+
+   ```sh
+   MUJINA_S9_ENABLE=1 MUJINA_USB_DISABLE=1 RUST_LOG=info \
+     MUJINA_POOL_URL=stratum+tcp://pool.example.com:3333 MUJINA_POOL_USER=<worker> \
+     MUJINA_POOL_PASS=x ./mujina-minerd
+   ```
+
+7. Go back to the previous miner: stop Mujina, then
+
+   ```sh
+   /etc/init.d/bosminer start
+   ```
+
+   or simply reboot.
+
+## Persistent install
+
+Example files are in [`contrib/antminer-s9/`](../contrib/antminer-s9/):
+an OpenWrt/BusyBox init script and an environment file.
+
+```sh
+scp mujina-minerd root@<miner>:/usr/local/bin/mujina-minerd
+scp contrib/antminer-s9/mujina-minerd.init root@<miner>:/etc/init.d/mujina-minerd
+scp contrib/antminer-s9/mujina-minerd.env.example root@<miner>:/etc/mujina-minerd.env
+ssh root@<miner>
+chmod 755 /usr/local/bin/mujina-minerd /etc/init.d/mujina-minerd
+chmod 600 /etc/mujina-minerd.env
+vi /etc/mujina-minerd.env        # pool URL and worker, optional tuning
+
+/etc/init.d/bosminer stop
+/etc/init.d/bosminer disable     # so it does not start again at boot
+/etc/init.d/mujina-minerd start
+logread -f | grep mujina
+```
+
+To start at boot: `/etc/init.d/mujina-minerd enable`.
+
+`stop` and `restart` send SIGTERM and wait up to 20 s, so the daemon
+turns the hashboards off and leaves the fans at full speed before it
+exits. The init script does not stop `bosminer` by itself; set
+`MUJINA_STOP_BOSMINER=1` in the environment file to have `start` stop it.
+
+To go back to Braiins OS mining:
+
+```sh
+/etc/init.d/mujina-minerd stop
+/etc/init.d/mujina-minerd disable
+/etc/init.d/bosminer enable
+/etc/init.d/bosminer start
+```
+
+## Configuration reference
+
+Everything is set through environment variables. Unsafe or malformed
+values stop startup with an error instead of being clamped.
+
+| Variable | Default | Allowed | Meaning |
+|----------|---------|---------|---------|
+| `MUJINA_S9_ENABLE` | unset (off) | `1` | Drive the S9 hashboards. |
+| `MUJINA_S9_CHAINS` | auto-detect J6, J7, J8 | connectors 1-8, comma separated | Limit which connectors are used. Without it, plugged boards are found by their plug-detect pins. |
+| `MUJINA_S9_VOLTAGE_MV` | `8600` | 8000-9200 | Hashboard supply in millivolts. |
+| `MUJINA_S9_VOLTAGE` | `8.6` | 8.0-9.2 | Same in volts; set only one of the two. |
+| `MUJINA_S9_FREQ_MHZ` | `250` | 100-650 | BM1387 chip frequency. Raise it only together with voltage and with good cooling. |
+| `MUJINA_S9_MIDSTATES` | `4` | 1, 2, 4 | Midstates per work. 4 enables AsicBoost and needs version rolling (dummy jobs and most pools allow it); use 1 otherwise. |
+| `MUJINA_S9_CHIP_DIFFICULTY` | `64` | power of two | Difficulty at which chips report nonces. Higher means fewer, coarser hashrate samples. |
+| `MUJINA_S9_TARGET_TEMP_C` | `65` | 50-70 | Closed-loop fan target for the hottest board temperature. |
+| `MUJINA_S9_FAN_SPEED` | unset (closed loop) | 50-100 | Fixed fan duty in percent; disables closed-loop control. Cutoffs stay active. |
+| `MUJINA_S9_MIN_FANS` | `2` | 1-4 | Fans that must report RPM before boards are powered and while they run. |
+| `MUJINA_S9_PROBE_ONLY` | `0` | `0`, `1` | `1`: only enumerate the chips, hold them for `MUJINA_S9_PROBE_HOLD_SECS`, then power off. A hardware check without hashing. |
+| `MUJINA_S9_PROBE_HOLD_SECS` | `10` | 0-600 | Probe mode only: how long probed boards stay powered. |
+| `MUJINA_S9_ENUM_RETRIES` | `3` | 0-6 | Extra enumeration attempts when fewer than 63 chips answer. |
+| `MUJINA_S9_I2C_BUS` | `/dev/i2c-0` | path | I2C bus of the hashboard voltage controllers. |
+| `MUJINA_POOL_URL` | unset (dummy jobs) | Stratum v1 URL | Pool to mine for. |
+| `MUJINA_POOL_USER`, `MUJINA_POOL_PASS` | `mujina-testing`, `x` | strings | Pool credentials. |
+| `MUJINA_USB_DISABLE` | unset | any value | Skip USB board discovery; set it on the S9. |
+| `MUJINA_API_LISTEN` | `127.0.0.1:7785` | address | REST API listen address. |
+| `RUST_LOG` | `info` | log filter | `debug` adds per-nonce and register details. |
+
+`mujina-minerd --help` lists the same variables.
+
+## Safety behavior
+
+- **Auto-detection.** Plugged hashboards are found by the plug-detect
+  pins on J6, J7 and J8. A connector without a board is skipped.
+- **Fans first.** Fans run at 70 % before any board is powered, and no
+  board is powered unless `MUJINA_S9_MIN_FANS` fans report RPM.
+- **Closed-loop fans.** While hashing, fan duty follows the hottest board
+  temperature with a PI loop toward 65 °C (`MUJINA_S9_TARGET_TEMP_C`),
+  and never drops below 50 % while boards are powered.
+- **Thermal cutoff.** Each board's temperature sensor (behind chip 61 or
+  62) is read every 2 s. A die at 85 °C or above, a board at 75 °C or
+  above, or five failed reads in a row stop every board, turn off their
+  DC-DC converters, and set the fans to 100 %.
+- **No sensor, no hashing.** A board whose sensor cannot be found or read
+  at startup is not hashed.
+- **Fan loss.** If fewer than `MUJINA_S9_MIN_FANS` fans spin for about
+  6 s while boards are powered, every board stops.
+- **Clean shutdown.** On SIGINT/SIGTERM, on bring-up errors and on drop,
+  hashboards are powered off. If the process dies without cleanup, each
+  voltage controller cuts power about 10 s after its last heartbeat.
+- **Fail-safe fans.** On exit the fans are left at 100 %.
+- **Limits.** Voltage is limited to 8.0-9.2 V and frequency to
+  100-650 MHz. A voltage controller with unknown firmware is left
+  unpowered and is never reflashed.
+
+## Building from source
+
+On a Linux build host with Rust and an `armv7l-linux-musleabihf` cross
+toolchain (for the C parts of the dependency tree):
+
+```sh
+rustup target add armv7-unknown-linux-musleabihf
+export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=armv7l-linux-musleabihf-gcc
+export CC_armv7_unknown_linux_musleabihf=armv7l-linux-musleabihf-gcc
+cargo build --release --locked --target armv7-unknown-linux-musleabihf --bin mujina-minerd
+```
+
+The binary is `target/armv7-unknown-linux-musleabihf/release/mujina-minerd`.
+Check it with `file`: it should say `ELF 32-bit ... ARM ... statically linked`.
 
 ## Bring-up sequence
 
@@ -65,30 +242,38 @@ follow Braiins' GPL-3.0-or-later open-source S9 work (the
    NCT218 or TMP42x). A board without a working sensor is not hashed.
 9. Start one hash thread per board.
 
-## Safety
+## Hardware interfaces
 
-- No hashboard is powered unless `MUJINA_S9_MIN_FANS` fans spin; if fewer
-  spin for about 6 s while boards are powered, every chain stops.
-- While hashing, the fan duty follows the hottest board temperature (PI
-  loop toward 65 °C) and never drops below 50 %.
-- Each hash thread reads its sensor every 2 s. A die at 85 °C, a PCB at
-  75 °C, or five failed reads in a row stop every chain, disable their
-  DC-DC converters, and set the fans to 100 %.
-- Every powered board is supervised: on shutdown (SIGINT/SIGTERM), on
-  any bring-up error, and on drop, the DC-DC converter is disabled. If the
-  process dies without cleanup, the PIC cuts power about 10 s after the
-  last heartbeat.
-- On exit the fans are left at 100 %.
-- Voltage is limited to 8.0-9.2 V and frequency to 100-650 MHz. A PIC
-  with unknown firmware is left unpowered; the PIC is never reflashed.
+| Function             | Interface                                            |
+|----------------------|------------------------------------------------------|
+| Chip commands, work  | s9io core per connector JN, UIO `chainN-*` windows    |
+| Fans                 | `fan-control` UIO window: RPS x4 at 0x00, PWM at 0x10 |
+| Hashboard voltage    | PIC16F1704 on `/dev/i2c-0`, address 0x50 + N - 1       |
+| Hashboard reset      | sysfs GPIO 888 + N - 1 (low = reset)                 |
+| Hashboard present    | sysfs GPIO 897 + N - 1 (high = present)              |
 
-Stop any other miner process that uses the FPGA, the fans, or the PICs
-before starting Mujina, and stay with the machine during first power-up.
+The S9 uses connectors J6, J7 and J8. Register maps and protocol details
+follow Braiins' GPL-3.0-or-later open-source S9 work (the
+`zynq-io-am1-s9` FPGA design and the `bosminer-am1-s9` driver).
 
-## Configuration
+## Troubleshooting
 
-```sh
-MUJINA_S9_ENABLE=1 MUJINA_USB_DISABLE=1 ./mujina-minerd
-```
-
-See `mujina-minerd --help` for every `MUJINA_S9_*` variable.
+| Message or symptom | Cause and fix |
+|--------------------|---------------|
+| The daemon starts but never mentions the S9. | `MUJINA_S9_ENABLE=1` is not set. |
+| `no hashboard came up` | No board detected, or bring-up failed on every board. Check the ribbon cables and the `Chain bring-up failed` lines above. |
+| `No hashboard on this connector.` | Normal for an empty connector. |
+| `only N fan(s) report RPM` | Fans not spinning or not connected. Fix the fans, or lower `MUJINA_S9_MIN_FANS` if fewer fans are fitted. |
+| `no s9io core answered` | The FPGA bitstream is not loaded or the UIO names differ. Check `/sys/class/uio/`. |
+| `PIC firmware version ... is not the verified` | Unsupported voltage controller firmware; the board is left unpowered. |
+| I2C errors from the voltage controller | Another miner still uses `/dev/i2c-0`. Stop it. |
+| Fewer than 63 chips answer enumeration | Reseat the ribbon cable; check the board's power. `MUJINA_S9_ENUM_RETRIES` adds attempts. |
+| `after switching to 1562500 baud only N of 63 chips answered` | Communication broke at the higher baud rate. Note the CRC error count in the message. |
+| `no temperature sensor answered` | The board is not hashed without thermal protection. Probe mode still works for a hardware check. |
+| `version-rolling bits` | The pool does not allow enough version rolling for 4 midstates. Set `MUJINA_S9_MIDSTATES=1`. |
+| `CHAIN SHUT DOWN` / `Chain fault` | A thermal, sensor or work FIFO fault. Check airflow and temperatures; boards stay off until restart. |
+| `Fan failure: stopping all chains.` | Fans stopped reporting RPM. Check fans. |
+| `hw_errors` rising | Nonces that fail software verification: unstable chips, often frequency too high for the voltage, or heat. Lower `MUJINA_S9_FREQ_MHZ`. |
+| `duplicates` rising | Nonces the chips reported again for the same work. They are dropped and are not hardware errors. |
+| `Chain responses dropped for bad CRC.` | Signal integrity problem on the chain. |
+| Hashrate reads 0 right after start | Normal until the first nonces are verified. |
