@@ -168,53 +168,94 @@ const GROUPS: &[EnvGroup] = &[
             EnvVar {
                 name: "MUJINA_S9_ENABLE",
                 summary: "Set to 1 to drive the S9 hashboards through the s9io \
-                          FPGA cores (UIO), the PIC voltage controllers and the \
-                          fan controller. Only chain enumeration (probe mode) \
-                          is implemented so far.",
+                          FPGA cores (UIO), the PIC voltage controllers and \
+                          the fan controller. Plugged boards are found \
+                          automatically and hash at conservative defaults.",
                 default: Some("unset disables S9 support"),
                 example: Some("1"),
             },
             EnvVar {
                 name: "MUJINA_S9_CHAINS",
-                summary: "Comma-separated hashboard connectors to bring up. \
-                          Connectors without a board are skipped.",
-                default: Some("6,7,8"),
+                summary: "Comma-separated hashboard connectors to use instead \
+                          of auto-detection. Connectors without a board are \
+                          skipped with a warning.",
+                default: Some("auto-detect 6,7,8"),
                 example: Some("7"),
             },
             EnvVar {
+                name: "MUJINA_S9_TARGET_TEMP_C",
+                summary: "Closed-loop fan control target for the hottest chain \
+                          temperature in °C (50-70). Fans never drop below 50% \
+                          while boards are powered.",
+                default: Some("65"),
+                example: None,
+            },
+            EnvVar {
                 name: "MUJINA_S9_FAN_SPEED",
-                summary: "Fan duty cycle in percent (50-100), set before any \
-                          hashboard is powered. Fans go to 100% on exit.",
-                default: Some("70"),
+                summary: "Fixed fan duty cycle in percent (50-100); turns \
+                          closed-loop fan control off. The thermal cutoff \
+                          stays on, and fans go to 100% on exit.",
+                default: Some("unset (closed loop)"),
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_S9_VOLTAGE_MV",
+                summary: "Hashboard supply voltage in millivolts (8000-9200).",
+                default: Some("8600"),
                 example: None,
             },
             EnvVar {
                 name: "MUJINA_S9_VOLTAGE",
-                summary: "Hashboard supply voltage in volts while enumerating \
-                          (8.0-9.2).",
+                summary: "Hashboard supply voltage in volts (8.0-9.2); older \
+                          spelling of MUJINA_S9_VOLTAGE_MV. Set only one.",
                 default: Some("8.6"),
                 example: None,
             },
             EnvVar {
+                name: "MUJINA_S9_FREQ_MHZ",
+                summary: "BM1387 chip frequency in MHz (100-650). Raise it \
+                          only together with the voltage and with good \
+                          cooling.",
+                default: Some("250"),
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_S9_MIDSTATES",
+                summary: "Midstates per work (1, 2 or 4). 4 enables AsicBoost \
+                          and needs a pool that allows version rolling; use 1 \
+                          otherwise.",
+                default: Some("4"),
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_S9_CHIP_DIFFICULTY",
+                summary: "Difficulty at which the chips report nonces, a power \
+                          of two (1-65536). Higher means fewer, coarser \
+                          hashrate samples.",
+                default: Some("64"),
+                example: None,
+            },
+            EnvVar {
                 name: "MUJINA_S9_PROBE_ONLY",
-                summary: "Enumerate the chips and hold them idle without \
-                          hashing. Must stay enabled until hashing support \
-                          lands.",
-                default: Some("1"),
+                summary: "Set to 1 to only enumerate the chips and hold them \
+                          idle without hashing (hardware check).",
+                default: Some("0"),
                 example: None,
             },
             EnvVar {
                 name: "MUJINA_S9_PROBE_HOLD_SECS",
-                summary: "Seconds to keep probed hashboards powered (with \
-                          heartbeat) before turning their DC-DC converters \
-                          off; the daemon keeps running until stopped (0-600).",
+                summary: "Probe mode only: seconds to keep probed hashboards \
+                          powered (with heartbeat) before turning their DC-DC \
+                          converters off; the daemon keeps running until \
+                          stopped (0-600).",
                 default: Some("10"),
                 example: None,
             },
             EnvVar {
                 name: "MUJINA_S9_MIN_FANS",
                 summary: "Fans that must report RPM before hashboards are \
-                          powered (0-4).",
+                          powered and while they run (1-4). Losing fans stops \
+                          every chain.",
                 default: Some("2"),
                 example: None,
             },

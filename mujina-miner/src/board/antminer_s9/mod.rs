@@ -8,24 +8,48 @@
 //!
 //! - an s9io FPGA core reached through `chainN-*` UIO windows ([`s9io`]),
 //! - a PIC voltage controller on `/dev/i2c-0` at 0x50 + N - 1 ([`pic`]),
-//! - a reset GPIO and a plug-detect GPIO ([`gpio`]).
+//! - a reset GPIO and a plug-detect GPIO ([`gpio`]),
+//! - a temperature sensor behind the I2C master of one of its last BM1387
+//!   chips ([`sensor`]).
 //!
 //! The fans are driven by the `fan-control` UIO window ([`fan`]).
 //!
-//! This stage brings chains up far enough to enumerate their BM1387 chips
-//! and then holds them idle (probe mode). Work dispatch comes later.
+//! # Bring-up
+//!
+//! With no settings at all the board finds the plugged hashboards itself
+//! (plug-detect GPIOs on J6, J7 and J8), and for each one:
+//!
+//! 1. checks the s9io core, the PIC firmware and the fans,
+//! 2. powers the board at a conservative 8.60 V and enumerates and
+//!    addresses its 63 BM1387 chips (Week 2 probe),
+//! 3. sets the chip PLLs (250 MHz by default), switches the chips and the
+//!    FPGA from 115,740 to 1,562,500 baud and checks every chip still
+//!    answers,
+//! 4. sets the ticket mask (chip share difficulty), the FPGA work timer and
+//!    the midstate count, and sends one "open core" job per core,
+//! 5. finds the temperature sensor and refuses to hash without one,
+//!
+//! and then hands the chain to a [`thread::S9HashThread`], which the
+//! scheduler feeds with jobs (from a pool, or the dummy job source).
+//! Setting `MUJINA_S9_PROBE_ONLY=1` stops after step 2, as in Week 2.
 //!
 //! # Safety
 //!
 //! - Fans are set before any hashboard is powered, and power-up is refused
-//!   unless enough fans report a tachometer reading.
+//!   unless enough fans report a tachometer reading. While hashing, the fan
+//!   duty follows the hottest chain temperature (PI loop toward
+//!   [`thermal::DEFAULT_TARGET_C`]) and never drops below
+//!   [`MIN_FAN_SPEED`]; losing fans stops all chains.
+//! - Each hash loop reads its temperature sensor every few seconds and
+//!   trips (stops work, DC-DC off, fans 100 %) at 85 °C die, 75 °C PCB, or
+//!   after five failed reads in a row; one trip stops every chain.
 //! - Each powered hashboard is owned by a [`power::PowerGuard`] that keeps
 //!   the PIC heartbeat going and disables the DC-DC converter on shutdown,
 //!   on error, and on drop. SIGINT/SIGTERM during bring-up aborts it.
 //! - Dropping the fan controller leaves the fans at 100 %.
-//! - Voltages are limited to 8.0-9.2 V and the PIC firmware version must
-//!   match the one the protocol was verified against; the PIC is never
-//!   reflashed.
+//! - Voltages are limited to 8.0-9.2 V, frequencies to 100-650 MHz, and the
+//!   PIC firmware version must match the one the protocol was verified
+//!   against; the PIC is never reflashed.
 
 pub mod chain;
 pub mod fan;
@@ -34,12 +58,16 @@ pub mod i2c;
 pub mod pic;
 pub mod power;
 pub mod s9io;
+pub mod sensor;
+pub mod thermal;
+pub mod thread;
 pub mod uio;
+pub mod work;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
+use std::thread as std_thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -48,8 +76,14 @@ use tokio::sync::watch;
 use tracing::{debug, error, info, warn};
 
 use super::{BackplaneConnector, BoardInfo, VirtualBoardDescriptor};
-use crate::api_client::types::{BoardTelemetry, Fan};
-use crate::asic::bm1387::{self, EXPECTED_CHIPS_ON_CHAIN, INIT_BAUD_RATE};
+use crate::api_client::types::{BoardTelemetry, Fan, PowerMeasurement, TemperatureSensor};
+use crate::asic::bm1387::work::{MidstateCount, WorkFrame, work_time_ticks};
+use crate::asic::bm1387::{
+    self, CHIP_OSC_CLK_HZ, ChipAddress, Command as ChipCommand, EXPECTED_CHIPS_ON_CHAIN,
+    INIT_BAUD_RATE, MiscControl, NUM_CORES_ON_CHIP, PllConfig, TARGET_BAUD_RATE,
+};
+use crate::asic::hash_thread::HashThread;
+use crate::types::Temperature as ApiTemperature;
 
 use fan::FanControl;
 use gpio::Gpio;
@@ -57,6 +91,9 @@ use i2c::I2cBus;
 use pic::{EXPECTED_PIC_VERSION, Pic, Voltage};
 use power::{PicI2c, PowerGuard};
 use s9io::S9ioChain;
+use sensor::{TempSensor, Temperature};
+use thermal::{FanController, FanCurve, ThermalGuard, ThermalLimits, ThermalVerdict};
+use thread::{ChainHardware, ChainParams, ChainTelemetry, S9HashThread};
 
 /// Device type used to register and look up this board.
 pub const DEVICE_TYPE: &str = "antminer_s9";
@@ -72,36 +109,85 @@ inventory::submit! {
     }
 }
 
-/// Environment variable names.
+/// Environment variable names. Everything is optional except
+/// [`ENABLE`](env::ENABLE); the defaults are chosen to be safe on a stock S9.
 pub mod env {
+    /// Switch S9 support on (`1`).
     pub const ENABLE: &str = "MUJINA_S9_ENABLE";
+    /// Comma-separated connectors to use (default: auto-detect J6-J8).
     pub const CHAINS: &str = "MUJINA_S9_CHAINS";
+    /// Fixed fan duty in percent; disables closed-loop fan control.
     pub const FAN_SPEED: &str = "MUJINA_S9_FAN_SPEED";
+    /// Closed-loop fan target temperature in °C (default 65).
+    pub const TARGET_TEMP_C: &str = "MUJINA_S9_TARGET_TEMP_C";
+    /// Hashboard voltage in volts (legacy spelling of [`VOLTAGE_MV`]).
     pub const VOLTAGE: &str = "MUJINA_S9_VOLTAGE";
+    /// Hashboard voltage in millivolts (default 8600).
+    pub const VOLTAGE_MV: &str = "MUJINA_S9_VOLTAGE_MV";
+    /// Chip frequency in MHz (default 250).
+    pub const FREQ_MHZ: &str = "MUJINA_S9_FREQ_MHZ";
+    /// Midstates per work frame: 1, 2 or 4 (AsicBoost; default 4).
+    pub const MIDSTATES: &str = "MUJINA_S9_MIDSTATES";
+    /// Chip ticket difficulty, a power of two (default 64).
+    pub const CHIP_DIFFICULTY: &str = "MUJINA_S9_CHIP_DIFFICULTY";
+    /// Enumerate and hold only, without hashing (Week 2 behavior).
     pub const PROBE_ONLY: &str = "MUJINA_S9_PROBE_ONLY";
+    /// How long probe mode keeps the chains powered.
     pub const PROBE_HOLD_SECS: &str = "MUJINA_S9_PROBE_HOLD_SECS";
+    /// Fans that must spin before and while hashboards are powered.
     pub const MIN_FANS: &str = "MUJINA_S9_MIN_FANS";
+    /// Extra enumeration attempts when fewer than 63 chips answer.
     pub const ENUM_RETRIES: &str = "MUJINA_S9_ENUM_RETRIES";
+    /// I2C bus of the PIC voltage controllers.
     pub const I2C_BUS: &str = "MUJINA_S9_I2C_BUS";
 }
 
 /// Lowest fan duty cycle accepted while hashboards may be powered.
 pub const MIN_FAN_SPEED: u8 = 50;
+/// Fan duty while chains are brought up and before the first reading.
+pub const BRING_UP_FAN_SPEED: u8 = 70;
+/// Connectors an S9 control board has.
+pub const S9_CONNECTORS: [u8; 3] = [6, 7, 8];
+/// Default hashboard voltage, in millivolts.
+pub const DEFAULT_VOLTAGE_MV: u32 = 8_600;
+/// Default chip frequency, in MHz. Low and safe on every S9 board.
+pub const DEFAULT_FREQ_MHZ: u32 = 250;
+/// Accepted chip frequencies, in MHz.
+pub const FREQ_RANGE_MHZ: std::ops::RangeInclusive<u32> = 100..=650;
+/// Default chip ticket difficulty. With 63 chips at 250 MHz (~1.8 TH/s)
+/// this gives roughly 6-7 verified nonces per second per chain: plenty of
+/// signal for hashrate and health, little CPU.
+pub const DEFAULT_CHIP_DIFFICULTY: u32 = 64;
+
+/// How the fans are driven.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum FanMode {
+    /// PI loop toward this hottest-chain temperature (°C).
+    Auto { target_c: f32 },
+    /// Fixed duty in percent (manual override).
+    Fixed(u8),
+}
 
 /// Settings read from the environment.
 #[derive(Debug, Clone, PartialEq)]
 pub struct S9Config {
-    /// Hashboard connectors to bring up.
+    /// Hashboard connectors to look at.
     pub chains: Vec<u8>,
-    /// Fan duty cycle in percent.
-    pub fan_speed: u8,
-    /// Hashboard voltage during enumeration.
+    /// Whether [`Self::chains`] came from [`env::CHAINS`]: a missing board is
+    /// then worth a warning rather than a note.
+    pub chains_explicit: bool,
+    pub fan: FanMode,
+    /// Hashboard voltage.
     pub voltage: Voltage,
-    /// Enumerate and hold only (the only mode implemented so far).
+    /// Chip PLL target frequency in Hz.
+    pub pll_hz: u32,
+    pub midstates: MidstateCount,
+    pub chip_difficulty: u32,
+    /// Enumerate and hold only.
     pub probe_only: bool,
     /// How long probed chains stay powered before the DC-DC is turned off.
     pub probe_hold: Duration,
-    /// Fans that must report RPM before any hashboard is powered.
+    /// Fans that must report RPM while any hashboard is powered.
     pub min_fans: usize,
     /// Extra enumeration attempts when fewer than 63 chips answer.
     pub enum_retries: usize,
@@ -133,8 +219,11 @@ impl S9Config {
         Self::from_lookup(|k| std::env::var(k).ok())
     }
 
+    /// Parse settings from `get`. Unsafe or malformed values are errors
+    /// rather than being silently clamped, so a typo never runs hotter
+    /// than intended.
     fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
-        let chains = match get(env::CHAINS) {
+        let (chains, chains_explicit) = match get(env::CHAINS) {
             Some(v) => {
                 let mut chains = Vec::new();
                 for part in v.split(',').map(str::trim).filter(|p| !p.is_empty()) {
@@ -149,35 +238,74 @@ impl S9Config {
                 if chains.is_empty() {
                     bail!("{}: no connectors listed", env::CHAINS);
                 }
-                chains
+                (chains, true)
             }
-            None => vec![6, 7, 8],
+            None => (S9_CONNECTORS.to_vec(), false),
         };
 
-        let fan_speed = match get(env::FAN_SPEED) {
-            Some(v) => parse_num::<u8>(env::FAN_SPEED, &v)?,
-            None => 70,
+        let fan = match get(env::FAN_SPEED) {
+            Some(v) => {
+                let pwm = parse_num::<u8>(env::FAN_SPEED, &v)?;
+                if !(MIN_FAN_SPEED..=100).contains(&pwm) {
+                    bail!(
+                        "{}: {pwm}% outside the allowed {MIN_FAN_SPEED}-100% range",
+                        env::FAN_SPEED
+                    );
+                }
+                FanMode::Fixed(pwm)
+            }
+            None => {
+                let target_c = match get(env::TARGET_TEMP_C) {
+                    Some(v) => parse_num::<f32>(env::TARGET_TEMP_C, &v)?,
+                    None => thermal::DEFAULT_TARGET_C,
+                };
+                // Keep a clear margin below the 75 °C PCB cutoff.
+                if !(50.0..=70.0).contains(&target_c) {
+                    bail!("{}: {target_c} °C outside 50-70 °C", env::TARGET_TEMP_C);
+                }
+                FanMode::Auto { target_c }
+            }
         };
-        if !(MIN_FAN_SPEED..=100).contains(&fan_speed) {
-            bail!(
-                "{}: {fan_speed}% outside the allowed {MIN_FAN_SPEED}-100% range",
-                env::FAN_SPEED
-            );
-        }
 
-        let voltage = match get(env::VOLTAGE) {
-            Some(v) => Voltage::new(parse_num(env::VOLTAGE, &v)?)
+        let voltage = match (get(env::VOLTAGE_MV), get(env::VOLTAGE)) {
+            (Some(_), Some(_)) => bail!("set only one of {} and {}", env::VOLTAGE_MV, env::VOLTAGE),
+            (Some(mv), None) => {
+                let mv: u32 = parse_num(env::VOLTAGE_MV, &mv)?;
+                Voltage::new(mv as f32 / 1000.0)
+                    .with_context(|| format!("{} rejected", env::VOLTAGE_MV))?
+            }
+            (None, Some(v)) => Voltage::new(parse_num(env::VOLTAGE, &v)?)
                 .with_context(|| format!("{} rejected", env::VOLTAGE))?,
-            None => Voltage::new(8.6)?,
+            (None, None) => Voltage::new(DEFAULT_VOLTAGE_MV as f32 / 1000.0)?,
         };
 
-        let probe_only = get(env::PROBE_ONLY).is_none_or(|v| truthy(&v));
-        if !probe_only {
+        let freq_mhz: u32 = match get(env::FREQ_MHZ) {
+            Some(v) => parse_num(env::FREQ_MHZ, &v)?,
+            None => DEFAULT_FREQ_MHZ,
+        };
+        if !FREQ_RANGE_MHZ.contains(&freq_mhz) {
             bail!(
-                "{}=0 requested, but hashing on the S9 is not implemented yet",
-                env::PROBE_ONLY
+                "{}: {freq_mhz} MHz outside {}-{} MHz",
+                env::FREQ_MHZ,
+                FREQ_RANGE_MHZ.start(),
+                FREQ_RANGE_MHZ.end()
             );
         }
+
+        let midstates = match get(env::MIDSTATES) {
+            Some(v) => MidstateCount::new(parse_num(env::MIDSTATES, &v)?)
+                .map_err(|e| anyhow!("{}: {e}", env::MIDSTATES))?,
+            None => MidstateCount::FOUR,
+        };
+
+        let chip_difficulty: u32 = match get(env::CHIP_DIFFICULTY) {
+            Some(v) => parse_num(env::CHIP_DIFFICULTY, &v)?,
+            None => DEFAULT_CHIP_DIFFICULTY,
+        };
+        bm1387::ticket_mask(chip_difficulty)
+            .map_err(|e| anyhow!("{}: {e}", env::CHIP_DIFFICULTY))?;
+
+        let probe_only = get(env::PROBE_ONLY).is_some_and(|v| truthy(&v));
 
         let hold_secs: u64 = match get(env::PROBE_HOLD_SECS) {
             Some(v) => parse_num(env::PROBE_HOLD_SECS, &v)?,
@@ -191,8 +319,8 @@ impl S9Config {
             Some(v) => parse_num(env::MIN_FANS, &v)?,
             None => 2,
         };
-        if min_fans > fan::FAN_RPS_COUNT {
-            bail!("{}: at most {}", env::MIN_FANS, fan::FAN_RPS_COUNT);
+        if !(1..=fan::FAN_RPS_COUNT).contains(&min_fans) {
+            bail!("{}: between 1 and {}", env::MIN_FANS, fan::FAN_RPS_COUNT);
         }
 
         let enum_retries: usize = match get(env::ENUM_RETRIES) {
@@ -209,14 +337,26 @@ impl S9Config {
 
         Ok(Self {
             chains,
-            fan_speed,
+            chains_explicit,
+            fan,
             voltage,
+            pll_hz: freq_mhz * 1_000_000,
+            midstates,
+            chip_difficulty,
             probe_only,
             probe_hold: Duration::from_secs(hold_secs),
             min_fans,
             enum_retries,
             i2c_bus,
         })
+    }
+
+    /// Fan duty while bringing chains up.
+    fn bring_up_fan_speed(&self) -> u8 {
+        match self.fan {
+            FanMode::Fixed(pwm) => pwm,
+            FanMode::Auto { .. } => BRING_UP_FAN_SPEED,
+        }
     }
 }
 
@@ -235,8 +375,26 @@ const INIT_DELAY: Duration = Duration::from_secs(1);
 const ENUM_RETRY_DELAY: Duration = Duration::from_secs(2);
 /// How long to wait for the fans to report RPM.
 const FAN_SPINUP_TIMEOUT: Duration = Duration::from_secs(10);
-/// Interval of fan telemetry while the board is up.
-const MONITOR_INTERVAL: Duration = Duration::from_secs(5);
+/// Interval of the board monitor (fan loop, fan check, telemetry).
+const MONITOR_INTERVAL: Duration = Duration::from_secs(2);
+/// Monitor ticks between "Board status." log lines (about 10 s).
+const STATUS_LOG_TICKS: u32 = 5;
+/// Monitor ticks with too few spinning fans before every chain stops.
+const FAN_FAILURE_TICKS: u32 = 3;
+/// Settle time after the PLL write (the PLLs relock in well under 1 ms).
+const PLL_SETTLE_DELAY: Duration = Duration::from_millis(50);
+/// Settle time after switching the chips' UART, before the FPGA follows.
+const BAUD_SWITCH_DELAY: Duration = Duration::from_millis(20);
+/// Work frames left in the work-tx FIFO when it asks for more: enough to
+/// cover the hash loop's polling jitter, small enough that a new block
+/// reaches the chips within a few work times (~30 ms at 250 MHz).
+const WORK_TX_THRESHOLD_FRAMES: usize = 4;
+/// Longest wait for the work-tx FIFO to drain one frame during bring-up.
+const WORK_TX_TIMEOUT: Duration = Duration::from_secs(2);
+/// Temperature read interval of the hash loop.
+const TEMP_INTERVAL: Duration = Duration::from_secs(2);
+/// Status (hashrate, shares) log interval of the hash loop.
+const HASH_STATUS_INTERVAL: Duration = Duration::from_secs(30);
 
 /// Sleep, returning early with an error if shutdown was requested.
 fn sleep_or_abort(duration: Duration, abort: &AtomicBool) -> Result<()> {
@@ -249,7 +407,7 @@ fn sleep_or_abort(duration: Duration, abort: &AtomicBool) -> Result<()> {
         if now >= end {
             return Ok(());
         }
-        thread::sleep((end - now).min(Duration::from_millis(50)));
+        std_thread::sleep((end - now).min(Duration::from_millis(50)));
     }
 }
 
@@ -261,8 +419,10 @@ fn check_abort(abort: &AtomicBool) -> Result<()> {
 struct ChainState {
     chain: u8,
     chips: usize,
-    /// Initial baud divisor, re-applied whenever the core is re-enabled.
+    /// Current FPGA baud divisor, re-applied whenever the core is re-enabled.
     baud_divisor: u32,
+    /// Base divisor of this s9io version (4 on 1.x, 16 on 0.x).
+    base_baud_div: u32,
     pic_version: u8,
     power: PowerGuard<PicI2c>,
     reset: Gpio,
@@ -311,12 +471,6 @@ fn bring_up_chain(
     i2c: &Arc<Mutex<I2cBus>>,
     abort: &AtomicBool,
 ) -> Result<ChainState> {
-    let plug = Gpio::input(gpio::plug_gpio(chain)?)?;
-    if !plug.get()? {
-        bail!("no hashboard detected (plug GPIO {} low)", plug.number());
-    }
-    info!(chain, "Hashboard present.");
-
     let io = S9ioChain::open(devices, chain)?;
     // Cycling the enable bit hard-resets the core's buffers.
     io.disable();
@@ -362,6 +516,7 @@ fn bring_up_chain(
         chain,
         chips: 0,
         baud_divisor: divisor,
+        base_baud_div: base_div,
         pic_version,
         power,
         reset,
@@ -472,21 +627,309 @@ fn bring_up_chain(
     Ok(state)
 }
 
+/// Plug-detect a connector. Errors (missing GPIO) count as "not present".
+fn hashboard_present(chain: u8) -> Result<bool> {
+    let plug = Gpio::input(gpio::plug_gpio(chain)?)?;
+    plug.get()
+}
+
+/// Take an enumerated chain from 115,740 baud idle to ready-to-hash.
+///
+/// Follows the order of Braiins' `bosminer-am1-s9` init: PLL, UART speed,
+/// ticket mask, FPGA work timer and midstate mode, "open core" work, and
+/// finally the temperature sensor. Any failure drops `state`, which turns
+/// the hashboard off.
+fn init_hashing(
+    mut state: ChainState,
+    config: &S9Config,
+    abort: &AtomicBool,
+) -> Result<HashingChain> {
+    let chain = state.chain;
+    let chips = state.chips;
+
+    // 1. PLL. Every chip derives its core clock from the 25 MHz chain
+    //    oscillator through this PLL; a broadcast sets them all.
+    let pll = PllConfig::from_frequency(CHIP_OSC_CLK_HZ, config.pll_hz)?;
+    let pll_hz = pll.frequency_hz(CHIP_OSC_CLK_HZ);
+    state
+        .io
+        .write_register(ChipAddress::All, bm1387::reg::PLL, pll.to_value())?;
+    sleep_or_abort(PLL_SETTLE_DELAY, abort)?;
+    let replies = state.io.query(
+        &ChipCommand::GetStatus {
+            address: ChipAddress::All,
+            register: bm1387::reg::PLL,
+        },
+        CMD_TIMEOUT,
+    )?;
+    if replies.len() != chips {
+        bail!(
+            "after setting the PLL only {} of {chips} chips answered; the chain is unstable",
+            replies.len()
+        );
+    }
+    if let Some(r) = replies.iter().find(|r| r.value != pll.to_value()) {
+        warn!(
+            chain,
+            expected = %format!("{:#010x}", pll.to_value()),
+            read = %format!("{:#010x}", r.value),
+            "A chip reads back a different PLL value."
+        );
+    }
+    info!(
+        chain,
+        mhz = %format!("{:.2}", f64::from(pll_hz) / 1e6),
+        pll = %format!("{:#010x}", pll.to_value()),
+        "Chip PLLs set."
+    );
+
+    // 2. UART speed. The chips switch as soon as they take the
+    //    MISC_CONTROL write, so the FPGA must follow right after; until it
+    //    does, nothing on the chain can be read. `gate_block` lets the
+    //    chips start hashing, `mmen` enables multi-midstate (AsicBoost).
+    let (chip_div, chip_baud) = bm1387::chip_baud_divisor(TARGET_BAUD_RATE)?;
+    let (fpga_div, fpga_baud) =
+        bm1387::uart_divisor(TARGET_BAUD_RATE, s9io::IP_CORE_CLK_HZ, state.base_baud_div)?;
+    if chip_baud != fpga_baud {
+        bail!("chip ({chip_baud} Bd) and FPGA ({fpga_baud} Bd) cannot agree on a baud rate");
+    }
+    let misc = MiscControl::for_baud(chip_div, true, config.midstates.count() > 1);
+    state.io.write_register(
+        ChipAddress::All,
+        bm1387::reg::MISC_CONTROL,
+        misc.to_value()?,
+    )?;
+    std_thread::sleep(BAUD_SWITCH_DELAY);
+    state.io.set_baud_divisor(fpga_div);
+    state.baud_divisor = fpga_div;
+    state.io.flush_responses()?;
+    state.io.clear_crc_errors();
+    info!(
+        chain,
+        baud = fpga_baud,
+        chip_divisor = chip_div,
+        fpga_divisor = fpga_div,
+        base_div = state.base_baud_div,
+        "Chain switched to the hashing baud rate."
+    );
+
+    // 3. Ticket mask: chips only report nonces whose hash has at least
+    //    log2(chip_difficulty) more zero bits than difficulty 1. The
+    //    broadcast readback doubles as the post-baud-switch check that all
+    //    chips still talk.
+    let mask = bm1387::ticket_mask(config.chip_difficulty)?;
+    state
+        .io
+        .write_register(ChipAddress::All, bm1387::reg::TICKET_MASK, mask)?;
+    let replies = state.io.query(
+        &ChipCommand::GetStatus {
+            address: ChipAddress::All,
+            register: bm1387::reg::TICKET_MASK,
+        },
+        CMD_TIMEOUT,
+    )?;
+    if replies.len() != chips {
+        bail!(
+            "after switching to {fpga_baud} baud only {} of {chips} chips answered \
+             (CRC errors: {}); check the s9io base divisor and the chain's signal integrity",
+            replies.len(),
+            state.io.crc_errors()
+        );
+    }
+    if let Some(r) = replies.iter().find(|r| r.value != mask) {
+        bail!(
+            "a chip reads back ticket mask {:#010x}, expected {mask:#010x}",
+            r.value
+        );
+    }
+    info!(
+        chain,
+        chips,
+        chip_difficulty = config.chip_difficulty,
+        mask = %format!("{mask:#010x}"),
+        "All chips answer at the new baud rate; ticket mask set."
+    );
+
+    // 4. FPGA work pacing. The FPGA sends one work frame per WORK_TIME
+    //    ticks, slightly faster than the cores finish one (see
+    //    `work_time_ticks`), and tags work with log2(midstates) bits.
+    let mc = config.midstates;
+    let ticks = work_time_ticks(mc, pll_hz, s9io::IP_CORE_CLK_HZ);
+    state.io.set_work_time(ticks);
+    state.io.set_midstate_count_log2(mc.log2());
+    state.io.reset_work_fifos();
+    state
+        .io
+        .set_work_tx_threshold((WORK_TX_THRESHOLD_FRAMES * mc.words_per_work()) as u32);
+    debug!(
+        chain,
+        work_time = ticks,
+        midstates = mc.count(),
+        "s9io work engine configured."
+    );
+
+    // 5. "Open core": the BM1387 only starts its cores after each has
+    //    received one work, so send NUM_CORES_ON_CHIP zero jobs. Their
+    //    nonces are meaningless and discarded below.
+    for id in 0..NUM_CORES_ON_CHIP as u32 {
+        let start = Instant::now();
+        while !state.io.work_tx_wants_work() {
+            if start.elapsed() > WORK_TX_TIMEOUT {
+                bail!(
+                    "s9io work-tx FIFO stopped draining while opening cores; is the core enabled?"
+                );
+            }
+            std_thread::sleep(Duration::from_millis(1));
+        }
+        state
+            .io
+            .push_work(&WorkFrame::opencore(id, mc).to_fifo_words(mc)?)?;
+    }
+    let start = Instant::now();
+    while !state.io.work_tx_empty() {
+        if start.elapsed() > WORK_TX_TIMEOUT {
+            bail!("s9io work-tx FIFO did not drain after opening cores");
+        }
+        sleep_or_abort(Duration::from_millis(5), abort)?;
+    }
+    sleep_or_abort(Duration::from_millis(100), abort)?;
+    state.io.reset_work_fifos();
+    debug!(chain, cores = NUM_CORES_ON_CHIP, "Cores opened.");
+
+    // 6. Temperature sensor. No sensor means no thermal protection, so no
+    //    hashing.
+    let Some(mut sensor) = TempSensor::probe(&mut state.io, chips)? else {
+        bail!(
+            "no temperature sensor answered behind chips 61/62; refusing to hash \
+             without thermal protection (the chain can still be probed with {}=1)",
+            env::PROBE_ONLY
+        );
+    };
+    let reading = sensor
+        .read(&mut state.io)
+        .context("first temperature read failed")?;
+    let mut guard = ThermalGuard::new(ThermalLimits::default());
+    if let ThermalVerdict::Trip(reason) = guard.observe(Some(&reading)) {
+        bail!("refusing to hash: {reason}");
+    }
+    info!(
+        chain,
+        sensor = sensor.model().name(),
+        chip = sensor.chip(),
+        i2c_address = %format!("{:#04x}", sensor.i2c_address()),
+        pcb_c = ?reading.pcb_c(),
+        die_c = ?reading.die_c(),
+        "Temperature sensor found."
+    );
+
+    Ok(HashingChain {
+        state,
+        sensor,
+        pll_hz,
+        first_reading: reading,
+    })
+}
+
+/// A chain ready to hash, driven by its [`S9HashThread`].
+struct HashingChain {
+    state: ChainState,
+    sensor: TempSensor,
+    /// Actual PLL frequency (the nearest the PLL can make).
+    pll_hz: u32,
+    first_reading: Temperature,
+}
+
+impl HashingChain {
+    fn params(&self, config: &S9Config) -> ChainParams {
+        ChainParams {
+            chain: self.state.chain,
+            chips: self.state.chips,
+            pll_hz: self.pll_hz,
+            midstates: config.midstates,
+            chip_difficulty: config.chip_difficulty,
+            // The open-core jobs used IDs below this.
+            first_work_id: NUM_CORES_ON_CHIP as u32,
+            thermal: ThermalLimits::default(),
+            temp_interval: TEMP_INTERVAL,
+            status_interval: HASH_STATUS_INTERVAL,
+        }
+    }
+}
+
+impl ChainHardware for HashingChain {
+    fn wants_work(&mut self) -> bool {
+        self.state.io.work_tx_wants_work()
+    }
+
+    fn push_work(&mut self, words: &[u32]) -> Result<()> {
+        self.state.io.push_work(words)
+    }
+
+    fn pop_nonce(&mut self) -> Result<Option<(u32, u32)>> {
+        self.state.io.pop_nonce()
+    }
+
+    fn flush_work(&mut self) {
+        self.state.io.reset_work_fifos();
+    }
+
+    fn read_temperature(&mut self) -> Result<Temperature> {
+        self.sensor.read(&mut self.state.io)
+    }
+
+    fn crc_errors(&mut self) -> u32 {
+        self.state.io.crc_errors()
+    }
+
+    fn power_off(&mut self) {
+        self.state.io.reset_work_fifos();
+        if let Err(e) = self.state.power.shutdown() {
+            error!(
+                chain = self.state.chain,
+                error = format!("{e:#}"),
+                "Failed to disable DC-DC."
+            );
+        }
+        if let Err(e) = self.state.reset.set(false) {
+            warn!(chain = self.state.chain, error = %e, "Failed to assert hashboard reset.");
+        }
+    }
+}
+
+/// A running hash loop as the board sees it.
+struct ChainLoop {
+    chain: u8,
+    volts: f32,
+    telemetry: Arc<Mutex<ChainTelemetry>>,
+    join: Option<std_thread::JoinHandle<()>>,
+}
+
 /// Everything the board owns while it runs.
 struct S9Board {
     // Dropped before the fans (see Drop).
-    chains: Vec<ChainState>,
-    fan: FanControl,
+    /// Probe mode: enumerated chains held idle.
+    probe_chains: Vec<ChainState>,
+    /// Hashing mode: one loop per chain. Each loop owns its chain.
+    loops: Vec<ChainLoop>,
+    /// Tells every hash loop to stop (shutdown, fan or thermal fault).
+    stop: Arc<AtomicBool>,
+    /// Latched by a thermal trip or fan failure: fans stay at 100 %.
+    fault: Arc<AtomicBool>,
+    fan: Arc<Mutex<FanControl>>,
+    fan_loop: Option<FanController>,
+    min_fans: usize,
+    low_fan_ticks: u32,
 }
 
 impl S9Board {
-    fn bring_up(config: &S9Config, abort: &AtomicBool) -> Result<Self> {
+    fn bring_up(config: &S9Config, abort: &AtomicBool) -> Result<(Self, Vec<Box<dyn HashThread>>)> {
         let devices = uio::scan(Path::new(uio::SYSFS_UIO_ROOT))?;
         debug!(count = devices.len(), "UIO devices found.");
 
         let mut fan = FanControl::open(&devices)?;
-        fan.set_pwm(config.fan_speed)?;
-        info!(pwm = config.fan_speed, "Fan speed set.");
+        let pwm = config.bring_up_fan_speed();
+        fan.set_pwm(pwm)?;
+        info!(pwm, "Fan speed set.");
 
         let start = Instant::now();
         loop {
@@ -497,58 +940,238 @@ impl S9Board {
             }
             if start.elapsed() > FAN_SPINUP_TIMEOUT {
                 bail!(
-                    "only {spinning} fan(s) report RPM (need {}); not powering hashboards",
-                    config.min_fans
+                    "only {spinning} fan(s) report RPM (need {}); not powering hashboards. \
+                     Check the fan cables, or lower {} if fewer fans are fitted",
+                    config.min_fans,
+                    env::MIN_FANS
                 );
             }
             sleep_or_abort(Duration::from_millis(500), abort)?;
         }
 
-        let i2c = Arc::new(Mutex::new(I2cBus::open(&config.i2c_bus)?));
-        let mut board = Self {
-            chains: Vec::new(),
-            fan,
+        let fan_loop = match config.fan {
+            FanMode::Auto { target_c } => Some(FanController::new(
+                FanCurve::new(target_c, MIN_FAN_SPEED),
+                pwm,
+            )),
+            FanMode::Fixed(_) => None,
         };
+        let mut board = Self {
+            probe_chains: Vec::new(),
+            loops: Vec::new(),
+            stop: Arc::new(AtomicBool::new(false)),
+            fault: Arc::new(AtomicBool::new(false)),
+            fan: Arc::new(Mutex::new(fan)),
+            fan_loop,
+            min_fans: config.min_fans,
+            low_fan_ticks: 0,
+        };
+
+        let i2c = Arc::new(Mutex::new(I2cBus::open(&config.i2c_bus)?));
+        let mut ready = Vec::new();
         for &chain in &config.chains {
             check_abort(abort)?;
-            match bring_up_chain(chain, config, &devices, &i2c, abort) {
-                Ok(state) => {
-                    info!(
+            match hashboard_present(chain) {
+                Ok(true) => info!(chain, "Hashboard present."),
+                Ok(false) | Err(_) if !config.chains_explicit => {
+                    info!(chain, "No hashboard on this connector.");
+                    continue;
+                }
+                Ok(false) => {
+                    warn!(
                         chain,
-                        chips = state.chips,
-                        pic_version = %format!("{:#04x}", state.pic_version),
-                        "Chain ready (probe mode)."
+                        "No hashboard detected on a connector listed in {}.",
+                        env::CHAINS
                     );
-                    board.chains.push(state);
+                    continue;
                 }
                 Err(e) => {
-                    error!(chain, error = format!("{e:#}"), "Chain bring-up failed.");
-                    check_abort(abort)?;
+                    warn!(
+                        chain,
+                        error = format!("{e:#}"),
+                        "Cannot read the plug-detect GPIO."
+                    );
+                    continue;
                 }
             }
+            let result = bring_up_chain(chain, config, &devices, &i2c, abort).and_then(|state| {
+                info!(
+                    chain,
+                    chips = state.chips,
+                    pic_version = %format!("{:#04x}", state.pic_version),
+                    "Chain enumerated."
+                );
+                if config.probe_only {
+                    board.probe_chains.push(state);
+                    Ok(())
+                } else {
+                    ready.push(init_hashing(state, config, abort)?);
+                    Ok(())
+                }
+            });
+            if let Err(e) = result {
+                error!(
+                    chain,
+                    error = format!("{e:#}"),
+                    "Chain bring-up failed; it stays off."
+                );
+                check_abort(abort)?;
+            }
         }
-        if board.chains.is_empty() {
-            bail!("no chain came up");
+        if board.probe_chains.is_empty() && ready.is_empty() {
+            bail!("no hashboard came up (see the errors above)");
         }
-        Ok(board)
+
+        let mut threads: Vec<Box<dyn HashThread>> = Vec::new();
+        for hw in ready {
+            let params = hw.params(config);
+            let chain = params.chain;
+            let volts = config.voltage.volts();
+            let telemetry = Arc::new(Mutex::new(ChainTelemetry {
+                temperature: Some(hw.first_reading),
+                ..Default::default()
+            }));
+            let on_fault = {
+                let fan = Arc::clone(&board.fan);
+                let fault = Arc::clone(&board.fault);
+                let stop = Arc::clone(&board.stop);
+                Box::new(move |chain: u8, reason: &str| {
+                    // One board overheating usually means poor airflow
+                    // for all of them: stop everything, fans to full.
+                    fault.store(true, Ordering::SeqCst);
+                    stop.store(true, Ordering::SeqCst);
+                    if let Err(e) = fan.lock().set_pwm(100) {
+                        error!(error = %e, "Failed to set fans to 100 %.");
+                    }
+                    error!(
+                        chain,
+                        reason, "Chain fault: stopping all chains, fans at 100 %."
+                    );
+                })
+            };
+            info!(
+                chain,
+                nominal_ths = %format!("{:.2}", u64::from(params.nominal_hashrate()) as f64 / 1e12),
+                "Starting hash loop."
+            );
+            let (thread, join) = S9HashThread::spawn(
+                params,
+                hw,
+                Arc::clone(&telemetry),
+                Arc::clone(&board.stop),
+                on_fault,
+            )?;
+            threads.push(Box::new(thread));
+            board.loops.push(ChainLoop {
+                chain,
+                volts,
+                telemetry,
+                join: Some(join),
+            });
+        }
+        Ok((board, threads))
     }
 
-    fn telemetry(&self, base: &BoardTelemetry) -> BoardTelemetry {
-        let pwm = self.fan.pwm();
-        let fans = self
-            .fan
-            .rpm()
+    /// One monitor step: fan loop, fan health, telemetry.
+    fn tick(&mut self, base: &BoardTelemetry, dt_secs: f32, log_status: bool) -> BoardTelemetry {
+        let chains: Vec<ChainTelemetry> = self
+            .loops
+            .iter()
+            .map(|l| l.telemetry.lock().clone())
+            .collect();
+        let running = chains.iter().filter(|c| c.running).count();
+        let hottest = chains
+            .iter()
+            .filter(|c| c.running)
+            .filter_map(|c| c.temperature.as_ref())
+            .filter_map(|t| t.die_c().or(t.pcb_c()))
+            .reduce(f32::max);
+
+        let mut fan = self.fan.lock();
+        let spinning = fan.spinning();
+        let powered = running > 0 || !self.probe_chains.is_empty();
+        if powered && spinning < self.min_fans {
+            self.low_fan_ticks += 1;
+            warn!(spinning, "Too few fans report RPM.");
+            if self.low_fan_ticks >= FAN_FAILURE_TICKS && !self.fault.swap(true, Ordering::SeqCst) {
+                error!(spinning, "Fan failure: stopping all chains.");
+                self.stop.store(true, Ordering::SeqCst);
+                self.probe_chains.clear();
+            }
+        } else {
+            self.low_fan_ticks = 0;
+        }
+
+        let target = if self.fault.load(Ordering::SeqCst) {
+            Some(100)
+        } else {
+            self.fan_loop.as_mut().map(|l| l.update(hottest, dt_secs))
+        };
+        if let Some(pwm) = target
+            && pwm != fan.pwm()
+        {
+            if let Err(e) = fan.set_pwm(pwm) {
+                error!(error = %e, "Failed to set fan speed.");
+            } else {
+                debug!(pwm, hottest_c = ?hottest, "Fan speed adjusted.");
+            }
+        }
+
+        let pwm = fan.pwm();
+        let rpm = fan.rpm();
+        drop(fan);
+        if log_status {
+            let hashrate: u64 = chains.iter().map(|c| u64::from(c.hashrate)).sum();
+            info!(
+                rpm = ?rpm,
+                pwm,
+                hottest_c = ?hottest,
+                running_chains = running,
+                probe_chains = self.probe_chains.len(),
+                ths = %format!("{:.3}", hashrate as f64 / 1e12),
+                fault = self.fault.load(Ordering::SeqCst),
+                "Board status."
+            );
+        }
+
+        let automatic = self.fan_loop.is_some() && !self.fault.load(Ordering::SeqCst);
+        let fans = rpm
             .iter()
             .enumerate()
             .map(|(i, &rpm)| Fan {
                 name: format!("fan{i}"),
                 rpm: Some(rpm),
                 percent: Some(pwm),
-                target_percent: Some(pwm),
+                target_percent: (!automatic).then_some(pwm),
             })
             .collect();
+        let mut temperatures = Vec::new();
+        let mut powers = Vec::new();
+        for (l, c) in self.loops.iter().zip(&chains) {
+            let t = c.temperature.as_ref();
+            temperatures.push(TemperatureSensor {
+                name: format!("j{}-pcb", l.chain),
+                temperature: t
+                    .and_then(Temperature::pcb_c)
+                    .map(ApiTemperature::from_celsius),
+            });
+            temperatures.push(TemperatureSensor {
+                name: format!("j{}-die", l.chain),
+                temperature: t
+                    .and_then(Temperature::die_c)
+                    .map(ApiTemperature::from_celsius),
+            });
+            powers.push(PowerMeasurement {
+                name: format!("j{}", l.chain),
+                voltage_v: Some(if c.running { l.volts } else { 0.0 }),
+                current_a: None,
+                power_w: None,
+            });
+        }
         BoardTelemetry {
             fans,
+            temperatures,
+            powers,
             ..base.clone()
         }
     }
@@ -556,9 +1179,22 @@ impl S9Board {
 
 impl Drop for S9Board {
     fn drop(&mut self) {
-        // Turn every hashboard off while the fans are still running.
-        self.chains.clear();
-        // The fan controller drops next and goes to its fail-safe speed.
+        // Stop every hash loop; each powers its chain off as it exits.
+        self.stop.store(true, Ordering::SeqCst);
+        for l in &mut self.loops {
+            if let Some(join) = l.join.take()
+                && join.join().is_err()
+            {
+                error!(
+                    chain = l.chain,
+                    "Hash loop panicked; its chain is off (dropped)."
+                );
+            }
+        }
+        // Turn every probed hashboard off while the fans are still running.
+        self.probe_chains.clear();
+        // The fan controller drops last (once the hash loops' fault hooks
+        // have released it) and goes to its fail-safe speed.
     }
 }
 
@@ -578,13 +1214,28 @@ fn spawn_abort_on_signal(abort: Arc<AtomicBool>) -> Result<tokio::task::JoinHand
 
 async fn create_board() -> Result<BackplaneConnector> {
     let config = S9Config::from_env()?;
+    let mode = if config.probe_only {
+        "probe"
+    } else {
+        "hashing"
+    };
     info!(
+        mode,
         chains = ?config.chains,
-        fan_speed = config.fan_speed,
+        auto_detect = !config.chains_explicit,
+        fan = ?config.fan,
         volts = %format!("{:.2}", config.voltage.volts()),
-        probe_hold_secs = config.probe_hold.as_secs(),
-        "Starting Antminer S9 bring-up (probe mode)."
+        mhz = config.pll_hz / 1_000_000,
+        midstates = config.midstates.count(),
+        chip_difficulty = config.chip_difficulty,
+        "Starting Antminer S9 bring-up."
     );
+    if let FanMode::Fixed(pwm) = config.fan {
+        warn!(
+            pwm,
+            "Fixed fan speed requested: closed-loop fan control is off (thermal cutoff stays on)."
+        );
+    }
 
     let abort = Arc::new(AtomicBool::new(false));
     let signal_task = spawn_abort_on_signal(Arc::clone(&abort))?;
@@ -595,14 +1246,15 @@ async fn create_board() -> Result<BackplaneConnector> {
     };
     let result = bring_up.await;
     signal_task.abort();
-    let board = result.context("S9 bring-up task panicked")??;
+    let (board, threads) = result.context("S9 bring-up task panicked")??;
 
     let summary: Vec<String> = board
-        .chains
+        .probe_chains
         .iter()
-        .map(|c| format!("J{}:{}", c.chain, c.chips))
+        .map(|c| format!("J{}:{} chips", c.chain, c.chips))
+        .chain(board.loops.iter().map(|l| format!("J{}:hashing", l.chain)))
         .collect();
-    info!(chains = ?summary, "Antminer S9 probe complete.");
+    info!(mode, chains = ?summary, "Antminer S9 ready.");
 
     let info = BoardInfo {
         model: BOARD_NAME.into(),
@@ -615,14 +1267,15 @@ async fn create_board() -> Result<BackplaneConnector> {
         serial: info.serial_number.clone(),
         ..Default::default()
     };
-    let (telemetry_tx, telemetry_rx) = watch::channel(board.telemetry(&base));
+    let mut board = board;
+    let (telemetry_tx, telemetry_rx) = watch::channel(board.tick(&base, 0.0, true));
 
     let board = Arc::new(Mutex::new(Some(board)));
     tokio::spawn(monitor(
         Arc::clone(&board),
         telemetry_tx,
         base,
-        config.probe_hold,
+        config.probe_only.then_some(config.probe_hold),
     ));
 
     let shutdown_board = Arc::clone(&board);
@@ -638,39 +1291,44 @@ async fn create_board() -> Result<BackplaneConnector> {
 
     Ok(BackplaneConnector {
         info,
-        threads: Vec::new(),
+        threads,
         telemetry_rx,
         shutdown: Some(shutdown),
     })
 }
 
-/// Log fan speed periodically and end the probe hold.
+/// Run the fan loop and fan check, publish telemetry, and end the probe
+/// hold (probe mode only).
 async fn monitor(
     board: Arc<Mutex<Option<S9Board>>>,
     telemetry_tx: watch::Sender<BoardTelemetry>,
     base: BoardTelemetry,
-    probe_hold: Duration,
+    probe_hold: Option<Duration>,
 ) {
-    let hold_until = tokio::time::Instant::now() + probe_hold;
-    let mut held = true;
+    let start = tokio::time::Instant::now();
+    let mut held = probe_hold.is_some();
+    let hold_until = start + probe_hold.unwrap_or_default();
     let mut interval = tokio::time::interval(MONITOR_INTERVAL);
+    let mut last = start;
+    let mut ticks: u32 = 0;
     loop {
         tokio::select! {
             _ = interval.tick() => {}
             _ = tokio::time::sleep_until(hold_until), if held => {}
         }
+        let now = tokio::time::Instant::now();
+        let dt = (now - last).as_secs_f32();
+        last = now;
+        ticks = ticks.wrapping_add(1);
         let chains_to_drop = {
             let mut guard = board.lock();
             let Some(b) = guard.as_mut() else {
                 return;
             };
-            let telemetry = b.telemetry(&base);
-            let rpm: Vec<u32> = telemetry.fans.iter().filter_map(|f| f.rpm).collect();
-            info!(rpm = ?rpm, pwm = b.fan.pwm(), powered_chains = b.chains.len(), "Fan status.");
-            telemetry_tx.send_replace(telemetry);
-            if held && tokio::time::Instant::now() >= hold_until {
+            telemetry_tx.send_replace(b.tick(&base, dt, ticks.is_multiple_of(STATUS_LOG_TICKS)));
+            if held && now >= hold_until {
                 held = false;
-                std::mem::take(&mut b.chains)
+                std::mem::take(&mut b.probe_chains)
             } else {
                 Vec::new()
             }
@@ -696,12 +1354,22 @@ mod tests {
     }
 
     #[test]
-    fn defaults() {
+    fn defaults_hash_safely_on_detected_boards() {
         let c = cfg(&[]).unwrap();
         assert_eq!(c.chains, [6, 7, 8]);
-        assert_eq!(c.fan_speed, 70);
+        assert!(!c.chains_explicit);
+        assert_eq!(
+            c.fan,
+            FanMode::Auto {
+                target_c: thermal::DEFAULT_TARGET_C
+            }
+        );
+        assert_eq!(c.bring_up_fan_speed(), BRING_UP_FAN_SPEED);
         assert_eq!(c.voltage, Voltage::new(8.6).unwrap());
-        assert!(c.probe_only);
+        assert_eq!(c.pll_hz, 250_000_000);
+        assert_eq!(c.midstates, MidstateCount::FOUR);
+        assert_eq!(c.chip_difficulty, 64);
+        assert!(!c.probe_only);
         assert_eq!(c.probe_hold, Duration::from_secs(10));
         assert_eq!(c.min_fans, 2);
         assert_eq!(c.enum_retries, 3);
@@ -714,33 +1382,73 @@ mod tests {
             (env::CHAINS, "7"),
             (env::FAN_SPEED, "80"),
             (env::VOLTAGE, "8.7"),
+            (env::FREQ_MHZ, "400"),
+            (env::MIDSTATES, "1"),
+            (env::CHIP_DIFFICULTY, "256"),
+            (env::PROBE_ONLY, "1"),
             (env::PROBE_HOLD_SECS, "20"),
             (env::MIN_FANS, "1"),
             (env::ENUM_RETRIES, "0"),
         ])
         .unwrap();
         assert_eq!(c.chains, [7]);
-        assert_eq!(c.fan_speed, 80);
+        assert!(c.chains_explicit);
+        assert_eq!(c.fan, FanMode::Fixed(80));
+        assert_eq!(c.bring_up_fan_speed(), 80);
         assert_eq!(c.voltage, Voltage::new(8.7).unwrap());
+        assert_eq!(c.pll_hz, 400_000_000);
+        assert_eq!(c.midstates, MidstateCount::ONE);
+        assert_eq!(c.chip_difficulty, 256);
+        assert!(c.probe_only);
         assert_eq!(c.probe_hold, Duration::from_secs(20));
         assert_eq!(c.min_fans, 1);
         assert_eq!(c.enum_retries, 0);
         assert_eq!(cfg(&[(env::CHAINS, " 8, 6,8 ")]).unwrap().chains, [8, 6]);
+        assert_eq!(
+            cfg(&[(env::VOLTAGE_MV, "8800")]).unwrap().voltage,
+            Voltage::new(8.8).unwrap()
+        );
+        assert_eq!(
+            cfg(&[(env::TARGET_TEMP_C, "60")]).unwrap().fan,
+            FanMode::Auto { target_c: 60.0 }
+        );
+        assert!(!cfg(&[(env::PROBE_ONLY, "0")]).unwrap().probe_only);
     }
 
     #[test]
     fn rejects_unsafe_values() {
-        assert!(cfg(&[(env::FAN_SPEED, "30")]).is_err());
-        assert!(cfg(&[(env::FAN_SPEED, "101")]).is_err());
-        assert!(cfg(&[(env::VOLTAGE, "9.4")]).is_err());
-        assert!(cfg(&[(env::VOLTAGE, "7.5")]).is_err());
-        assert!(cfg(&[(env::VOLTAGE, "abc")]).is_err());
-        assert!(cfg(&[(env::CHAINS, "9")]).is_err());
-        assert!(cfg(&[(env::CHAINS, ",")]).is_err());
-        assert!(cfg(&[(env::PROBE_ONLY, "0")]).is_err());
-        assert!(cfg(&[(env::PROBE_HOLD_SECS, "601")]).is_err());
-        assert!(cfg(&[(env::MIN_FANS, "5")]).is_err());
-        assert!(cfg(&[(env::ENUM_RETRIES, "7")]).is_err());
+        for bad in [
+            (env::FAN_SPEED, "30"),
+            (env::FAN_SPEED, "101"),
+            (env::TARGET_TEMP_C, "80"),
+            (env::TARGET_TEMP_C, "40"),
+            (env::VOLTAGE, "9.4"),
+            (env::VOLTAGE, "7.5"),
+            (env::VOLTAGE, "abc"),
+            (env::VOLTAGE_MV, "9300"),
+            (env::VOLTAGE_MV, "7900"),
+            (env::FREQ_MHZ, "99"),
+            (env::FREQ_MHZ, "651"),
+            (env::MIDSTATES, "3"),
+            (env::MIDSTATES, "8"),
+            (env::CHIP_DIFFICULTY, "0"),
+            (env::CHIP_DIFFICULTY, "100"),
+            (env::CHAINS, "9"),
+            (env::CHAINS, ","),
+            (env::PROBE_HOLD_SECS, "601"),
+            (env::MIN_FANS, "0"),
+            (env::MIN_FANS, "5"),
+            (env::ENUM_RETRIES, "7"),
+        ] {
+            assert!(cfg(&[bad]).is_err(), "{bad:?} should be rejected");
+        }
+        assert!(cfg(&[(env::VOLTAGE, "8.6"), (env::VOLTAGE_MV, "8600")]).is_err());
+    }
+
+    #[test]
+    fn default_frequency_is_reachable() {
+        let pll = PllConfig::from_frequency(CHIP_OSC_CLK_HZ, DEFAULT_FREQ_MHZ * 1_000_000).unwrap();
+        assert_eq!(pll.frequency_hz(CHIP_OSC_CLK_HZ), 250_000_000);
     }
 
     #[test]
