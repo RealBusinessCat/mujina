@@ -1,0 +1,890 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The Mujina [`HashThread`] for one Antminer S9 hashboard.
+//!
+//! Each powered chain gets a dedicated OS thread (the *hash loop*) that
+//! owns the hardware outright: the s9io core, the PIC power guard and the
+//! temperature sensor. The loop polls every millisecond and:
+//!
+//! 1. applies commands from the scheduler (new task, replace, idle),
+//! 2. tops up the FPGA work FIFO from the current task while the FIFO is
+//!    below its threshold (the FPGA paces frames out at `WORK_TIME`),
+//! 3. drains the nonce FIFO, verifying every nonce in software before a
+//!    [`Share`] goes to the scheduler,
+//! 4. reads the temperature sensor every couple of seconds and runs the
+//!    [`ThermalGuard`]; a trip stops work, powers the board off and
+//!    latches the fans at 100 %,
+//! 5. publishes status (hashrate from verified nonces, errors, temps).
+//!
+//! Polling MMIO from a plain thread keeps the hot path away from the
+//! async runtime. The [`S9HashThread`] handle only forwards commands. When
+//! the loop exits for any reason (shutdown, fault, handle dropped) it
+//! powers the chain off and closes the event channel, which tells the
+//! scheduler the thread is gone.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc as std_mpsc;
+use std::sync::{Arc, RwLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use anyhow::{Result, anyhow};
+use async_trait::async_trait;
+use bitcoin::pow::Target;
+use parking_lot::Mutex;
+use tokio::sync::{mpsc, oneshot};
+use tracing::{debug, error, info, warn};
+
+use super::sensor::Temperature;
+use super::thermal::{ThermalGuard, ThermalLimits, ThermalVerdict};
+use super::work::{NonceCheck, WorkGenerator, WorkRegistry, check_nonce};
+use crate::asic::bm1387::NUM_CORES_ON_CHIP;
+use crate::asic::bm1387::work::{MidstateCount, WorkSolution};
+use crate::asic::hash_thread::{
+    HashTask, HashThread, HashThreadCapabilities, HashThreadEvent, HashThreadStatus,
+};
+use crate::types::{Difficulty, HashRate};
+
+/// Hash loop poll period.
+const POLL_INTERVAL: Duration = Duration::from_millis(1);
+/// Work frames pushed per poll at most (keeps the loop responsive).
+const MAX_WORK_PER_POLL: usize = 8;
+/// Nonce frames drained per poll at most.
+const MAX_NONCES_PER_POLL: usize = 256;
+/// Window of the hashrate estimate.
+const HASHRATE_WINDOW: Duration = Duration::from_secs(60);
+
+/// Hardware a hash loop drives. Implemented by the board for a real
+/// chain, and by a simulator in tests.
+pub trait ChainHardware: Send + 'static {
+    /// The work FIFO is below its threshold and wants another frame.
+    fn wants_work(&mut self) -> bool;
+    /// Queue one work frame (FIFO words).
+    fn push_work(&mut self, words: &[u32]) -> Result<()>;
+    /// Next nonce frame, if any.
+    fn pop_nonce(&mut self) -> Result<Option<(u32, u32)>>;
+    /// Drop queued work and unread nonces.
+    fn flush_work(&mut self);
+    /// Read the hashboard temperature sensor.
+    fn read_temperature(&mut self) -> Result<Temperature>;
+    /// Responses the FPGA dropped for bad CRC (since bring-up).
+    fn crc_errors(&mut self) -> u32;
+    /// Stop work, turn the DC-DC converter off and hold the chips in
+    /// reset. Must be idempotent.
+    fn power_off(&mut self);
+}
+
+/// Fixed parameters of one hash loop.
+#[derive(Debug, Clone)]
+pub struct ChainParams {
+    /// Connector number (6, 7, 8).
+    pub chain: u8,
+    pub chips: usize,
+    pub pll_hz: u32,
+    pub midstates: MidstateCount,
+    /// Power-of-two difficulty programmed into the chips' ticket mask.
+    pub chip_difficulty: u32,
+    /// First work ID for real work (lower IDs went to opencore work).
+    pub first_work_id: u32,
+    pub thermal: ThermalLimits,
+    pub temp_interval: Duration,
+    pub status_interval: Duration,
+}
+
+impl ChainParams {
+    /// Nominal hashrate: every core tries one nonce per clock.
+    pub fn nominal_hashrate(&self) -> HashRate {
+        HashRate::from(u64::from(self.pll_hz) * (self.chips * NUM_CORES_ON_CHIP) as u64)
+    }
+}
+
+/// Live state of a chain, shared with the board for telemetry and fan
+/// control.
+#[derive(Debug, Clone, Default)]
+pub struct ChainTelemetry {
+    pub chain: u8,
+    pub running: bool,
+    pub hashing: bool,
+    pub temperature: Option<Temperature>,
+    pub hashrate: HashRate,
+    pub valid_nonces: u64,
+    pub hw_errors: u64,
+    pub shares: u64,
+    /// Set when the chain was shut down by a fault.
+    pub fault: Option<String>,
+}
+
+/// Called (from the hash loop) when a chain shuts itself down because of
+/// a fault: the board forces the fans to full speed.
+pub type FaultHook = Box<dyn Fn(u8, &str) + Send>;
+
+enum Command {
+    Configure,
+    Update(HashTask, oneshot::Sender<Result<Option<HashTask>>>),
+    Replace(HashTask, oneshot::Sender<Result<Option<HashTask>>>),
+    Idle(oneshot::Sender<Result<Option<HashTask>>>),
+}
+
+/// Scheduler-facing handle of one S9 chain.
+pub struct S9HashThread {
+    name: String,
+    commands: std_mpsc::Sender<Command>,
+    event_rx: Option<mpsc::Receiver<HashThreadEvent>>,
+    capabilities: HashThreadCapabilities,
+    status: Arc<RwLock<HashThreadStatus>>,
+}
+
+impl S9HashThread {
+    /// Start the hash loop for a brought-up chain. Returns the handle and
+    /// the loop's join handle (the board joins it on shutdown).
+    pub fn spawn<H: ChainHardware>(
+        params: ChainParams,
+        hardware: H,
+        telemetry: Arc<Mutex<ChainTelemetry>>,
+        stop: Arc<AtomicBool>,
+        on_fault: FaultHook,
+    ) -> Result<(Self, JoinHandle<()>)> {
+        let name = format!("Antminer S9 J{}", params.chain);
+        let (commands, command_rx) = std_mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel(100);
+        let status = Arc::new(RwLock::new(HashThreadStatus::default()));
+        {
+            let mut t = telemetry.lock();
+            t.chain = params.chain;
+            t.running = true;
+        }
+        let hash_loop = HashLoop {
+            registry: WorkRegistry::new(params.midstates, params.first_work_id),
+            chip_target: Difficulty::from(u64::from(params.chip_difficulty)).to_target(),
+            guard: ThermalGuard::new(params.thermal),
+            params,
+            hw: hardware,
+            commands: command_rx,
+            events: event_tx,
+            status: Arc::clone(&status),
+            telemetry,
+            stop,
+            on_fault,
+            generator: None,
+            current: None,
+            window: VecDeque::new(),
+            counters: Counters::default(),
+            last_crc_errors: 0,
+        };
+        let join = thread::Builder::new()
+            .name(format!("s9-j{}-hash", hash_loop.params.chain))
+            .spawn(move || hash_loop.run())?;
+        Ok((
+            Self {
+                name,
+                commands,
+                event_rx: Some(event_rx),
+                capabilities: HashThreadCapabilities::default(),
+                status,
+            },
+            join,
+        ))
+    }
+
+    async fn request(
+        &self,
+        make: impl FnOnce(oneshot::Sender<Result<Option<HashTask>>>) -> Command,
+    ) -> Result<Option<HashTask>> {
+        let (tx, rx) = oneshot::channel();
+        self.commands
+            .send(make(tx))
+            .map_err(|_| anyhow!("{}: hash loop has stopped", self.name))?;
+        rx.await
+            .map_err(|_| anyhow!("{}: hash loop stopped before answering", self.name))?
+    }
+}
+
+#[async_trait]
+impl HashThread for S9HashThread {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn capabilities(&self) -> &HashThreadCapabilities {
+        &self.capabilities
+    }
+
+    async fn configure(&mut self) -> Result<()> {
+        self.commands
+            .send(Command::Configure)
+            .map_err(|_| anyhow!("{}: hash loop has stopped", self.name))
+    }
+
+    async fn update_task(&mut self, new_task: HashTask) -> Result<Option<HashTask>> {
+        self.request(|tx| Command::Update(new_task, tx)).await
+    }
+
+    async fn replace_task(&mut self, new_task: HashTask) -> Result<Option<HashTask>> {
+        self.request(|tx| Command::Replace(new_task, tx)).await
+    }
+
+    async fn go_idle(&mut self) -> Result<Option<HashTask>> {
+        self.request(Command::Idle).await
+    }
+
+    fn take_event_receiver(&mut self) -> Option<mpsc::Receiver<HashThreadEvent>> {
+        self.event_rx.take()
+    }
+
+    fn status(&self) -> HashThreadStatus {
+        self.status.read().map(|s| s.clone()).unwrap_or_default()
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct Counters {
+    valid: u64,
+    hw_errors: u64,
+    duplicates: u64,
+    stale: u64,
+    shares: u64,
+    works: u64,
+}
+
+/// Why the loop ended.
+enum Exit {
+    Stop,
+    HandleDropped,
+    Fault(String),
+}
+
+struct HashLoop<H: ChainHardware> {
+    params: ChainParams,
+    hw: H,
+    commands: std_mpsc::Receiver<Command>,
+    events: mpsc::Sender<HashThreadEvent>,
+    status: Arc<RwLock<HashThreadStatus>>,
+    telemetry: Arc<Mutex<ChainTelemetry>>,
+    stop: Arc<AtomicBool>,
+    on_fault: FaultHook,
+    registry: WorkRegistry,
+    chip_target: Target,
+    guard: ThermalGuard,
+    generator: Option<WorkGenerator>,
+    current: Option<HashTask>,
+    /// (time, valid nonces so far) samples for the hashrate estimate.
+    window: VecDeque<(Instant, u64)>,
+    counters: Counters,
+    last_crc_errors: u32,
+}
+
+impl<H: ChainHardware> HashLoop<H> {
+    fn run(mut self) {
+        let chain = self.params.chain;
+        info!(
+            chain,
+            chips = self.params.chips,
+            mhz = self.params.pll_hz / 1_000_000,
+            midstates = self.params.midstates.count(),
+            chip_difficulty = self.params.chip_difficulty,
+            nominal = %self.params.nominal_hashrate().to_human_readable(),
+            "Hash loop started; waiting for work."
+        );
+        let exit = self.main_loop();
+        self.hw.power_off();
+        self.set_active(false);
+        {
+            let mut t = self.telemetry.lock();
+            t.running = false;
+            t.hashing = false;
+        }
+        match exit {
+            Exit::Stop => info!(chain, "Hash loop stopped; hashboard powered off."),
+            Exit::HandleDropped => {
+                info!(
+                    chain,
+                    "Scheduler released the chain; hashboard powered off."
+                )
+            }
+            Exit::Fault(reason) => {
+                error!(
+                    chain,
+                    reason = %reason,
+                    "CHAIN SHUT DOWN: work stopped, DC-DC converter off, fans forced to 100 %."
+                );
+                self.telemetry.lock().fault = Some(reason.clone());
+                (self.on_fault)(chain, &reason);
+            }
+        }
+        // Dropping self closes the event channel: the scheduler drops us.
+    }
+
+    fn main_loop(&mut self) -> Exit {
+        let start = Instant::now();
+        // Read the sensor right away: never hash before one good reading.
+        let mut next_temp = start;
+        let mut next_status = start + self.params.status_interval;
+        loop {
+            if self.stop.load(Ordering::SeqCst) {
+                return Exit::Stop;
+            }
+            loop {
+                match self.commands.try_recv() {
+                    Ok(cmd) => self.handle_command(cmd),
+                    Err(std_mpsc::TryRecvError::Empty) => break,
+                    Err(std_mpsc::TryRecvError::Disconnected) => return Exit::HandleDropped,
+                }
+            }
+            let now = Instant::now();
+            if now >= next_temp {
+                next_temp = now + self.params.temp_interval;
+                if let Some(reason) = self.check_temperature() {
+                    return Exit::Fault(reason);
+                }
+            }
+            if let Err(e) = self.feed_work() {
+                return Exit::Fault(format!("work FIFO stopped accepting work: {e:#}"));
+            }
+            self.drain_nonces();
+            if now >= next_status {
+                next_status = now + self.params.status_interval;
+                self.report_status(now);
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    fn handle_command(&mut self, cmd: Command) {
+        match cmd {
+            Command::Configure => {
+                let rate = self.params.nominal_hashrate();
+                if self
+                    .events
+                    .try_send(HashThreadEvent::ExpectedHashRate(rate))
+                    .is_err()
+                {
+                    debug!(
+                        chain = self.params.chain,
+                        "Event channel closed during configure."
+                    );
+                }
+            }
+            Command::Update(task, reply) => {
+                let result = self.start_task(task, false);
+                let _ = reply.send(result);
+            }
+            Command::Replace(task, reply) => {
+                let result = self.start_task(task, true);
+                let _ = reply.send(result);
+            }
+            Command::Idle(reply) => {
+                self.generator = None;
+                self.hw.flush_work();
+                self.set_active(false);
+                debug!(chain = self.params.chain, "Going idle.");
+                let _ = reply.send(Ok(self.current.take()));
+            }
+        }
+    }
+
+    /// Switch to `task`. With `replace` the old work is invalid: queued
+    /// frames are flushed and late nonces for it are ignored.
+    fn start_task(&mut self, task: HashTask, replace: bool) -> Result<Option<HashTask>> {
+        if self.guard_has_no_reading() {
+            // check_temperature runs first in every poll, so this only
+            // happens if the sensor failed its very first read.
+            return Err(anyhow!(
+                "chain {}: no temperature reading yet; refusing to hash",
+                self.params.chain
+            ));
+        }
+        let generator = WorkGenerator::new(Arc::new(task.clone()), self.params.midstates)?;
+        if replace {
+            self.hw.flush_work();
+            self.registry.clear();
+        }
+        if self.current.is_none() {
+            info!(
+                chain = self.params.chain,
+                job = %task.template.id,
+                "Hashing started."
+            );
+        } else {
+            debug!(chain = self.params.chain, job = %task.template.id, replace, "New work.");
+        }
+        self.generator = Some(generator);
+        self.set_active(true);
+        Ok(self.current.replace(task))
+    }
+
+    fn guard_has_no_reading(&self) -> bool {
+        self.telemetry.lock().temperature.is_none()
+    }
+
+    fn feed_work(&mut self) -> Result<()> {
+        let Some(generator) = self.generator.as_mut() else {
+            return Ok(());
+        };
+        for _ in 0..MAX_WORK_PER_POLL {
+            if !self.hw.wants_work() {
+                break;
+            }
+            let (frame, item) = match generator.next_work(self.registry.next_id()) {
+                Ok(w) => w,
+                Err(e) => {
+                    error!(chain = self.params.chain, error = %format!("{e:#}"), "Cannot build work; going idle.");
+                    self.generator = None;
+                    self.set_active(false);
+                    return Ok(());
+                }
+            };
+            let words = frame.to_fifo_words(self.params.midstates)?;
+            self.hw.push_work(&words)?;
+            self.registry.insert(item);
+            self.counters.works += 1;
+        }
+        Ok(())
+    }
+
+    fn drain_nonces(&mut self) {
+        for _ in 0..MAX_NONCES_PER_POLL {
+            let (w1, w2) = match self.hw.pop_nonce() {
+                Ok(Some(words)) => words,
+                Ok(None) => break,
+                Err(e) => {
+                    warn!(chain = self.params.chain, error = %format!("{e:#}"), "Nonce FIFO read failed.");
+                    self.counters.hw_errors += 1;
+                    break;
+                }
+            };
+            let solution = WorkSolution::from_fifo_words(self.params.midstates, w1, w2);
+            self.handle_nonce(&solution);
+        }
+    }
+
+    fn handle_nonce(&mut self, solution: &WorkSolution) {
+        let chain = self.params.chain;
+        match check_nonce(&mut self.registry, solution, self.chip_target) {
+            NonceCheck::Valid { share, hash_zeros } => {
+                self.counters.valid += 1;
+                if let Some(share) = share {
+                    let task = &self
+                        .registry
+                        .get_mut(solution.work_id)
+                        .expect("just checked")
+                        .task;
+                    match task.share_tx.try_send(share) {
+                        Ok(()) => {
+                            self.counters.shares += 1;
+                            debug!(
+                                chain,
+                                nonce = %format!("{:#010x}", solution.nonce),
+                                zeros = hash_zeros,
+                                "Verified share sent."
+                            );
+                        }
+                        Err(mpsc::error::TrySendError::Full(_)) => {
+                            debug!(chain, "Share channel full; share dropped.")
+                        }
+                        Err(mpsc::error::TrySendError::Closed(_)) => {
+                            debug!(chain, "Share channel closed (task replaced).")
+                        }
+                    }
+                }
+            }
+            NonceCheck::HardwareError => {
+                self.counters.hw_errors += 1;
+                let core = crate::asic::bm1387::CoreAddress::from_nonce(solution.nonce);
+                debug!(
+                    chain,
+                    nonce = %format!("{:#010x}", solution.nonce),
+                    work_id = solution.work_id,
+                    midstate = solution.midstate_idx,
+                    chip = core.chip,
+                    core = core.core,
+                    "Nonce failed software verification (hardware error)."
+                );
+            }
+            NonceCheck::Duplicate => {
+                self.counters.duplicates += 1;
+                self.counters.hw_errors += 1;
+            }
+            NonceCheck::UnknownWork => self.counters.stale += 1,
+        }
+    }
+
+    /// Read the sensor and apply the guard. Returns the trip reason.
+    fn check_temperature(&mut self) -> Option<String> {
+        let chain = self.params.chain;
+        let reading = match self.hw.read_temperature() {
+            Ok(t) => Some(t),
+            Err(e) => {
+                warn!(chain, error = %format!("{e:#}"), "Temperature read failed.");
+                None
+            }
+        };
+        let verdict = self.guard.observe(reading.as_ref());
+        match verdict {
+            ThermalVerdict::Ok => {
+                let t = reading.expect("ok verdict has a reading");
+                debug!(chain, die_c = ?t.die_c(), pcb_c = ?t.pcb_c(), "Temperature.");
+                let mut tel = self.telemetry.lock();
+                tel.temperature = Some(t);
+                drop(tel);
+                if let Ok(mut s) = self.status.write() {
+                    s.temperature_c = t.die_c().or(t.pcb_c());
+                }
+                None
+            }
+            ThermalVerdict::ReadFailed { failures } => {
+                warn!(
+                    chain,
+                    failures,
+                    limit = self.guard.limits().max_read_failures,
+                    "No usable temperature reading."
+                );
+                None
+            }
+            ThermalVerdict::Trip(reason) => {
+                // Stop feeding work first; power goes off on exit.
+                self.generator = None;
+                self.hw.flush_work();
+                Some(reason.to_string())
+            }
+        }
+    }
+
+    fn report_status(&mut self, now: Instant) {
+        let c = self.counters;
+        self.window.push_back((now, c.valid));
+        while self
+            .window
+            .front()
+            .is_some_and(|(t, _)| now.duration_since(*t) > HASHRATE_WINDOW)
+        {
+            self.window.pop_front();
+        }
+        let hashrate = match (self.window.front(), self.window.back()) {
+            (Some(&(t0, v0)), Some(&(t1, v1))) if t1 > t0 => {
+                let secs = t1.duration_since(t0).as_secs_f64();
+                let hashes =
+                    (v1 - v0) as f64 * f64::from(self.params.chip_difficulty) * 4_294_967_296.0;
+                HashRate::from((hashes / secs) as u64)
+            }
+            _ => HashRate::default(),
+        };
+        let crc = self.hw.crc_errors();
+        if crc > self.last_crc_errors {
+            warn!(
+                chain = self.params.chain,
+                new = crc - self.last_crc_errors,
+                total = crc,
+                "Chain responses dropped for bad CRC."
+            );
+            self.last_crc_errors = crc;
+        }
+        let temperature = {
+            let mut tel = self.telemetry.lock();
+            tel.hashrate = hashrate;
+            tel.valid_nonces = c.valid;
+            tel.hw_errors = c.hw_errors;
+            tel.shares = c.shares;
+            tel.hashing = self.generator.is_some();
+            tel.temperature
+        };
+        let fmt_c = |v: Option<f32>| v.map_or_else(|| "n/a".to_string(), |c| format!("{c:.1}"));
+        if self.generator.is_some() {
+            info!(
+                chain = self.params.chain,
+                hashrate = %hashrate.to_human_readable(),
+                nominal = %self.params.nominal_hashrate().to_human_readable(),
+                valid_nonces = c.valid,
+                hw_errors = c.hw_errors,
+                shares = c.shares,
+                stale = c.stale,
+                works = c.works,
+                die_c = %fmt_c(temperature.and_then(|t| t.die_c())),
+                pcb_c = %fmt_c(temperature.and_then(|t| t.pcb_c())),
+                "Chain status."
+            );
+        } else {
+            info!(
+                chain = self.params.chain,
+                die_c = %fmt_c(temperature.and_then(|t| t.die_c())),
+                pcb_c = %fmt_c(temperature.and_then(|t| t.pcb_c())),
+                "Chain idle (powered, no work)."
+            );
+        }
+        let status = HashThreadStatus {
+            hashrate,
+            chip_shares_found: c.valid,
+            pool_shares_submitted: c.shares,
+            hardware_errors: c.hw_errors,
+            temperature_c: temperature.and_then(|t| t.die_c().or(t.pcb_c())),
+            is_active: self.generator.is_some(),
+        };
+        if let Ok(mut s) = self.status.write() {
+            *s = status.clone();
+        }
+        let _ = self.events.try_send(HashThreadEvent::StatusUpdate(status));
+    }
+
+    fn set_active(&self, active: bool) {
+        if let Ok(mut s) = self.status.write() {
+            s.is_active = active;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::antminer_s9::sensor::Measurement;
+    use crate::board::antminer_s9::work::tests::{MASK2, block_task};
+    use crate::job_source::test_blocks::block_881423;
+    use std::sync::atomic::AtomicUsize;
+
+    #[derive(Clone, Default)]
+    struct Sim {
+        pushed: Arc<Mutex<Vec<Vec<u32>>>>,
+        nonces: Arc<Mutex<VecDeque<(u32, u32)>>>,
+        temps: Arc<Mutex<VecDeque<Option<Temperature>>>>,
+        last_temp: Arc<Mutex<Option<Temperature>>>,
+        flushes: Arc<AtomicUsize>,
+        powered_off: Arc<AtomicBool>,
+        /// Stop asking for work after this many frames.
+        max_works: usize,
+    }
+
+    fn cool() -> Temperature {
+        Temperature {
+            local: Measurement::Ok(40.0),
+            remote: Measurement::Ok(55.0),
+        }
+    }
+
+    impl ChainHardware for Sim {
+        fn wants_work(&mut self) -> bool {
+            self.pushed.lock().len() < self.max_works
+        }
+        fn push_work(&mut self, words: &[u32]) -> Result<()> {
+            self.pushed.lock().push(words.to_vec());
+            Ok(())
+        }
+        fn pop_nonce(&mut self) -> Result<Option<(u32, u32)>> {
+            Ok(self.nonces.lock().pop_front())
+        }
+        fn flush_work(&mut self) {
+            self.flushes.fetch_add(1, Ordering::SeqCst);
+        }
+        fn read_temperature(&mut self) -> Result<Temperature> {
+            let next = self.temps.lock().pop_front();
+            let t = match next {
+                Some(t) => t,
+                None => *self.last_temp.lock(),
+            };
+            *self.last_temp.lock() = t;
+            t.ok_or_else(|| anyhow!("sensor silent"))
+        }
+        fn crc_errors(&mut self) -> u32 {
+            0
+        }
+        fn power_off(&mut self) {
+            self.powered_off.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn params() -> ChainParams {
+        ChainParams {
+            chain: 7,
+            chips: 63,
+            pll_hz: 250_000_000,
+            midstates: MidstateCount::FOUR,
+            chip_difficulty: 64,
+            first_work_id: 114,
+            thermal: ThermalLimits::default(),
+            temp_interval: Duration::from_millis(5),
+            status_interval: Duration::from_millis(20),
+        }
+    }
+
+    struct Rig {
+        thread: S9HashThread,
+        join: JoinHandle<()>,
+        sim: Sim,
+        stop: Arc<AtomicBool>,
+        telemetry: Arc<Mutex<ChainTelemetry>>,
+        faults: Arc<Mutex<Vec<String>>>,
+    }
+
+    fn rig(sim: Sim) -> Rig {
+        *sim.last_temp.lock() = Some(cool());
+        let telemetry = Arc::new(Mutex::new(ChainTelemetry::default()));
+        let stop = Arc::new(AtomicBool::new(false));
+        let faults = Arc::new(Mutex::new(Vec::new()));
+        let f = Arc::clone(&faults);
+        let (thread, join) = S9HashThread::spawn(
+            params(),
+            sim.clone(),
+            Arc::clone(&telemetry),
+            Arc::clone(&stop),
+            Box::new(move |_, reason| f.lock().push(reason.to_string())),
+        )
+        .unwrap();
+        Rig {
+            thread,
+            join,
+            sim,
+            stop,
+            telemetry,
+            faults,
+        }
+    }
+
+    async fn wait_for(what: &str, cond: impl Fn() -> bool) {
+        for _ in 0..500 {
+            if cond() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("timed out waiting for {what}");
+    }
+
+    #[test]
+    fn nominal_hashrate() {
+        // 250 MHz * 63 chips * 114 cores.
+        assert_eq!(u64::from(params().nominal_hashrate()), 1_795_500_000_000);
+    }
+
+    #[tokio::test]
+    async fn real_nonce_flows_to_scheduler_as_verified_share() {
+        let mut rig = rig(Sim {
+            max_works: 3,
+            ..Default::default()
+        });
+        let mut events = rig.thread.take_event_receiver().unwrap();
+        rig.thread.configure().await.unwrap();
+        match events.recv().await {
+            Some(HashThreadEvent::ExpectedHashRate(r)) => {
+                assert_eq!(u64::from(r), 1_795_500_000_000)
+            }
+            other => panic!("unexpected event {other:?}"),
+        }
+        let (task, mut shares) = block_task(MASK2, 1);
+        wait_for("first temperature", || {
+            rig.telemetry.lock().temperature.is_some()
+        })
+        .await;
+        assert!(rig.thread.update_task(task).await.unwrap().is_none());
+        let pushed = Arc::clone(&rig.sim.pushed);
+        wait_for("work", || pushed.lock().len() == 3).await;
+        let first = rig.sim.pushed.lock()[0].clone();
+        assert_eq!(first.len(), 36);
+        // Work IDs start after the opencore work, in steps of 4.
+        assert_eq!(first[0], 114 << 2);
+        // The chip reports the block's nonce on midstate 3.
+        rig.sim
+            .nonces
+            .lock()
+            .push_back((block_881423::NONCE, (first[0] | 3) << 8));
+        // And a garbage nonce, which must not become a share.
+        rig.sim
+            .nonces
+            .lock()
+            .push_back((0x1234_5678, (first[0] | 1) << 8));
+        let share = tokio::time::timeout(Duration::from_secs(2), shares.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(share.hash, *block_881423::BLOCK_HASH);
+        assert_eq!(share.version, *block_881423::VERSION);
+        let telemetry = Arc::clone(&rig.telemetry);
+        wait_for("status", || telemetry.lock().hw_errors == 1).await;
+        assert_eq!(rig.telemetry.lock().valid_nonces, 1);
+        assert!(rig.thread.status().is_active);
+
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
+        assert!(rig.sim.powered_off.load(Ordering::SeqCst));
+        assert!(rig.faults.lock().is_empty());
+        assert!(!rig.telemetry.lock().running);
+    }
+
+    #[tokio::test]
+    async fn replace_flushes_and_idle_stops_work() {
+        let mut rig = rig(Sim {
+            max_works: 2,
+            ..Default::default()
+        });
+        wait_for("first temperature", || {
+            rig.telemetry.lock().temperature.is_some()
+        })
+        .await;
+        let (task, _shares) = block_task(MASK2, 1);
+        rig.thread.update_task(task.clone()).await.unwrap();
+        assert_eq!(rig.sim.flushes.load(Ordering::SeqCst), 0);
+        let old = rig.thread.replace_task(task).await.unwrap();
+        assert!(old.is_some());
+        assert_eq!(rig.sim.flushes.load(Ordering::SeqCst), 1);
+        assert!(rig.thread.go_idle().await.unwrap().is_some());
+        assert_eq!(rig.sim.flushes.load(Ordering::SeqCst), 2);
+        assert!(!rig.thread.status().is_active);
+        // Dropping the handle ends the loop and powers the board off.
+        drop(rig.thread);
+        rig.join.join().unwrap();
+        assert!(rig.sim.powered_off.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn rejects_jobs_without_version_rolling() {
+        let mut rig = rig(Sim::default());
+        wait_for("first temperature", || {
+            rig.telemetry.lock().temperature.is_some()
+        })
+        .await;
+        let (task, _shares) = block_task(0, 1);
+        let err = rig.thread.update_task(task).await.unwrap_err();
+        assert!(err.to_string().contains("version-rolling"));
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn over_temperature_shuts_chain_down() {
+        let sim = Sim {
+            max_works: 1000,
+            ..Default::default()
+        };
+        let mut rig = rig(sim);
+        let mut events = rig.thread.take_event_receiver().unwrap();
+        wait_for("first temperature", || {
+            rig.telemetry.lock().temperature.is_some()
+        })
+        .await;
+        let (task, _shares) = block_task(MASK2, 1);
+        rig.thread.update_task(task).await.unwrap();
+        rig.sim.temps.lock().push_back(Some(Temperature {
+            local: Measurement::Ok(50.0),
+            remote: Measurement::Ok(86.0),
+        }));
+        rig.join.join().unwrap();
+        assert!(rig.sim.powered_off.load(Ordering::SeqCst));
+        let faults = rig.faults.lock().clone();
+        assert_eq!(faults.len(), 1);
+        assert!(faults[0].contains("ASIC die at 86.0 C"), "{faults:?}");
+        assert!(rig.telemetry.lock().fault.is_some());
+        // Event channel closes so the scheduler drops the thread.
+        while events.recv().await.is_some() {}
+        assert!(rig.thread.go_idle().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn lost_sensor_shuts_chain_down() {
+        let rig = rig(Sim::default());
+        wait_for("first temperature", || {
+            rig.telemetry.lock().temperature.is_some()
+        })
+        .await;
+        *rig.sim.last_temp.lock() = None;
+        rig.join.join().unwrap();
+        assert!(rig.sim.powered_off.load(Ordering::SeqCst));
+        assert!(rig.faults.lock()[0].contains("failed 5 reads"));
+    }
+}
