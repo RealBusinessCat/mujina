@@ -20,5 +20,6 @@
 //! the `zynq-io-am1-s9` IP core documentation.
 
 pub mod protocol;
+pub mod work;
 
 pub use protocol::*;
