@@ -98,21 +98,43 @@ pub fn detect_chips(link: &mut impl CommandLink, timeout: Duration) -> Result<Ve
 }
 
 /// Reset every chip's address, then assign addresses 0, 4, 8, ...
+///
+/// Every command waits until it has left the host, and
+/// `set_address_delay` is slept after each `SET_ADDRESS` so the chip can
+/// latch its address and re-enable forwarding to the next chip before
+/// the following address is sent.
 pub fn assign_addresses(
     link: &mut impl CommandLink,
     count: usize,
     inactive_delay: Duration,
+    set_address_delay: Duration,
 ) -> Result<()> {
     // Repeat so that every chip sees the request.
     for _ in 0..3 {
-        link.send(&Command::ChainInactive, false)?;
+        link.send(&Command::ChainInactive, true)?;
         thread::sleep(inactive_delay);
     }
     for index in 0..count {
         let chip = ChipAddress::chip(index)?;
-        link.send(&Command::SetAddress { chip }, false)?;
+        link.send(&Command::SetAddress { chip }, true)?;
+        thread::sleep(set_address_delay);
     }
     Ok(())
+}
+
+/// Ask chip 0 alone for its `CHIP_ADDRESS` register.
+///
+/// Diagnostic for a failed address verification: any reply shows that
+/// chip 0 accepted its address.
+pub fn query_chip0_address(
+    link: &mut impl CommandLink,
+    timeout: Duration,
+) -> Result<Vec<RegisterResponse>> {
+    let cmd = Command::GetStatus {
+        address: ChipAddress::One(0),
+        register: reg::CHIP_ADDRESS,
+    };
+    link.query(&cmd, timeout)
 }
 
 /// Re-read every chip and confirm the addresses landed in chain order.
@@ -156,6 +178,7 @@ mod tests {
         ids: Vec<u16>,
         addresses: Vec<Option<u8>>,
         sent: Vec<Command>,
+        waits: Vec<bool>,
     }
 
     impl SimChain {
@@ -164,14 +187,16 @@ mod tests {
                 ids: vec![0x1387; n],
                 addresses: vec![Some(0); n],
                 sent: Vec::new(),
+                waits: Vec::new(),
             }
         }
     }
 
     impl CommandLink for SimChain {
-        fn send(&mut self, command: &Command, _wait: bool) -> Result<()> {
+        fn send(&mut self, command: &Command, wait: bool) -> Result<()> {
             command.encode()?;
             self.sent.push(*command);
+            self.waits.push(wait);
             match *command {
                 Command::ChainInactive => self.addresses.iter_mut().for_each(|a| *a = None),
                 Command::SetAddress { chip } => {
@@ -210,7 +235,7 @@ mod tests {
         let mut sim = SimChain::new(63);
         let chips = detect_chips(&mut sim, T).unwrap();
         assert_eq!(chips.len(), 63);
-        assign_addresses(&mut sim, chips.len(), T).unwrap();
+        assign_addresses(&mut sim, chips.len(), T, T).unwrap();
         let verified = verify_addresses(&mut sim, 63, T).unwrap();
         assert_eq!(verified.first().unwrap().address, 0);
         assert_eq!(verified[1].address, 4);
@@ -225,6 +250,25 @@ mod tests {
                 chip: ChipAddress::One(0)
             }
         );
+        // Every addressing command waits until it has left the host.
+        assert_eq!(sim.waits.len(), 3 + 63);
+        assert!(sim.waits.iter().all(|wait| *wait));
+    }
+
+    #[test]
+    fn chip0_diagnostic_is_unicast() {
+        let mut sim = SimChain::new(63);
+        assign_addresses(&mut sim, 63, T, T).unwrap();
+        let replies = query_chip0_address(&mut sim, T).unwrap();
+        assert_eq!(replies.len(), 63);
+        assert_eq!(
+            sim.sent.last(),
+            Some(&Command::GetStatus {
+                address: ChipAddress::One(0),
+                register: reg::CHIP_ADDRESS
+            })
+        );
+        assert_eq!(ChipAddressReg::from_value(replies[0].value).address, 0);
     }
 
     #[test]
@@ -264,7 +308,7 @@ mod tests {
     #[test]
     fn verify_catches_missing_and_misaddressed_chips() {
         let mut sim = SimChain::new(63);
-        assign_addresses(&mut sim, 63, T).unwrap();
+        assign_addresses(&mut sim, 63, T, T).unwrap();
         let err = verify_addresses(&mut sim, 62, T).unwrap_err();
         assert!(matches!(
             err.downcast_ref::<EnumerationError>(),
@@ -273,7 +317,7 @@ mod tests {
 
         // Only 10 addresses handed out: chip 10 keeps no address.
         let mut sim = SimChain::new(12);
-        assign_addresses(&mut sim, 10, T).unwrap();
+        assign_addresses(&mut sim, 10, T, T).unwrap();
         let err = verify_addresses(&mut sim, 12, T).unwrap_err();
         assert_eq!(
             err.downcast_ref::<EnumerationError>(),
