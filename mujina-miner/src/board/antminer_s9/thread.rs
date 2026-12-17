@@ -38,7 +38,7 @@ use tracing::{debug, error, info, warn};
 
 use super::sensor::Temperature;
 use super::thermal::{ThermalGuard, ThermalLimits, ThermalVerdict};
-use super::work::{NonceCheck, WorkGenerator, WorkRegistry, check_nonce};
+use super::work::{NonceCheck, WorkGenerator, WorkRegistry, check_nonce_with_lookup};
 use crate::asic::bm1387::NUM_CORES_ON_CHIP;
 use crate::asic::bm1387::work::{MidstateCount, WorkSolution};
 use crate::asic::hash_thread::{
@@ -54,6 +54,9 @@ const MAX_WORK_PER_POLL: usize = 8;
 const MAX_NONCES_PER_POLL: usize = 256;
 /// Window of the hashrate estimate.
 const HASHRATE_WINDOW: Duration = Duration::from_secs(60);
+/// How often the hashrate in the telemetry and thread status is refreshed
+/// between status log lines.
+const HASHRATE_UPDATE: Duration = Duration::from_secs(2);
 
 /// Hardware a hash loop drives. Implemented by the board for a real
 /// chain, and by a simulator in tests.
@@ -169,6 +172,7 @@ impl S9HashThread {
             generator: None,
             current: None,
             window: VecDeque::new(),
+            rate_base: None,
             counters: Counters::default(),
             last_crc_errors: 0,
         };
@@ -243,6 +247,13 @@ struct Counters {
     hw_errors: u64,
     duplicates: u64,
     stale: u64,
+    /// Nonces that failed under their reported work but verified under a
+    /// recent earlier work: at a multiple of the chip work ID window
+    /// (FPGA ID rebuilt too high), or at another distance.
+    remapped_aliased: u64,
+    remapped_other: u64,
+    /// Hardware errors still carrying an opencore work ID.
+    startup_nonces: u64,
     shares: u64,
     works: u64,
 }
@@ -270,6 +281,9 @@ struct HashLoop<H: ChainHardware> {
     current: Option<HashTask>,
     /// (time, valid nonces so far) samples for the hashrate estimate.
     window: VecDeque<(Instant, u64)>,
+    /// Start of the current hashing period: the oldest point the
+    /// estimate may use once older samples have left the window.
+    rate_base: Option<(Instant, u64)>,
     counters: Counters,
     last_crc_errors: u32,
 }
@@ -320,6 +334,7 @@ impl<H: ChainHardware> HashLoop<H> {
         // Read the sensor right away: never hash before one good reading.
         let mut next_temp = start;
         let mut next_status = start + self.params.status_interval;
+        let mut next_rate = start + HASHRATE_UPDATE;
         loop {
             if self.stop.load(Ordering::SeqCst) {
                 return Exit::Stop;
@@ -344,7 +359,11 @@ impl<H: ChainHardware> HashLoop<H> {
             self.drain_nonces();
             if now >= next_status {
                 next_status = now + self.params.status_interval;
+                next_rate = now + HASHRATE_UPDATE;
                 self.report_status(now);
+            } else if now >= next_rate {
+                next_rate = now + HASHRATE_UPDATE;
+                self.publish_hashrate(now);
             }
             thread::sleep(POLL_INTERVAL);
         }
@@ -400,6 +419,10 @@ impl<H: ChainHardware> HashLoop<H> {
             self.registry.clear();
         }
         if self.current.is_none() {
+            // First work of a hashing period: start the hashrate window
+            // here so the first status report already spans real time.
+            self.rate_base = Some((Instant::now(), self.counters.valid));
+            self.window.clear();
             info!(
                 chain = self.params.chain,
                 job = %task.template.id,
@@ -460,15 +483,37 @@ impl<H: ChainHardware> HashLoop<H> {
 
     fn handle_nonce(&mut self, solution: &WorkSolution) {
         let chain = self.params.chain;
-        match check_nonce(&mut self.registry, solution, self.chip_target) {
+        let (check, found) = check_nonce_with_lookup(
+            &mut self.registry,
+            solution,
+            self.chip_target,
+            self.params.midstates,
+        );
+        if let Some(found) = found {
+            if found.aliased {
+                self.counters.remapped_aliased += 1;
+            } else {
+                self.counters.remapped_other += 1;
+            }
+            debug!(
+                chain,
+                nonce = %format!("{:#010x}", solution.nonce),
+                reported_work_id = solution.work_id,
+                found_work_id = found.work_id,
+                age = found.age,
+                midstate = solution.midstate_idx,
+                aliased = found.aliased,
+                "Nonce verified under an earlier work than the one it was reported for."
+            );
+        }
+        // The work the nonce belongs to (differs from the reported ID
+        // only when the lookup found it under an earlier work).
+        let work_id = found.map_or(solution.work_id, |f| f.work_id);
+        match check {
             NonceCheck::Valid { share, hash_zeros } => {
                 self.counters.valid += 1;
                 if let Some(share) = share {
-                    let task = &self
-                        .registry
-                        .get_mut(solution.work_id)
-                        .expect("just checked")
-                        .task;
+                    let task = &self.registry.get_mut(work_id).expect("just checked").task;
                     match task.share_tx.try_send(share) {
                         Ok(()) => {
                             self.counters.shares += 1;
@@ -490,6 +535,10 @@ impl<H: ChainHardware> HashLoop<H> {
             }
             NonceCheck::HardwareError => {
                 self.counters.hw_errors += 1;
+                if solution.work_id < self.params.first_work_id {
+                    // Still tagged with an opencore (startup) work ID.
+                    self.counters.startup_nonces += 1;
+                }
                 let core = crate::asic::bm1387::CoreAddress::from_nonce(solution.nonce);
                 debug!(
                     chain,
@@ -550,25 +599,50 @@ impl<H: ChainHardware> HashLoop<H> {
         }
     }
 
-    fn report_status(&mut self, now: Instant) {
-        let c = self.counters;
-        self.window.push_back((now, c.valid));
-        while self
-            .window
-            .front()
-            .is_some_and(|(t, _)| now.duration_since(*t) > HASHRATE_WINDOW)
+    /// Hashrate from verified nonces over the last [`HASHRATE_WINDOW`].
+    fn update_hashrate(&mut self, now: Instant) -> HashRate {
+        let valid = self.counters.valid;
+        self.window.push_back((now, valid));
+        // Drop samples older than the window, but keep one as the start
+        // of the measured span.
+        while self.window.len() > 1
+            && self
+                .window
+                .get(1)
+                .is_some_and(|(t, _)| now.duration_since(*t) > HASHRATE_WINDOW)
         {
             self.window.pop_front();
         }
-        let hashrate = match (self.window.front(), self.window.back()) {
-            (Some(&(t0, v0)), Some(&(t1, v1))) if t1 > t0 => {
-                let secs = t1.duration_since(t0).as_secs_f64();
-                let hashes =
-                    (v1 - v0) as f64 * f64::from(self.params.chip_difficulty) * 4_294_967_296.0;
-                HashRate::from((hashes / secs) as u64)
-            }
-            _ => HashRate::default(),
+        let oldest = match (self.window.front(), self.rate_base) {
+            (Some(&front), Some(base)) if front.0 < base.0 => base,
+            (Some(&front), _) => front,
+            (None, Some(base)) => base,
+            (None, None) => return HashRate::default(),
         };
+        let (t0, v0) = oldest;
+        if now <= t0 || valid < v0 {
+            return HashRate::default();
+        }
+        let secs = now.duration_since(t0).as_secs_f64();
+        // Each nonce verified at the chip ticket difficulty stands for
+        // `chip_difficulty * 2^32` hashes.
+        let hashes = (valid - v0) as f64 * f64::from(self.params.chip_difficulty) * 4_294_967_296.0;
+        HashRate::from((hashes / secs) as u64)
+    }
+
+    /// Refresh the hashrate everywhere it is read (board telemetry, thread
+    /// status) without logging.
+    fn publish_hashrate(&mut self, now: Instant) {
+        let hashrate = self.update_hashrate(now);
+        self.telemetry.lock().hashrate = hashrate;
+        if let Ok(mut s) = self.status.write() {
+            s.hashrate = hashrate;
+        }
+    }
+
+    fn report_status(&mut self, now: Instant) {
+        let hashrate = self.update_hashrate(now);
+        let c = self.counters;
         let crc = self.hw.crc_errors();
         if crc > self.last_crc_errors {
             warn!(
@@ -596,8 +670,12 @@ impl<H: ChainHardware> HashLoop<H> {
                 nominal = %self.params.nominal_hashrate().to_human_readable(),
                 valid_nonces = c.valid,
                 hw_errors = c.hw_errors,
+                remapped_aliased = c.remapped_aliased,
+                remapped_other = c.remapped_other,
+                startup_nonces = c.startup_nonces,
                 shares = c.shares,
                 stale = c.stale,
+                duplicates = c.duplicates,
                 works = c.works,
                 die_c = %fmt_c(temperature.and_then(|t| t.die_c())),
                 pcb_c = %fmt_c(temperature.and_then(|t| t.pcb_c())),

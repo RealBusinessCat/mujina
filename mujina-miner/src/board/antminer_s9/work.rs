@@ -264,6 +264,20 @@ impl WorkRegistry {
         self.slots.get_mut(id as usize).and_then(Option::as_mut)
     }
 
+    pub fn get(&self, id: u32) -> Option<&InFlight> {
+        self.slots.get(id as usize).and_then(Option::as_ref)
+    }
+
+    /// Number of work ID slots.
+    pub fn len(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// Whether no work is stored.
+    pub fn is_empty(&self) -> bool {
+        self.slots.iter().all(Option::is_none)
+    }
+
     /// Forget everything (work invalidated).
     pub fn clear(&mut self) {
         self.slots.iter_mut().for_each(|s| *s = None);
@@ -303,6 +317,116 @@ pub fn hash_leading_zeros(hash: &bitcoin::BlockHash) -> u32 {
     zeros
 }
 
+/// How many recent works back a nonce is checked against when it fails
+/// verification under the work it names (see [`check_nonce_with_lookup`]).
+pub const LOOKUP_DEPTH: u32 = 64;
+
+/// Work IDs the s9io core can tell apart from a chip's reply. The chips
+/// echo only 7 bits of the extended work ID (work ID plus midstate
+/// index); the core rebuilds the upper bits from the last work it sent,
+/// assuming the reply is at most 127 extended IDs old. An older reply is
+/// rebuilt one or more multiples of 128 extended IDs too high.
+pub const CHIP_ID_WINDOW: u32 = 128;
+
+/// Where a nonce that failed under its reported work was found instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FoundElsewhere {
+    /// The work ID whose header the nonce hashes for.
+    pub work_id: u32,
+    /// How many works before the reported one that work was sent.
+    pub age: u32,
+    /// Whether `age` is a multiple of the chip work ID window, i.e. the
+    /// FPGA rebuilt the ID one window too high.
+    pub aliased: bool,
+}
+
+/// [`check_nonce`], plus a second lookup for nonces that fail.
+///
+/// The reported work ID is tried first, exactly as [`check_nonce`] does.
+/// If the nonce does not verify there, the last [`LOOKUP_DEPTH`] works are
+/// tried (every midstate), newest first, and the nonce is accepted for the
+/// first work whose header it hashes for. A nonce that matches none of
+/// them is a hardware error. With 32 required leading zero bits a wrong
+/// header matches by chance with probability 2^-32 per try, so the lookup
+/// does not create meaningful false positives.
+pub fn check_nonce_with_lookup(
+    registry: &mut WorkRegistry,
+    solution: &WorkSolution,
+    chip_target: Target,
+    midstates: MidstateCount,
+) -> (NonceCheck, Option<FoundElsewhere>) {
+    let first = check_nonce(registry, solution, chip_target);
+    let unmatched = match first {
+        NonceCheck::HardwareError => false,
+        // A work ID that was never sent (e.g. an opencore ID) or was
+        // cleared: the nonce may still belong to a recent earlier work.
+        NonceCheck::UnknownWork => true,
+        _ => return (first, None),
+    };
+    let slots = registry.len() as u32;
+    let window = CHIP_ID_WINDOW >> midstates.log2();
+    let depth = LOOKUP_DEPTH.min(slots - 1);
+    // Age 0 covers the other midstates of the reported work.
+    for age in 0..=depth {
+        let id = (solution.work_id + slots - age) % slots;
+        let Some(item) = registry.get(id) else {
+            continue;
+        };
+        for idx in 0..item.versions.len() {
+            if age == 0 && idx as u32 == solution.midstate_idx {
+                continue;
+            }
+            let Some(header) = item.header(idx, solution.nonce) else {
+                continue;
+            };
+            let hash = header.block_hash();
+            let hash_zeros = hash_leading_zeros(&hash);
+            if hash_zeros < 32 {
+                continue;
+            }
+            let found = FoundElsewhere {
+                work_id: id,
+                age,
+                aliased: age > 0 && age % window == 0,
+            };
+            let item = registry.get_mut(id).expect("checked above");
+            let key = (solution.nonce, idx as u32);
+            if item.seen.contains(&key) {
+                return (NonceCheck::Duplicate, Some(found));
+            }
+            item.seen.push(key);
+            let share = share_for(item, header, hash, chip_target);
+            return (NonceCheck::Valid { share, hash_zeros }, Some(found));
+        }
+    }
+    if unmatched {
+        // Nothing matched: keep it classified as stale, not as an error.
+        return (first, None);
+    }
+    (first, None)
+}
+
+/// Build the share for a verified `header`, if it meets the task target.
+fn share_for(
+    item: &InFlight,
+    header: BlockHeader,
+    hash: bitcoin::BlockHash,
+    chip_target: Target,
+) -> Option<Share> {
+    let task = &item.task;
+    task.share_target.is_met_by(hash).then(|| {
+        let expected_work: Work = std::cmp::max(chip_target.to_work(), task.share_target.to_work());
+        Share {
+            nonce: header.nonce,
+            hash,
+            version: header.version,
+            ntime: item.ntime,
+            extranonce: item.extranonce,
+            expected_work,
+        }
+    })
+}
+
 /// Verify `solution` against what was sent and build the share.
 ///
 /// `chip_target` is the target matching the chips' ticket mask; a share's
@@ -329,18 +453,7 @@ pub fn check_nonce(
     if hash_zeros < 32 {
         return NonceCheck::HardwareError;
     }
-    let task = &item.task;
-    let share = task.share_target.is_met_by(hash).then(|| {
-        let expected_work: Work = std::cmp::max(chip_target.to_work(), task.share_target.to_work());
-        Share {
-            nonce: solution.nonce,
-            hash,
-            version: header.version,
-            ntime: item.ntime,
-            extranonce: item.extranonce,
-            expected_work,
-        }
-    });
+    let share = share_for(item, header, hash, chip_target);
     NonceCheck::Valid { share, hash_zeros }
 }
 
@@ -581,6 +694,109 @@ pub(crate) mod tests {
         assert!(err.to_string().contains("MUJINA_S9_MIDSTATES=1"));
         // A single midstate works without rolling.
         assert!(WorkGenerator::new(Arc::new(task), MidstateCount::ONE).is_ok());
+    }
+
+    /// Registry holding `n` consecutive works of the block task, IDs from
+    /// 114 on; the first work carries the block's real version in
+    /// midstate 3.
+    fn filled_registry(n: u32) -> WorkRegistry {
+        let (task, _rx) = block_task(MASK2, 1);
+        let mut generator = WorkGenerator::new(Arc::new(task), MidstateCount::FOUR).unwrap();
+        let mut registry = WorkRegistry::new(MidstateCount::FOUR, 114);
+        for _ in 0..n {
+            let (_, item) = generator.next_work(registry.next_id()).unwrap();
+            registry.insert(item);
+        }
+        registry
+    }
+
+    #[test]
+    fn nonce_reported_under_later_work_is_found_by_lookup() {
+        // Work 114 holds the block header; works 115.. are different.
+        let mut registry = filled_registry(40);
+        let reported = WorkSolution {
+            nonce: block_881423::NONCE,
+            work_id: 114 + 32,
+            midstate_idx: 3,
+            solution_idx: 0,
+        };
+        let (check, found) =
+            check_nonce_with_lookup(&mut registry, &reported, chip_target(), MidstateCount::FOUR);
+        match check {
+            NonceCheck::Valid {
+                share: Some(share), ..
+            } => {
+                assert_eq!(share.hash, *block_881423::BLOCK_HASH);
+            }
+            other => panic!("expected a share, got {other:?}"),
+        }
+        // 4 midstates: the 7-bit chip ID window is 32 works.
+        assert_eq!(
+            found,
+            Some(FoundElsewhere {
+                work_id: 114,
+                age: 32,
+                aliased: true
+            })
+        );
+        // Reported again under the same wrong ID: counted as duplicate.
+        let (check, _) =
+            check_nonce_with_lookup(&mut registry, &reported, chip_target(), MidstateCount::FOUR);
+        assert!(matches!(check, NonceCheck::Duplicate));
+    }
+
+    #[test]
+    fn lookup_wraps_around_the_id_space_and_keeps_real_errors() {
+        let mut registry = filled_registry(1);
+        let slots = registry.len() as u32;
+        // Pretend the block's work sits at the end of the ID space and the
+        // reported ID wrapped to the start.
+        let item = registry.get(114).unwrap().clone();
+        registry.slots[slots as usize - 2] = Some(item.clone());
+        // Slot 1 holds a different work, so the reported ID is known.
+        let registry2 = filled_registry(3);
+        registry.slots[1] = Some(registry2.get(116).unwrap().clone());
+        let reported = WorkSolution {
+            nonce: block_881423::NONCE,
+            work_id: 1,
+            midstate_idx: 3,
+            solution_idx: 0,
+        };
+        let (check, found) =
+            check_nonce_with_lookup(&mut registry, &reported, chip_target(), MidstateCount::FOUR);
+        assert!(matches!(check, NonceCheck::Valid { .. }));
+        assert_eq!(found.map(|f| (f.work_id, f.age)), Some((slots - 2, 3)));
+
+        let garbage = WorkSolution {
+            nonce: 0x1234_5678,
+            ..reported
+        };
+        let (check, found) =
+            check_nonce_with_lookup(&mut registry, &garbage, chip_target(), MidstateCount::FOUR);
+        assert!(matches!(check, NonceCheck::HardwareError));
+        assert!(found.is_none());
+        let unknown = WorkSolution {
+            work_id: 5000,
+            ..reported
+        };
+        let (check, _) =
+            check_nonce_with_lookup(&mut registry, &unknown, chip_target(), MidstateCount::FOUR);
+        assert!(matches!(check, NonceCheck::UnknownWork));
+    }
+
+    #[test]
+    fn correct_nonce_needs_no_lookup() {
+        let mut registry = filled_registry(1);
+        let solution = WorkSolution {
+            nonce: block_881423::NONCE,
+            work_id: 114,
+            midstate_idx: 3,
+            solution_idx: 0,
+        };
+        let (check, found) =
+            check_nonce_with_lookup(&mut registry, &solution, chip_target(), MidstateCount::FOUR);
+        assert!(matches!(check, NonceCheck::Valid { share: Some(_), .. }));
+        assert!(found.is_none());
     }
 
     #[test]
