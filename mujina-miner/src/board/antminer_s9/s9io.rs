@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 
 use super::uio::{self, ChainWindow, Mmio, UioDeviceInfo};
-use crate::asic::bm1387::{Command, RegisterResponse};
+use crate::asic::bm1387::{ChipAddress, Command, RegisterResponse};
 
 /// Clock of the s9io core (AXI clock).
 pub const IP_CORE_CLK_HZ: u32 = 50_000_000;
@@ -343,6 +343,119 @@ impl S9ioChain {
             }
         }
         Ok(responses)
+    }
+
+    /// Read `register` from one chip: a unicast `GET_STATUS` answered by
+    /// exactly that chip, so the first reply is the answer. Much faster
+    /// than [`Self::query`], which waits for the line to go quiet.
+    pub fn read_register(&self, chip: ChipAddress, register: u8, timeout: Duration) -> Result<u32> {
+        if chip.is_broadcast() {
+            bail!("chain {}: read_register needs a single chip", self.chain);
+        }
+        self.send_command(
+            &Command::GetStatus {
+                address: chip,
+                register,
+            },
+            false,
+        )?;
+        match self.recv_response(timeout)? {
+            Some(r) => Ok(r.value),
+            None => bail!(
+                "chain {}: chip {:#04x} did not answer a read of register {register:#04x}",
+                self.chain,
+                chip.hw_addr()
+            ),
+        }
+    }
+
+    /// Write `value` to `register` on one chip or all chips and wait until
+    /// the command has left the FPGA.
+    pub fn write_register(&self, address: ChipAddress, register: u8, value: u32) -> Result<()> {
+        self.send_command(
+            &Command::SetConfig {
+                address,
+                register,
+                value,
+            },
+            true,
+        )
+    }
+
+    /// Clear the CRC error counter (`CTRL.ERR_CNT_CLEAR` is write-one).
+    pub fn clear_crc_errors(&self) {
+        self.common
+            .modify(common::CTRL, |v| v | common::CTRL_ERR_CNT_CLEAR);
+    }
+
+    /// Flush both work FIFOs: queued work is dropped and unread nonces
+    /// are discarded. Used when work is invalidated (new block, idle).
+    pub fn reset_work_fifos(&self) {
+        self.work_tx.write(work_tx::CTRL, work_tx::CTRL_RST_TX_FIFO);
+        self.work_rx.write(work_rx::CTRL, work_rx::CTRL_RST_RX_FIFO);
+    }
+
+    /// Set `WORK_TX_IRQ_THR`: `WORK_TX_STAT.IRQ_PEND` is raised while the
+    /// work FIFO holds fewer than `words` words. This driver polls that
+    /// flag (interrupts stay off) as "room for more work".
+    pub fn set_work_tx_threshold(&self, words: u32) {
+        self.work_tx.write(work_tx::IRQ_THR, words);
+    }
+
+    /// Whether the work FIFO has dropped below its threshold and wants
+    /// another work frame.
+    pub fn work_tx_wants_work(&self) -> bool {
+        self.work_tx.read(work_tx::STAT) & work_tx::STAT_IRQ_PEND != 0
+    }
+
+    /// Whether the work FIFO is completely drained.
+    pub fn work_tx_empty(&self) -> bool {
+        self.work_tx.read(work_tx::STAT) & work_tx::STAT_TX_EMPTY != 0
+    }
+
+    /// Extended ID of the last work the FPGA sent to the chips.
+    pub fn work_tx_last_id(&self) -> u32 {
+        self.work_tx.read(work_tx::LAST_ID) & 0xffff
+    }
+
+    /// Queue one work frame. Callers only push after
+    /// [`Self::work_tx_wants_work`], so the FIFO (2048 words) always has
+    /// room; a full FIFO here means the core stopped sending.
+    pub fn push_work(&self, words: &[u32]) -> Result<()> {
+        for &word in words {
+            self.wait_for("work TX FIFO space", TX_TIMEOUT, |s| {
+                s.work_tx.read(work_tx::STAT) & work_tx::STAT_TX_FULL == 0
+            })?;
+            self.work_tx.write(work_tx::FIFO, word);
+        }
+        Ok(())
+    }
+
+    /// Pop one nonce frame (two words) from the work RX FIFO, if any.
+    pub fn pop_nonce(&self) -> Result<Option<(u32, u32)>> {
+        let empty = |s: &Self| s.work_rx.read(work_rx::STAT) & work_rx::STAT_RX_EMPTY != 0;
+        if empty(self) {
+            return Ok(None);
+        }
+        let word1 = self.work_rx.read(work_rx::FIFO);
+        // The core stores both words of a frame together; give it a
+        // moment anyway before calling it a framing error.
+        self.wait_for(
+            "second word of a nonce frame",
+            Duration::from_millis(5),
+            |s| !empty(s),
+        )
+        .with_context(|| format!("chain {}: work RX FIFO framing error", self.chain))?;
+        let word2 = self.work_rx.read(work_rx::FIFO);
+        Ok(Some((word1, word2)))
+    }
+
+    /// Raw `work-tx` and `work-rx` STAT registers, for diagnostics.
+    pub fn work_stat(&self) -> (u32, u32) {
+        (
+            self.work_tx.read(work_tx::STAT),
+            self.work_rx.read(work_rx::STAT),
+        )
     }
 
     /// Discard any responses still sitting in the RX FIFO.
