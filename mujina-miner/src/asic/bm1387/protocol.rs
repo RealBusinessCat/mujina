@@ -561,6 +561,18 @@ impl PllConfig {
         Ok(best)
     }
 
+    /// Bit 31 of the PLL register reads back as the PLL lock flag: set
+    /// once the PLL has locked onto the programmed dividers. It is never
+    /// written.
+    pub const LOCKED_BIT: u32 = 1 << 31;
+
+    /// Whether a PLL register readback shows the setting `expected`
+    /// (ignoring the lock flag) with the PLL locked.
+    pub fn readback_matches(expected: u32, readback: u32) -> bool {
+        readback & Self::LOCKED_BIT != 0
+            && (readback & !Self::LOCKED_BIT) == (expected & !Self::LOCKED_BIT)
+    }
+
     /// Encode as a register value.
     pub fn to_value(&self) -> u32 {
         (u32::from(self.fbdiv) << 16)
@@ -1001,5 +1013,20 @@ mod tests {
                 core: 0x7f
             }
         );
+    }
+    #[test]
+    fn pll_readback_checks_lock_bit() {
+        let expected = 0x0028_0221;
+        // Live readback on an S9 at 250 MHz: same dividers, lock bit set.
+        assert!(PllConfig::readback_matches(expected, 0x8028_0221));
+        assert!(PllConfig::readback_matches(
+            expected,
+            expected | PllConfig::LOCKED_BIT
+        ));
+        // Not locked.
+        assert!(!PllConfig::readback_matches(expected, expected));
+        // Locked, but different dividers.
+        assert!(!PllConfig::readback_matches(expected, 0x8028_0231));
+        assert!(!PllConfig::readback_matches(expected, 0x8032_0221));
     }
 }

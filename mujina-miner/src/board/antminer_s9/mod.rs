@@ -389,6 +389,10 @@ const BAUD_SWITCH_DELAY: Duration = Duration::from_millis(20);
 /// cover the hash loop's polling jitter, small enough that a new block
 /// reaches the chips within a few work times (~30 ms at 250 MHz).
 const WORK_TX_THRESHOLD_FRAMES: usize = 4;
+/// Opencore nonces are drained until none arrives for this long.
+const OPENCORE_QUIET: Duration = Duration::from_millis(300);
+/// Longest time spent draining opencore nonces.
+const OPENCORE_DRAIN_LIMIT: Duration = Duration::from_secs(3);
 /// Longest wait for the work-tx FIFO to drain one frame during bring-up.
 const WORK_TX_TIMEOUT: Duration = Duration::from_secs(2);
 /// Temperature read interval of the hash loop.
@@ -668,12 +672,16 @@ fn init_hashing(
             replies.len()
         );
     }
-    if let Some(r) = replies.iter().find(|r| r.value != pll.to_value()) {
+    // Bit 31 of the readback is the PLL lock flag, not part of the setting.
+    if let Some(r) = replies
+        .iter()
+        .find(|r| !PllConfig::readback_matches(pll.to_value(), r.value))
+    {
         warn!(
             chain,
             expected = %format!("{:#010x}", pll.to_value()),
             read = %format!("{:#010x}", r.value),
-            "A chip reads back a different PLL value."
+            "A chip reports a different or unlocked PLL."
         );
     }
     info!(
@@ -792,9 +800,23 @@ fn init_hashing(
         }
         sleep_or_abort(Duration::from_millis(5), abort)?;
     }
-    sleep_or_abort(Duration::from_millis(100), abort)?;
+    // The opencore jobs carry an easy target, so the cores keep
+    // reporting their nonces for a while. Discard them until none has
+    // arrived for OPENCORE_QUIET, so they are not mistaken for replies
+    // to real work later.
+    let mut discarded = 0u32;
+    let start = Instant::now();
+    let mut quiet_since = Instant::now();
+    while quiet_since.elapsed() < OPENCORE_QUIET && start.elapsed() < OPENCORE_DRAIN_LIMIT {
+        if state.io.pop_nonce()?.is_some() {
+            discarded += 1;
+            quiet_since = Instant::now();
+        } else {
+            sleep_or_abort(Duration::from_millis(5), abort)?;
+        }
+    }
     state.io.reset_work_fifos();
-    debug!(chain, cores = NUM_CORES_ON_CHIP, "Cores opened.");
+    debug!(chain, cores = NUM_CORES_ON_CHIP, discarded, "Cores opened.");
 
     // 6. Temperature sensor. No sensor means no thermal protection, so no
     //    hashing.
