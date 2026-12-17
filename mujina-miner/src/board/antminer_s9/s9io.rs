@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Driver for the s9io FPGA IP core that talks to one BM1387 chain.
+//!
+//! Register offsets and bit fields follow the s9io register map
+//! (`fpga-io/map.svd` and README of Braiins' GPL-3.0-or-later
+//! `zynq-io-am1-s9` design). Each of the four windows is its own UIO
+//! device, so offsets below are relative to the window base.
+
+use std::fmt;
+use std::thread;
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+
+use super::uio::{self, ChainWindow, Mmio, UioDeviceInfo};
+use crate::asic::bm1387::{Command, RegisterResponse};
+
+/// Clock of the s9io core (AXI clock).
+pub const IP_CORE_CLK_HZ: u32 = 50_000_000;
+
+/// Base divisor in front of the s9io baud counter.
+pub const IP_CORE_BASE_BAUD_DIV: u32 = 16;
+
+/// `common` window registers.
+pub mod common {
+    pub const VERSION: usize = 0x00;
+    pub const BUILD_ID: usize = 0x04;
+    pub const CTRL: usize = 0x08;
+    pub const STAT: usize = 0x0c;
+    pub const BAUD: usize = 0x10;
+    pub const WORK_TIME: usize = 0x14;
+    pub const ERR_COUNTER: usize = 0x18;
+
+    /// CTRL: clear the CRC error counter.
+    pub const CTRL_ERR_CNT_CLEAR: u32 = 1 << 0;
+    /// CTRL: log2 of the number of midstates per work (bits 2:1).
+    pub const CTRL_MIDSTATE_CNT_SHIFT: u32 = 1;
+    pub const CTRL_MIDSTATE_CNT_MASK: u32 = 0b11 << CTRL_MIDSTATE_CNT_SHIFT;
+    /// CTRL: enable the IP core. Disabling it hard-resets all buffers.
+    pub const CTRL_ENABLE: u32 = 1 << 3;
+    /// CTRL: BM1391/BM1397 mode; must stay clear for BM1387.
+    pub const CTRL_BM139X: u32 = 1 << 4;
+
+    /// Only the low 12 bits of BAUD are used.
+    pub const BAUD_MASK: u32 = 0x0fff;
+}
+
+/// `cmd-rx` window registers (command TX and RX FIFOs).
+pub mod cmd {
+    pub const RX_FIFO: usize = 0x00;
+    pub const TX_FIFO: usize = 0x04;
+    pub const CTRL: usize = 0x08;
+    pub const STAT: usize = 0x0c;
+
+    pub const CTRL_RST_RX_FIFO: u32 = 1 << 0;
+    pub const CTRL_RST_TX_FIFO: u32 = 1 << 1;
+    pub const CTRL_IRQ_EN: u32 = 1 << 2;
+
+    pub const STAT_RX_EMPTY: u32 = 1 << 0;
+    pub const STAT_RX_FULL: u32 = 1 << 1;
+    pub const STAT_TX_EMPTY: u32 = 1 << 2;
+    pub const STAT_TX_FULL: u32 = 1 << 3;
+    pub const STAT_IRQ_PEND: u32 = 1 << 4;
+}
+
+/// `work-rx` window registers (nonce FIFO).
+pub mod work_rx {
+    pub const FIFO: usize = 0x00;
+    pub const CTRL: usize = 0x08;
+    pub const STAT: usize = 0x0c;
+
+    pub const CTRL_RST_RX_FIFO: u32 = 1 << 0;
+    pub const CTRL_IRQ_EN: u32 = 1 << 2;
+
+    pub const STAT_RX_EMPTY: u32 = 1 << 0;
+    pub const STAT_RX_FULL: u32 = 1 << 1;
+    pub const STAT_IRQ_PEND: u32 = 1 << 4;
+}
+
+/// `work-tx` window registers (work FIFO).
+pub mod work_tx {
+    pub const FIFO: usize = 0x04;
+    pub const CTRL: usize = 0x08;
+    pub const STAT: usize = 0x0c;
+    pub const IRQ_THR: usize = 0x10;
+    pub const LAST_ID: usize = 0x14;
+
+    pub const CTRL_RST_TX_FIFO: u32 = 1 << 1;
+    pub const CTRL_IRQ_EN: u32 = 1 << 2;
+
+    pub const STAT_TX_EMPTY: u32 = 1 << 2;
+    pub const STAT_TX_FULL: u32 = 1 << 3;
+    pub const STAT_IRQ_PEND: u32 = 1 << 4;
+}
+
+/// Decoded `VERSION` register.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IpCoreVersion {
+    /// Bits 31:28, 0 = Antminer.
+    pub miner_type: u8,
+    /// Bits 27:20, 9 = S9.
+    pub model: u8,
+    /// Bits 15:12.
+    pub major: u8,
+    /// Bits 11:8.
+    pub minor: u8,
+    /// Bits 7:0.
+    pub patch: u8,
+}
+
+impl IpCoreVersion {
+    pub fn from_reg(value: u32) -> Self {
+        Self {
+            miner_type: ((value >> 28) & 0xf) as u8,
+            model: ((value >> 20) & 0xff) as u8,
+            major: ((value >> 12) & 0xf) as u8,
+            minor: ((value >> 8) & 0xf) as u8,
+            patch: (value & 0xff) as u8,
+        }
+    }
+
+    /// Whether this is an s9io core for the Antminer S9.
+    pub fn is_antminer_s9(&self) -> bool {
+        self.miner_type == 0 && self.model == 9
+    }
+}
+
+impl fmt::Display for IpCoreVersion {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let kind = if self.miner_type == 0 {
+            "Antminer"
+        } else {
+            "unknown miner"
+        };
+        write!(
+            f,
+            "{}.{}.{} for {} S{}",
+            self.major, self.minor, self.patch, kind, self.model
+        )
+    }
+}
+
+/// Compute the CTRL register value with a new midstate count (log2).
+pub fn ctrl_with_midstates(ctrl: u32, midstate_log2: u8) -> u32 {
+    (ctrl & !common::CTRL_MIDSTATE_CNT_MASK)
+        | ((u32::from(midstate_log2) << common::CTRL_MIDSTATE_CNT_SHIFT)
+            & common::CTRL_MIDSTATE_CNT_MASK)
+}
+
+/// Build IDs are Unix timestamps; anything outside 2019..2038 means no
+/// bitstream answered.
+pub fn build_id_is_plausible(build_id: u32) -> bool {
+    build_id > 1_546_300_800 && build_id < 0x8000_0000
+}
+
+/// Timeout for TX FIFO space and drain.
+const TX_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Poll interval while waiting on FIFO status.
+const POLL_INTERVAL: Duration = Duration::from_micros(500);
+
+/// One s9io core: the four register windows of a hashboard connector.
+pub struct S9ioChain {
+    chain: u8,
+    common: Mmio,
+    cmd: Mmio,
+    work_rx: Mmio,
+    work_tx: Mmio,
+}
+
+impl S9ioChain {
+    /// Map the four windows of the core behind connector `chain`.
+    pub fn open(devices: &[UioDeviceInfo], chain: u8) -> Result<Self> {
+        let open = |w: ChainWindow| -> Result<Mmio> {
+            let name = w.uio_name(chain);
+            let info = uio::find(devices, &name)
+                .with_context(|| format!("UIO device {name} not found"))?;
+            Mmio::open(info)
+        };
+        Ok(Self {
+            chain,
+            common: open(ChainWindow::Common)?,
+            cmd: open(ChainWindow::CmdRx)?,
+            work_rx: open(ChainWindow::WorkRx)?,
+            work_tx: open(ChainWindow::WorkTx)?,
+        })
+    }
+
+    pub fn chain(&self) -> u8 {
+        self.chain
+    }
+
+    pub fn version(&self) -> IpCoreVersion {
+        IpCoreVersion::from_reg(self.common.read(common::VERSION))
+    }
+
+    pub fn build_id(&self) -> u32 {
+        self.common.read(common::BUILD_ID)
+    }
+
+    /// Number of responses dropped for CRC mismatch.
+    pub fn crc_errors(&self) -> u32 {
+        self.common.read(common::ERR_COUNTER)
+    }
+
+    pub fn enable(&self) {
+        self.common.modify(common::CTRL, |v| {
+            (v | common::CTRL_ENABLE) & !common::CTRL_BM139X
+        });
+    }
+
+    /// Disable the core, which also hard-resets its FIFOs.
+    pub fn disable(&self) {
+        self.common
+            .modify(common::CTRL, |v| v & !common::CTRL_ENABLE);
+    }
+
+    pub fn set_midstate_count_log2(&self, log2: u8) {
+        self.common
+            .modify(common::CTRL, |v| ctrl_with_midstates(v, log2));
+    }
+
+    pub fn set_baud_divisor(&self, divisor: u32) {
+        self.common.write(common::BAUD, divisor & common::BAUD_MASK);
+    }
+
+    pub fn baud_divisor(&self) -> u32 {
+        self.common.read(common::BAUD) & common::BAUD_MASK
+    }
+
+    pub fn set_work_time(&self, ticks: u32) {
+        self.common.write(common::WORK_TIME, ticks & 0x00ff_ffff);
+    }
+
+    /// Flush the command and work FIFOs. Interrupts stay disabled: this
+    /// driver polls.
+    pub fn reset_fifos(&self) {
+        self.cmd
+            .write(cmd::CTRL, cmd::CTRL_RST_RX_FIFO | cmd::CTRL_RST_TX_FIFO);
+        self.work_rx.write(work_rx::CTRL, work_rx::CTRL_RST_RX_FIFO);
+        self.work_tx.write(work_tx::CTRL, work_tx::CTRL_RST_TX_FIFO);
+    }
+
+    fn cmd_stat(&self) -> u32 {
+        self.cmd.read(cmd::STAT)
+    }
+
+    fn wait_for(&self, what: &str, timeout: Duration, cond: impl Fn(&Self) -> bool) -> Result<()> {
+        let start = Instant::now();
+        while !cond(self) {
+            if start.elapsed() > timeout {
+                bail!("chain {}: timed out waiting for {what}", self.chain);
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+        Ok(())
+    }
+
+    /// Queue a command. With `wait`, block until it has been sent.
+    pub fn send_command(&self, command: &Command, wait: bool) -> Result<()> {
+        for word in command.to_fifo_words()? {
+            self.wait_for("command TX FIFO space", TX_TIMEOUT, |s| {
+                s.cmd_stat() & cmd::STAT_TX_FULL == 0
+            })?;
+            self.cmd.write(cmd::TX_FIFO, word);
+        }
+        if wait {
+            self.wait_for("command TX FIFO to drain", TX_TIMEOUT, |s| {
+                s.cmd_stat() & cmd::STAT_TX_EMPTY != 0
+            })?;
+        }
+        Ok(())
+    }
+
+    fn read_cmd_word(&self, timeout: Duration) -> Option<u32> {
+        let start = Instant::now();
+        loop {
+            if self.cmd_stat() & cmd::STAT_RX_EMPTY == 0 {
+                return Some(self.cmd.read(cmd::RX_FIFO));
+            }
+            if start.elapsed() > timeout {
+                return None;
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+    }
+
+    /// Receive one register response, or `None` if nothing arrives in time.
+    pub fn recv_response(&self, timeout: Duration) -> Result<Option<RegisterResponse>> {
+        let Some(word1) = self.read_cmd_word(timeout) else {
+            return Ok(None);
+        };
+        // Each response is two words; a missing second word is a framing
+        // error in the core.
+        let Some(word2) = self.read_cmd_word(timeout) else {
+            bail!("chain {}: command RX FIFO framing error", self.chain);
+        };
+        Ok(Some(RegisterResponse::from_fifo_words(word1, word2)))
+    }
+
+    /// Send a register read and collect every response until the line has
+    /// been quiet for `timeout`.
+    pub fn query(&self, command: &Command, timeout: Duration) -> Result<Vec<RegisterResponse>> {
+        self.send_command(command, false)?;
+        let mut responses = Vec::new();
+        while let Some(r) = self.recv_response(timeout)? {
+            responses.push(r);
+            if responses.len() > 256 {
+                bail!("chain {}: runaway command responses", self.chain);
+            }
+        }
+        Ok(responses)
+    }
+
+    /// Discard any responses still sitting in the RX FIFO.
+    pub fn flush_responses(&self) -> Result<usize> {
+        let mut n = 0;
+        while self.recv_response(Duration::from_millis(1))?.is_some() {
+            n += 1;
+        }
+        Ok(n)
+    }
+}
+
+impl Drop for S9ioChain {
+    fn drop(&mut self) {
+        self.disable();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_decoding() {
+        // Reset value documented for s9io v0.2.
+        let v = IpCoreVersion::from_reg(0x0090_0200);
+        assert!(v.is_antminer_s9());
+        assert_eq!((v.major, v.minor, v.patch), (0, 2, 0));
+        assert_eq!(v.to_string(), "0.2.0 for Antminer S9");
+        assert!(!IpCoreVersion::from_reg(0).is_antminer_s9());
+        assert!(!IpCoreVersion::from_reg(0x1090_0200).is_antminer_s9());
+    }
+
+    #[test]
+    fn midstate_bits() {
+        assert_eq!(ctrl_with_midstates(0, 0), 0);
+        assert_eq!(ctrl_with_midstates(0, 2), 0b100);
+        assert_eq!(ctrl_with_midstates(common::CTRL_ENABLE | 0b110, 1), 0b1010);
+        // Values that do not fit stay inside the two-bit field.
+        assert_eq!(
+            ctrl_with_midstates(0, 7) & !common::CTRL_MIDSTATE_CNT_MASK,
+            0
+        );
+    }
+
+    #[test]
+    fn register_bits_match_map() {
+        assert_eq!(common::CTRL_ENABLE, 0x08);
+        assert_eq!(common::CTRL_BM139X, 0x10);
+        assert_eq!(cmd::STAT_RX_EMPTY | cmd::STAT_TX_EMPTY, 0x05); // reset value
+        assert_eq!(work_rx::STAT_RX_EMPTY, 0x01); // reset value
+        assert_eq!(work_tx::STAT_IRQ_PEND | work_tx::STAT_TX_EMPTY, 0x14); // reset value
+    }
+
+    #[test]
+    fn build_id_window() {
+        assert!(build_id_is_plausible(0x5D82_55F0)); // 2019-09-18
+        assert!(!build_id_is_plausible(0));
+        assert!(!build_id_is_plausible(0xffff_ffff));
+    }
+}
