@@ -44,6 +44,7 @@ use crate::asic::bm1387::work::{MidstateCount, WorkSolution};
 use crate::asic::hash_thread::{
     HashTask, HashThread, HashThreadCapabilities, HashThreadEvent, HashThreadStatus,
 };
+use crate::job_source::MerkleRootKind;
 use crate::types::{Difficulty, HashRate};
 
 /// Hash loop poll period.
@@ -57,6 +58,35 @@ const HASHRATE_WINDOW: Duration = Duration::from_secs(60);
 /// How often the hashrate in the telemetry and thread status is refreshed
 /// between status log lines.
 const HASHRATE_UPDATE: Duration = Duration::from_secs(2);
+
+/// Whether `new` is the same mining job as `current`: same template,
+/// extranonce allocation and ntime. The share target and share channel
+/// may differ.
+fn same_job(current: &HashTask, new: &HashTask) -> bool {
+    fn same_merkle(a: &MerkleRootKind, b: &MerkleRootKind) -> bool {
+        match (a, b) {
+            (MerkleRootKind::Fixed(x), MerkleRootKind::Fixed(y)) => x == y,
+            (MerkleRootKind::Computed(x), MerkleRootKind::Computed(y)) => {
+                x.coinbase_prefix == y.coinbase_prefix
+                    && x.extranonce_prefix == y.extranonce_prefix
+                    && x.coinbase_suffix == y.coinbase_suffix
+                    && x.merkle_branches == y.merkle_branches
+            }
+            _ => false,
+        }
+    }
+    let (a, b) = (&current.template, &new.template);
+    a.id == b.id
+        && a.prev_blockhash == b.prev_blockhash
+        && a.version.base() == b.version.base()
+        && a.version.gp_bits_mask() == b.version.gp_bits_mask()
+        && a.bits == b.bits
+        && a.time == b.time
+        && same_merkle(&a.merkle_root, &b.merkle_root)
+        && current.ntime == new.ntime
+        && current.extranonce == new.extranonce
+        && current.extranonce_range == new.extranonce_range
+}
 
 /// Hardware a hash loop drives. Implemented by the board for a real
 /// chain, and by a simulator in tests.
@@ -413,6 +443,27 @@ impl<H: ChainHardware> HashLoop<H> {
                 self.params.chain
             ));
         }
+        // An update that carries the job already being hashed (the dummy
+        // source re-sends its job every 30 s) must not restart the search
+        // space: that would resend headers the chips already hashed.
+        if !replace
+            && self.generator.is_some()
+            && self
+                .current
+                .as_ref()
+                .is_some_and(|current| same_job(current, &task))
+        {
+            debug!(
+                chain = self.params.chain,
+                job = %task.template.id,
+                "Job re-sent unchanged; continuing the current search space."
+            );
+            if let Some(generator) = self.generator.as_mut() {
+                generator.set_task(Arc::new(task.clone()));
+            }
+            self.current = Some(task);
+            return Ok(None);
+        }
         let generator = WorkGenerator::new(Arc::new(task.clone()), self.params.midstates)?;
         if replace {
             self.hw.flush_work();
@@ -551,8 +602,17 @@ impl<H: ChainHardware> HashLoop<H> {
                 );
             }
             NonceCheck::Duplicate => {
+                // A nonce the chips already reported for this work. It was
+                // verified the first time, so it is not a hardware error;
+                // it is dropped so a share is never sent twice.
                 self.counters.duplicates += 1;
-                self.counters.hw_errors += 1;
+                debug!(
+                    chain,
+                    nonce = %format!("{:#010x}", solution.nonce),
+                    work_id,
+                    midstate = solution.midstate_idx,
+                    "Duplicate nonce dropped."
+                );
             }
             NonceCheck::UnknownWork => self.counters.stale += 1,
         }
@@ -883,6 +943,68 @@ mod tests {
         assert!(rig.sim.powered_off.load(Ordering::SeqCst));
         assert!(rig.faults.lock().is_empty());
         assert!(!rig.telemetry.lock().running);
+    }
+
+    #[tokio::test]
+    async fn duplicate_nonces_are_not_hardware_errors() {
+        let mut rig = rig(Sim {
+            max_works: 40,
+            ..Default::default()
+        });
+        wait_for("first temperature", || {
+            rig.telemetry.lock().temperature.is_some()
+        })
+        .await;
+        let (task, mut shares) = block_task(MASK2, 1);
+        rig.thread.update_task(task.clone()).await.unwrap();
+        let pushed = Arc::clone(&rig.sim.pushed);
+        wait_for("work", || pushed.lock().len() >= 3).await;
+        let first = rig.sim.pushed.lock()[0].clone();
+        let block_nonce = (block_881423::NONCE, (first[0] | 3) << 8);
+        {
+            let mut nonces = rig.sim.nonces.lock();
+            nonces.push_back(block_nonce);
+            // The same nonce reported again for the same work and midstate.
+            nonces.push_back(block_nonce);
+            // A nonce that does not hash low: a genuine hardware error.
+            nonces.push_back((0x1234_5678, (first[0] | 1) << 8));
+        }
+        let share = tokio::time::timeout(Duration::from_secs(2), shares.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(share.nonce, block_881423::NONCE);
+        let telemetry = Arc::clone(&rig.telemetry);
+        wait_for("counters", || {
+            let t = telemetry.lock();
+            t.hw_errors == 1 && t.valid_nonces == 1
+        })
+        .await;
+        // The duplicate is dropped: no second share, no hardware error.
+        assert!(shares.try_recv().is_err());
+        assert_eq!(rig.thread.status().hardware_errors, 1);
+
+        // Re-sending the same job keeps the search space going instead of
+        // restarting it: no later work repeats an earlier frame.
+        rig.thread.update_task(task.clone()).await.unwrap();
+        wait_for("more work", || rig.sim.pushed.lock().len() >= 12).await;
+        let frames: Vec<Vec<u32>> = rig.sim.pushed.lock().clone();
+        for i in 0..frames.len() {
+            assert_eq!(frames[i][0], (114 + i as u32) << 2);
+            for j in i + 1..frames.len() {
+                assert_ne!(frames[i][1..], frames[j][1..], "works {i} and {j} repeat");
+            }
+        }
+
+        // A different job does restart generation from its own space.
+        let mut other = task.clone();
+        let mut template = (*other.template).clone();
+        template.id = "another-job".into();
+        other.template = Arc::new(template);
+        rig.thread.update_task(other).await.unwrap();
+
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
     }
 
     #[tokio::test]
