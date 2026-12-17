@@ -279,6 +279,31 @@ impl Backplane {
 
                 self.start_board(key, conn).await;
             }
+            Device::Platform(device_info) => {
+                let Some(descriptor) = self.virtual_registry.find(device_info.device_type) else {
+                    error!(
+                        device_type = device_info.device_type,
+                        "No virtual board descriptor found for platform device"
+                    );
+                    return Ok(());
+                };
+
+                info!(board = descriptor.name, "Platform board connected.");
+
+                let conn = match (descriptor.create_fn)().await {
+                    Ok(conn) => conn,
+                    Err(e) => {
+                        error!(
+                            board = descriptor.name,
+                            error = format!("{e:#}"),
+                            "Failed to create platform board"
+                        );
+                        return Ok(());
+                    }
+                };
+
+                self.start_board(key, conn).await;
+            }
         }
 
         Ok(())

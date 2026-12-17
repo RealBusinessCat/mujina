@@ -9,6 +9,9 @@ initialize, control, and communicate with specific mining hardware.
 - [`bitaxe.rs`](bitaxe.rs) - Implementation for Bitaxe Gamma boards
   - See [Bitaxe Gamma Documentation](bitaxe_gamma.md) for detailed hardware
     information
+- [`antminer_s9/`](antminer_s9/mod.rs) - Antminer S9 hashboards driven from
+  the S9's own control board (experimental, chain enumeration only)
+  - See [Antminer S9 Documentation](../../../docs/antminer-s9.md)
 
 ## Board Trait
 

@@ -163,6 +163,78 @@ const GROUPS: &[EnvGroup] = &[
         }],
     },
     EnvGroup {
+        title: "Antminer S9 (experimental, Linux on the S9 control board)",
+        vars: &[
+            EnvVar {
+                name: "MUJINA_S9_ENABLE",
+                summary: "Set to 1 to drive the S9 hashboards through the s9io \
+                          FPGA cores (UIO), the PIC voltage controllers and the \
+                          fan controller. Only chain enumeration (probe mode) \
+                          is implemented so far.",
+                default: Some("unset disables S9 support"),
+                example: Some("1"),
+            },
+            EnvVar {
+                name: "MUJINA_S9_CHAINS",
+                summary: "Comma-separated hashboard connectors to bring up. \
+                          Connectors without a board are skipped.",
+                default: Some("6,7,8"),
+                example: Some("7"),
+            },
+            EnvVar {
+                name: "MUJINA_S9_FAN_SPEED",
+                summary: "Fan duty cycle in percent (50-100), set before any \
+                          hashboard is powered. Fans go to 100% on exit.",
+                default: Some("70"),
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_S9_VOLTAGE",
+                summary: "Hashboard supply voltage in volts while enumerating \
+                          (8.0-9.2).",
+                default: Some("8.6"),
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_S9_PROBE_ONLY",
+                summary: "Enumerate the chips and hold them idle without \
+                          hashing. Must stay enabled until hashing support \
+                          lands.",
+                default: Some("1"),
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_S9_PROBE_HOLD_SECS",
+                summary: "Seconds to keep probed hashboards powered (with \
+                          heartbeat) before turning their DC-DC converters \
+                          off; the daemon keeps running until stopped (0-600).",
+                default: Some("10"),
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_S9_MIN_FANS",
+                summary: "Fans that must report RPM before hashboards are \
+                          powered (0-4).",
+                default: Some("2"),
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_S9_ENUM_RETRIES",
+                summary: "Extra enumeration attempts when fewer than 63 chips \
+                          answer (0-6).",
+                default: Some("3"),
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_S9_I2C_BUS",
+                summary: "I2C bus device of the hashboard PIC voltage \
+                          controllers.",
+                default: Some("/dev/i2c-0"),
+                example: None,
+            },
+        ],
+    },
+    EnvGroup {
         title: "Logging",
         vars: &[
             EnvVar {
