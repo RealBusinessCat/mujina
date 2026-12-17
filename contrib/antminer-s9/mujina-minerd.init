@@ -1,0 +1,61 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# OpenWrt/BusyBox init script for mujina-minerd on an Antminer S9.
+# Install as /etc/init.d/mujina-minerd (chmod 755). Settings are read
+# from /etc/mujina-minerd.env.
+
+START=99
+STOP=10
+USE_PROCD=1
+
+NAME=mujina-minerd
+PROG=/usr/local/bin/mujina-minerd
+ENV_FILE=/etc/mujina-minerd.env
+
+start_service() {
+	[ -x "$PROG" ] || {
+		echo "$PROG is missing or not executable" >&2
+		return 1
+	}
+
+	# Defaults; the environment file overrides them.
+	MUJINA_S9_ENABLE=1
+	MUJINA_USB_DISABLE=1
+	RUST_LOG=info
+	MUJINA_STOP_BOSMINER=0
+	if [ -f "$ENV_FILE" ]; then
+		set -a
+		. "$ENV_FILE"
+		set +a
+	fi
+
+	# Only one miner may drive the FPGA, fans and voltage controllers.
+	if [ "$MUJINA_STOP_BOSMINER" = "1" ] && [ -x /etc/init.d/bosminer ]; then
+		/etc/init.d/bosminer stop
+	fi
+
+	procd_open_instance "$NAME"
+	procd_set_param command "$PROG"
+	procd_set_param env \
+		MUJINA_S9_ENABLE="$MUJINA_S9_ENABLE" \
+		MUJINA_USB_DISABLE="$MUJINA_USB_DISABLE" \
+		RUST_LOG="$RUST_LOG"
+	# Pass through optional settings that are set.
+	for var in MUJINA_S9_CHAINS MUJINA_S9_VOLTAGE_MV MUJINA_S9_VOLTAGE \
+		MUJINA_S9_FREQ_MHZ MUJINA_S9_MIDSTATES MUJINA_S9_CHIP_DIFFICULTY \
+		MUJINA_S9_TARGET_TEMP_C MUJINA_S9_FAN_SPEED MUJINA_S9_MIN_FANS \
+		MUJINA_S9_PROBE_ONLY MUJINA_S9_PROBE_HOLD_SECS MUJINA_S9_ENUM_RETRIES \
+		MUJINA_S9_I2C_BUS MUJINA_POOL_URL MUJINA_POOL_USER MUJINA_POOL_PASS \
+		MUJINA_API_LISTEN; do
+		eval "value=\${$var}"
+		[ -n "$value" ] && procd_append_param env "$var=$value"
+	done
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	# SIGTERM lets the daemon power the hashboards off and set the fans
+	# to full speed; give it time before procd resorts to SIGKILL.
+	procd_set_param term_timeout 20
+	procd_set_param respawn 3600 10 3
+	procd_close_instance
+}
