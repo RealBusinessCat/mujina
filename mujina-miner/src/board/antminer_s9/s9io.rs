@@ -19,8 +19,11 @@ use crate::asic::bm1387::{Command, RegisterResponse};
 /// Clock of the s9io core (AXI clock).
 pub const IP_CORE_CLK_HZ: u32 = 50_000_000;
 
-/// Base divisor in front of the s9io baud counter.
+/// Base divisor in front of the s9io baud counter for s9io 0.x.
 pub const IP_CORE_BASE_BAUD_DIV: u32 = 16;
+
+/// Base divisor in front of the s9io baud counter for s9io 1.x.
+pub const IP_CORE_V1_BASE_BAUD_DIV: u32 = 4;
 
 /// `common` window registers.
 pub mod common {
@@ -124,6 +127,29 @@ impl IpCoreVersion {
     pub fn is_antminer_s9(&self) -> bool {
         self.miner_type == 0 && self.model == 9
     }
+
+    /// Base divisor in front of the s9io baud counter for this core:
+    /// `baud = IP_CORE_CLK_HZ / (base_baud_div * (divisor + 1))`.
+    ///
+    /// s9io 0.x oversamples the UART 16x, so its base divisor is 16.
+    /// s9io 1.x (major >= 1) changed the UART oversampling to 4x, so its
+    /// base divisor is 4. Using 16 on a 1.x core runs the UART four
+    /// times too fast: on a live s9io 1.0.2 board, bosminer writes
+    /// divisor 7 for 1,562,500 baud, which only fits a base divisor of 4.
+    pub fn base_baud_div(self) -> u32 {
+        if self.major >= 1 {
+            IP_CORE_V1_BASE_BAUD_DIV
+        } else {
+            IP_CORE_BASE_BAUD_DIV
+        }
+    }
+
+    /// Whether this core uses a register map this driver was checked
+    /// against: 0.2 (the published reference) or 1.0, which keeps the
+    /// same offsets and bit fields and only changes the baud divisor.
+    pub fn is_known_register_map(&self) -> bool {
+        matches!((self.major, self.minor), (0, 2) | (1, 0))
+    }
 }
 
 impl fmt::Display for IpCoreVersion {
@@ -199,6 +225,16 @@ impl S9ioChain {
         self.common.read(common::BUILD_ID)
     }
 
+    /// Raw `common` CTRL register, for diagnostics.
+    pub fn ctrl(&self) -> u32 {
+        self.common.read(common::CTRL)
+    }
+
+    /// Raw `cmd-rx` STAT register, for diagnostics.
+    pub fn cmd_stat(&self) -> u32 {
+        self.cmd.read(cmd::STAT)
+    }
+
     /// Number of responses dropped for CRC mismatch.
     pub fn crc_errors(&self) -> u32 {
         self.common.read(common::ERR_COUNTER)
@@ -240,10 +276,6 @@ impl S9ioChain {
             .write(cmd::CTRL, cmd::CTRL_RST_RX_FIFO | cmd::CTRL_RST_TX_FIFO);
         self.work_rx.write(work_rx::CTRL, work_rx::CTRL_RST_RX_FIFO);
         self.work_tx.write(work_tx::CTRL, work_tx::CTRL_RST_TX_FIFO);
-    }
-
-    fn cmd_stat(&self) -> u32 {
-        self.cmd.read(cmd::STAT)
     }
 
     fn wait_for(&self, what: &str, timeout: Duration, cond: impl Fn(&Self) -> bool) -> Result<()> {
@@ -342,6 +374,40 @@ mod tests {
         assert_eq!(v.to_string(), "0.2.0 for Antminer S9");
         assert!(!IpCoreVersion::from_reg(0).is_antminer_s9());
         assert!(!IpCoreVersion::from_reg(0x1090_0200).is_antminer_s9());
+    }
+
+    #[test]
+    fn base_baud_div_by_version() {
+        use crate::asic::bm1387::uart_divisor;
+
+        // s9io 1.0.2 as shipped in a live Braiins OS bitstream.
+        let v1 = IpCoreVersion::from_reg(0x0090_1002);
+        assert!(v1.is_antminer_s9());
+        assert_eq!((v1.major, v1.minor, v1.patch), (1, 0, 2));
+        assert_eq!(v1.base_baud_div(), 4);
+        assert!(v1.is_known_register_map());
+        assert_eq!(
+            uart_divisor(115_740, IP_CORE_CLK_HZ, v1.base_baud_div()).unwrap(),
+            (107, 115_740)
+        );
+        assert_eq!(
+            uart_divisor(1_562_500, IP_CORE_CLK_HZ, v1.base_baud_div()).unwrap(),
+            (7, 1_562_500)
+        );
+
+        let v0 = IpCoreVersion::from_reg(0x0090_0200);
+        assert_eq!(v0.base_baud_div(), 16);
+        assert!(v0.is_known_register_map());
+        assert_eq!(
+            uart_divisor(115_740, IP_CORE_CLK_HZ, v0.base_baud_div()).unwrap(),
+            (26, 115_740)
+        );
+        assert_eq!(
+            uart_divisor(1_562_500, IP_CORE_CLK_HZ, v0.base_baud_div()).unwrap(),
+            (1, 1_562_500)
+        );
+
+        assert!(!IpCoreVersion::from_reg(0x0090_0300).is_known_register_map());
     }
 
     #[test]
