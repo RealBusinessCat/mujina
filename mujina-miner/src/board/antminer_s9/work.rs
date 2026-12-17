@@ -160,6 +160,13 @@ impl WorkGenerator {
         &self.task
     }
 
+    /// Continue with `task`, which describes the same job, keeping the
+    /// position in the search space. Used when a job is re-sent: the new
+    /// task carries the share channel the scheduler now listens on.
+    pub fn set_task(&mut self, task: Arc<HashTask>) {
+        self.task = task;
+    }
+
     /// Move to fresh search space once every version under the current
     /// merkle root and ntime has been sent.
     fn advance_root(&mut self) -> Result<()> {
