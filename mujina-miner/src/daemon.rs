@@ -89,6 +89,23 @@ impl Daemon {
             transport_rxs.push(cpu_rx);
         }
 
+        // Inject the Antminer S9 platform device if enabled
+        #[cfg(target_os = "linux")]
+        if crate::board::antminer_s9::S9Config::enabled_in_env() {
+            info!("Antminer S9 support enabled");
+            let (s9_tx, s9_rx) = mpsc::channel::<TransportEvent>(4);
+            let device =
+                TransportEvent::Connected(Device::Platform(crate::transport::PlatformDeviceInfo {
+                    device_id: crate::transport::platform::DeviceId::new("antminer-s9"),
+                    device_type: crate::board::antminer_s9::DEVICE_TYPE,
+                }));
+            if let Err(e) = s9_tx.send(device).await {
+                error!("Failed to send Antminer S9 event: {}", e);
+            }
+            let _ = s9_tx.send(TransportEvent::InitialEnumerationComplete).await;
+            transport_rxs.push(s9_rx);
+        }
+
         // Board registration channel: backplane forwards board
         // registrations here, the API server collects and serves them.
         let (board_reg_tx, board_reg_rx) = mpsc::channel(10);
