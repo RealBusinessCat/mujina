@@ -169,7 +169,8 @@ mod tests {
         // Let it breathe some more after flash
         tokio::time::sleep(Duration::from_secs(1)).await;
 
-        let writes = writes.lock().unwrap();
+        // Copy the log out so the lock is released before the await below.
+        let writes = writes.lock().unwrap().clone();
 
         // Should see white (breathing), then orange (flash), then white again (resumed)
         let flash_idx = writes
@@ -184,7 +185,6 @@ mod tests {
             "expected white writes after flash (breathing resumed)",
         );
 
-        drop(writes);
         status_led.off().await;
     }
 }
