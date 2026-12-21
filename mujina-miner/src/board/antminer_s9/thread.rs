@@ -274,6 +274,7 @@ impl HashThread for S9HashThread {
 #[derive(Debug, Default, Clone, Copy)]
 struct Counters {
     valid: u64,
+    below_target: u64,
     hw_errors: u64,
     duplicates: u64,
     stale: u64,
@@ -563,26 +564,23 @@ impl<H: ChainHardware> HashLoop<H> {
         match check {
             NonceCheck::Valid { share, hash_zeros } => {
                 self.counters.valid += 1;
-                if let Some(share) = share {
-                    let task = &self.registry.get_mut(work_id).expect("just checked").task;
-                    match task.share_tx.try_send(share) {
-                        Ok(()) => {
-                            self.counters.shares += 1;
-                            debug!(
-                                chain,
-                                nonce = %format!("{:#010x}", solution.nonce),
-                                zeros = hash_zeros,
-                                "Verified share sent."
-                            );
-                        }
-                        Err(mpsc::error::TrySendError::Full(_)) => {
-                            debug!(chain, "Share channel full; share dropped.")
-                        }
-                        Err(mpsc::error::TrySendError::Closed(_)) => {
-                            debug!(chain, "Share channel closed (task replaced).")
-                        }
-                    }
-                }
+                self.forward_share(work_id, solution.nonce, hash_zeros, share);
+            }
+            NonceCheck::BelowChipTarget { share, hash_zeros } => {
+                // Sub-ticket-mask hashes (e.g. from a chip whose TICKET_MASK
+                // reset after a brownout) must not increment `valid` or
+                // inflate the ticket-difficulty hashrate estimate.
+                self.counters.below_target += 1;
+                self.forward_share(work_id, solution.nonce, hash_zeros, share);
+                let core = crate::asic::bm1387::CoreAddress::from_nonce(solution.nonce);
+                debug!(
+                    chain,
+                    nonce = %format!("{:#010x}", solution.nonce),
+                    zeros = hash_zeros,
+                    chip = core.chip,
+                    core = core.core,
+                    "Nonce met diff-1 but fell below chip ticket target."
+                );
             }
             NonceCheck::HardwareError => {
                 self.counters.hw_errors += 1;
@@ -615,6 +613,35 @@ impl<H: ChainHardware> HashLoop<H> {
                 );
             }
             NonceCheck::UnknownWork => self.counters.stale += 1,
+        }
+    }
+
+    fn forward_share(
+        &mut self,
+        work_id: u32,
+        nonce: u32,
+        hash_zeros: u32,
+        share: Option<crate::asic::hash_thread::Share>,
+    ) {
+        let Some(share) = share else { return };
+        let chain = self.params.chain;
+        let task = &self.registry.get_mut(work_id).expect("just checked").task;
+        match task.share_tx.try_send(share) {
+            Ok(()) => {
+                self.counters.shares += 1;
+                debug!(
+                    chain,
+                    nonce = %format!("{:#010x}", nonce),
+                    zeros = hash_zeros,
+                    "Verified share sent."
+                );
+            }
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                debug!(chain, "Share channel full; share dropped.")
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                debug!(chain, "Share channel closed (task replaced).")
+            }
         }
     }
 
@@ -729,6 +756,7 @@ impl<H: ChainHardware> HashLoop<H> {
                 hashrate = %hashrate.to_human_readable(),
                 nominal = %self.params.nominal_hashrate().to_human_readable(),
                 valid_nonces = c.valid,
+                below_target = c.below_target,
                 hw_errors = c.hw_errors,
                 remapped_aliased = c.remapped_aliased,
                 remapped_other = c.remapped_other,

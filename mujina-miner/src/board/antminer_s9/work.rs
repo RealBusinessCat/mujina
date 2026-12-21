@@ -294,9 +294,17 @@ impl WorkRegistry {
 /// Outcome of checking one reported nonce.
 #[derive(Debug)]
 pub enum NonceCheck {
-    /// The hash has 32 leading zero bits. `share` is set when it also
-    /// meets the task's share target.
+    /// The hash meets the chip ticket target (`chip_target`). `share` is
+    /// set when it also meets the task's share target.
     Valid {
+        share: Option<Share>,
+        hash_zeros: u32,
+    },
+    /// Valid SHA-256 hash (>= 32 leading zeros, difficulty >= 1) that does
+    /// not meet `chip_target` (e.g. a chip whose `TICKET_MASK` reset after
+    /// a brownout). Excluded from `valid_nonces` so it cannot inflate
+    /// hashrate, while still forwarding `share` if it meets `share_target`.
+    BelowChipTarget {
         share: Option<Share>,
         hash_zeros: u32,
     },
@@ -403,7 +411,12 @@ pub fn check_nonce_with_lookup(
             }
             item.seen.push(key);
             let share = share_for(item, header, hash, chip_target);
-            return (NonceCheck::Valid { share, hash_zeros }, Some(found));
+            let outcome = if chip_target.is_met_by(hash) {
+                NonceCheck::Valid { share, hash_zeros }
+            } else {
+                NonceCheck::BelowChipTarget { share, hash_zeros }
+            };
+            return (outcome, Some(found));
         }
     }
     if unmatched {
@@ -461,7 +474,11 @@ pub fn check_nonce(
         return NonceCheck::HardwareError;
     }
     let share = share_for(item, header, hash, chip_target);
-    NonceCheck::Valid { share, hash_zeros }
+    if chip_target.is_met_by(hash) {
+        NonceCheck::Valid { share, hash_zeros }
+    } else {
+        NonceCheck::BelowChipTarget { share, hash_zeros }
+    }
 }
 
 #[cfg(test)]
@@ -816,5 +833,35 @@ pub(crate) mod tests {
         assert_eq!(registry.insert(item.clone()), 0x3fff);
         assert_eq!(registry.next_id(), 0);
         assert_eq!(registry.insert(item), 0);
+    }
+
+    #[test]
+    fn sub_ticket_mask_nonce_is_not_counted_as_valid() {
+        let (task, _rx) = block_task(MASK2, 1);
+        let mut generator = WorkGenerator::new(Arc::new(task), MidstateCount::FOUR).unwrap();
+        let mut registry = WorkRegistry::new(MidstateCount::FOUR, 114);
+        let (_, item) = generator.next_work(registry.next_id()).unwrap();
+        let id = registry.insert(item);
+        let solution = WorkSolution {
+            nonce: block_881423::NONCE,
+            work_id: id,
+            midstate_idx: 3,
+            solution_idx: 0,
+        };
+        // A chip_target harder than the hash simulates a chip whose
+        // TICKET_MASK reset to difficulty 1 and flooded sub-target hashes.
+        let strict_chip_target = Target::from_le_bytes([0u8; 32]);
+        match check_nonce(&mut registry, &solution, strict_chip_target) {
+            NonceCheck::BelowChipTarget {
+                share: Some(_),
+                hash_zeros,
+            } => assert!(hash_zeros >= 32),
+            other => panic!("expected BelowChipTarget, got {other:?}"),
+        }
+        // A repeat of the same nonce is still deduplicated.
+        assert!(matches!(
+            check_nonce(&mut registry, &solution, strict_chip_target),
+            NonceCheck::Duplicate
+        ));
     }
 }
