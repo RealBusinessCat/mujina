@@ -446,6 +446,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn board_chips_returns_per_chip_telemetry_and_hides_from_board_summary() {
+        use crate::api_client::types::{ChainChipsTelemetry, ChipTelemetry};
+        let board = BoardTelemetry {
+            name: "antminer-s9".into(),
+            model: "Antminer S9".into(),
+            chip_telemetry: vec![ChainChipsTelemetry {
+                chain: 6,
+                running: true,
+                freq_mhz: 450,
+                voltage_v: 8.15,
+                chips: vec![ChipTelemetry {
+                    chip: 0,
+                    freq_mhz: 425,
+                    valid_nonces: 120,
+                    duplicates: 11,
+                    hw_errors: 0,
+                    below_target: 0,
+                }],
+            }],
+            ..Default::default()
+        };
+        let fixtures = build_test_router(MinerTelemetry::default(), vec![board]);
+
+        let (status, summary_body) =
+            get(fixtures.router.clone(), "/api/v0/boards/antminer-s9").await;
+        assert_eq!(status, 200);
+        assert!(!summary_body.contains("chip_telemetry"));
+
+        let (status, chips_body) =
+            get(fixtures.router.clone(), "/api/v0/boards/antminer-s9/chips").await;
+        assert_eq!(status, 200);
+        let chains: Vec<ChainChipsTelemetry> = serde_json::from_str(&chips_body).unwrap();
+        assert_eq!(chains.len(), 1);
+        assert_eq!(chains[0].chain, 6);
+        assert_eq!(chains[0].chips[0].chip, 0);
+        assert_eq!(chains[0].chips[0].freq_mhz, 425);
+        assert_eq!(chains[0].chips[0].valid_nonces, 120);
+
+        let (status, _) = get(fixtures.router.clone(), "/api/v0/boards/nonexistent/chips").await;
+        assert_eq!(status, 404);
+        let (status, _) = get(fixtures.router.clone(), "/api/v0/boards/..bad/chips").await;
+        assert_eq!(status, 400);
+    }
+
+    #[tokio::test]
     async fn board_by_name_returns_404_when_missing() {
         let fixtures = build_test_router(MinerTelemetry::default(), vec![]);
         let (status, _body) = get(fixtures.router.clone(), "/api/v0/boards/nonexistent").await;

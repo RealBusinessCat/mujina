@@ -33,6 +33,37 @@ pub struct BoardTelemetry {
     pub temperatures: Vec<TemperatureSensor>,
     pub powers: Vec<PowerMeasurement>,
     pub threads: Vec<ThreadTelemetry>,
+    /// Optional per-chain, per-chip counters exposed via `GET /api/v0/boards/{name}/chips`.
+    /// Omitted from the summary board payload to keep `/miner` and `/boards` compact.
+    #[serde(skip)]
+    #[schema(ignore)]
+    pub chip_telemetry: Vec<ChainChipsTelemetry>,
+}
+
+/// Per-chain chip telemetry snapshot.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct ChainChipsTelemetry {
+    /// Hashboard connector number (e.g. 6, 7, 8 on an Antminer S9).
+    pub chain: u8,
+    pub running: bool,
+    /// Chain broadcast PLL frequency in MHz.
+    pub freq_mhz: u32,
+    /// Configured chain voltage in volts (0.0 when stopped).
+    pub voltage_v: f32,
+    pub chips: Vec<ChipTelemetry>,
+}
+
+/// Per-chip telemetry counters.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct ChipTelemetry {
+    /// Linear chip index on the chain (0-based).
+    pub chip: u8,
+    /// Effective chip PLL frequency in MHz.
+    pub freq_mhz: u32,
+    pub valid_nonces: u64,
+    pub duplicates: u64,
+    pub hw_errors: u64,
+    pub below_target: u64,
 }
 
 /// Fan status.

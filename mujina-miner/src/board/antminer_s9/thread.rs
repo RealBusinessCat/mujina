@@ -39,8 +39,8 @@ use tracing::{debug, error, info, warn};
 use super::sensor::Temperature;
 use super::thermal::{ThermalGuard, ThermalLimits, ThermalVerdict};
 use super::work::{NonceCheck, WorkGenerator, WorkRegistry, check_nonce_with_lookup};
-use crate::asic::bm1387::NUM_CORES_ON_CHIP;
 use crate::asic::bm1387::work::{MidstateCount, WorkSolution};
+use crate::asic::bm1387::{CoreAddress, EXPECTED_CHIPS_ON_CHAIN, NUM_CORES_ON_CHIP};
 use crate::asic::hash_thread::{
     HashTask, HashThread, HashThreadCapabilities, HashThreadEvent, HashThreadStatus,
 };
@@ -132,9 +132,18 @@ impl ChainParams {
     }
 }
 
+/// Per-chip nonce counters kept in a fixed-size array on the hot path.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ChipStats {
+    pub valid_nonces: u64,
+    pub duplicates: u64,
+    pub hw_errors: u64,
+    pub below_target: u64,
+}
+
 /// Live state of a chain, shared with the board for telemetry and fan
 /// control.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct ChainTelemetry {
     pub chain: u8,
     pub running: bool,
@@ -146,6 +155,25 @@ pub struct ChainTelemetry {
     pub shares: u64,
     /// Set when the chain was shut down by a fault.
     pub fault: Option<String>,
+    /// Per-chip counters for chips `0..63`, synced from the hash loop.
+    pub chips: [ChipStats; EXPECTED_CHIPS_ON_CHAIN],
+}
+
+impl Default for ChainTelemetry {
+    fn default() -> Self {
+        Self {
+            chain: 0,
+            running: false,
+            hashing: false,
+            temperature: None,
+            hashrate: HashRate::default(),
+            valid_nonces: 0,
+            hw_errors: 0,
+            shares: 0,
+            fault: None,
+            chips: [ChipStats::default(); EXPECTED_CHIPS_ON_CHAIN],
+        }
+    }
 }
 
 /// Called (from the hash loop) when a chain shuts itself down because of
@@ -271,7 +299,7 @@ impl HashThread for S9HashThread {
     }
 }
 
-#[derive(Debug, Default, Clone, Copy)]
+#[derive(Debug, Clone, Copy)]
 struct Counters {
     valid: u64,
     below_target: u64,
@@ -287,6 +315,25 @@ struct Counters {
     startup_nonces: u64,
     shares: u64,
     works: u64,
+    chips: [ChipStats; EXPECTED_CHIPS_ON_CHAIN],
+}
+
+impl Default for Counters {
+    fn default() -> Self {
+        Self {
+            valid: 0,
+            below_target: 0,
+            hw_errors: 0,
+            duplicates: 0,
+            stale: 0,
+            remapped_aliased: 0,
+            remapped_other: 0,
+            startup_nonces: 0,
+            shares: 0,
+            works: 0,
+            chips: [ChipStats::default(); EXPECTED_CHIPS_ON_CHAIN],
+        }
+    }
 }
 
 /// Why the loop ended.
@@ -561,9 +608,15 @@ impl<H: ChainHardware> HashLoop<H> {
         // The work the nonce belongs to (differs from the reported ID
         // only when the lookup found it under an earlier work).
         let work_id = found.map_or(solution.work_id, |f| f.work_id);
+        // BM1387 encodes the linear chip index (0..=62) in nonce bits 7..=2.
+        let core = CoreAddress::from_nonce(solution.nonce);
+        let chip_idx = usize::from(core.chip);
         match check {
             NonceCheck::Valid { share, hash_zeros } => {
                 self.counters.valid += 1;
+                if let Some(chip) = self.counters.chips.get_mut(chip_idx) {
+                    chip.valid_nonces += 1;
+                }
                 self.forward_share(work_id, solution.nonce, hash_zeros, share);
             }
             NonceCheck::BelowChipTarget { share, hash_zeros } => {
@@ -571,8 +624,10 @@ impl<H: ChainHardware> HashLoop<H> {
                 // reset after a brownout) must not increment `valid` or
                 // inflate the ticket-difficulty hashrate estimate.
                 self.counters.below_target += 1;
+                if let Some(chip) = self.counters.chips.get_mut(chip_idx) {
+                    chip.below_target += 1;
+                }
                 self.forward_share(work_id, solution.nonce, hash_zeros, share);
-                let core = crate::asic::bm1387::CoreAddress::from_nonce(solution.nonce);
                 debug!(
                     chain,
                     nonce = %format!("{:#010x}", solution.nonce),
@@ -584,11 +639,13 @@ impl<H: ChainHardware> HashLoop<H> {
             }
             NonceCheck::HardwareError => {
                 self.counters.hw_errors += 1;
+                if let Some(chip) = self.counters.chips.get_mut(chip_idx) {
+                    chip.hw_errors += 1;
+                }
                 if solution.work_id < self.params.first_work_id {
                     // Still tagged with an opencore (startup) work ID.
                     self.counters.startup_nonces += 1;
                 }
-                let core = crate::asic::bm1387::CoreAddress::from_nonce(solution.nonce);
                 debug!(
                     chain,
                     nonce = %format!("{:#010x}", solution.nonce),
@@ -604,6 +661,9 @@ impl<H: ChainHardware> HashLoop<H> {
                 // verified the first time, so it is not a hardware error;
                 // it is dropped so a share is never sent twice.
                 self.counters.duplicates += 1;
+                if let Some(chip) = self.counters.chips.get_mut(chip_idx) {
+                    chip.duplicates += 1;
+                }
                 debug!(
                     chain,
                     nonce = %format!("{:#010x}", solution.nonce),
@@ -721,7 +781,14 @@ impl<H: ChainHardware> HashLoop<H> {
     /// status) without logging.
     fn publish_hashrate(&mut self, now: Instant) {
         let hashrate = self.update_hashrate(now);
-        self.telemetry.lock().hashrate = hashrate;
+        {
+            let mut tel = self.telemetry.lock();
+            tel.hashrate = hashrate;
+            tel.valid_nonces = self.counters.valid;
+            tel.hw_errors = self.counters.hw_errors;
+            tel.shares = self.counters.shares;
+            tel.chips = self.counters.chips;
+        }
         if let Ok(mut s) = self.status.write() {
             s.hashrate = hashrate;
         }
@@ -746,6 +813,7 @@ impl<H: ChainHardware> HashLoop<H> {
             tel.valid_nonces = c.valid;
             tel.hw_errors = c.hw_errors;
             tel.shares = c.shares;
+            tel.chips = c.chips;
             tel.hashing = self.generator.is_some();
             tel.temperature
         };
@@ -1114,5 +1182,39 @@ mod tests {
         rig.join.join().unwrap();
         assert!(rig.sim.powered_off.load(Ordering::SeqCst));
         assert!(rig.faults.lock()[0].contains("failed 5 reads"));
+    }
+
+    #[tokio::test]
+    async fn tracks_per_chip_valid_duplicate_and_hw_error_stats() {
+        let mut rig = rig(Sim {
+            max_works: 4,
+            ..Default::default()
+        });
+        wait_for("first temperature", || {
+            rig.telemetry.lock().temperature.is_some()
+        })
+        .await;
+        let (task, _shares) = block_task(MASK2, 1);
+        rig.thread.update_task(task).await.unwrap();
+        wait_for("work pushed", || !rig.sim.pushed.lock().is_empty()).await;
+        let first_word = rig.sim.pushed.lock()[0][0];
+        let valid_chip = usize::from(CoreAddress::from_nonce(block_881423::NONCE).chip);
+        // Bogus nonce targeting chip 7 (bits 7..=2 = 7 -> 7 << 2 = 28).
+        let bad_nonce = 7u32 << 2;
+        {
+            let mut nonces = rig.sim.nonces.lock();
+            nonces.push_back((block_881423::NONCE, (first_word | 3) << 8));
+            nonces.push_back((block_881423::NONCE, (first_word | 3) << 8));
+            nonces.push_back((bad_nonce, (first_word | 1) << 8));
+        }
+        wait_for("chip counters synced", || {
+            let tel = rig.telemetry.lock();
+            tel.chips[valid_chip].valid_nonces == 1
+                && tel.chips[valid_chip].duplicates == 1
+                && tel.chips[7].hw_errors == 1
+        })
+        .await;
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
     }
 }
