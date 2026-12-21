@@ -3,13 +3,13 @@
 //! Version 0 signals an unstable API -- breaking changes are expected
 //! until the miner reaches 1.0.
 
+use std::time::Duration;
+
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
 };
-use std::time::Duration;
-
 use tokio::sync::oneshot;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
@@ -18,6 +18,29 @@ use super::server::SharedState;
 use crate::api_client::types::{
     BoardTelemetry, MinerPatchRequest, MinerTelemetry, SourceTelemetry,
 };
+use crate::tracing::prelude::*;
+
+/// Maximum length accepted for single-resource path identifiers.
+const MAX_RESOURCE_NAME_LEN: usize = 128;
+
+/// Reject malformed or traversal-like path identifiers before lookup.
+fn validate_resource_name(name: &str) -> Result<(), StatusCode> {
+    if name.is_empty() || name.len() > MAX_RESOURCE_NAME_LEN {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if name.contains("..")
+        || name.contains('/')
+        || name.contains('\\')
+        || name.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("%2f") || lower.contains("%5c") {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok(())
+}
 
 /// Build the v0 API routes with OpenAPI metadata.
 pub fn routes() -> OpenApiRouter<SharedState> {
@@ -64,7 +87,9 @@ async fn get_miner(State(state): State<SharedState>) -> Json<MinerTelemetry> {
     request_body = MinerPatchRequest,
     responses(
         (status = OK, description = "Updated miner telemetry", body = MinerTelemetry),
-        (status = INTERNAL_SERVER_ERROR, description = "Command channel error"),
+        (status = FORBIDDEN, description = "CSRF validation failed"),
+        (status = PAYLOAD_TOO_LARGE, description = "Request body exceeds size limit"),
+        (status = INTERNAL_SERVER_ERROR, description = "Command failed"),
     ),
 )]
 async fn patch_miner(
@@ -78,15 +103,26 @@ async fn patch_miner(
         } else {
             SchedulerCommand::ResumeMining { reply: tx }
         };
-        state
-            .scheduler_cmd_tx
-            .send(cmd)
-            .await
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-        // Result layers: timeout / channel-closed / command-error.
-        let Ok(Ok(Ok(()))) = tokio::time::timeout(Duration::from_secs(5), rx).await else {
+        if let Err(err) = state.scheduler_cmd_tx.send(cmd).await {
+            warn!(error = %err, "Failed to enqueue scheduler command from API.");
             return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        };
+        }
+        // Result layers: timeout / channel-closed / command-error.
+        match tokio::time::timeout(Duration::from_secs(5), rx).await {
+            Ok(Ok(Ok(()))) => {}
+            Ok(Ok(Err(err))) => {
+                warn!(error = %err, "Scheduler rejected API command.");
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            Ok(Err(_)) => {
+                warn!("Scheduler dropped API command reply channel.");
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+            Err(_) => {
+                warn!("Timed out waiting for scheduler reply to API command.");
+                return Err(StatusCode::INTERNAL_SERVER_ERROR);
+            }
+        }
     }
 
     Ok(Json(state.miner_telemetry()))
@@ -121,6 +157,7 @@ async fn get_boards(State(state): State<SharedState>) -> Json<Vec<BoardTelemetry
     ),
     responses(
         (status = OK, description = "Board details", body = BoardTelemetry),
+        (status = BAD_REQUEST, description = "Invalid board name"),
         (status = NOT_FOUND, description = "Board not found"),
     ),
 )]
@@ -128,6 +165,7 @@ async fn get_board(
     State(state): State<SharedState>,
     Path(name): Path<String>,
 ) -> Result<Json<BoardTelemetry>, StatusCode> {
+    validate_resource_name(&name)?;
     state
         .board_registry
         .lock()
@@ -162,6 +200,7 @@ async fn get_sources(State(state): State<SharedState>) -> Json<Vec<SourceTelemet
     ),
     responses(
         (status = OK, description = "Source details", body = SourceTelemetry),
+        (status = BAD_REQUEST, description = "Invalid source name"),
         (status = NOT_FOUND, description = "Source not found"),
     ),
 )]
@@ -169,6 +208,7 @@ async fn get_source(
     State(state): State<SharedState>,
     Path(name): Path<String>,
 ) -> Result<Json<SourceTelemetry>, StatusCode> {
+    validate_resource_name(&name)?;
     state
         .miner_telemetry_rx
         .borrow()

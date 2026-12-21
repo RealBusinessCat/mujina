@@ -261,8 +261,16 @@ impl Daemon {
                 const API_PORT: u16 = 7785;
 
                 let bind_addr = match env::var("MUJINA_API_LISTEN") {
-                    Ok(addr) if addr.contains(':') => addr,
-                    Ok(addr) => format!("{addr}:{API_PORT}"),
+                    Ok(addr) => {
+                        let trimmed = addr.trim();
+                        if trimmed.is_empty() {
+                            format!("127.0.0.1:{API_PORT}")
+                        } else if trimmed.contains(':') {
+                            trimmed.to_string()
+                        } else {
+                            format!("{trimmed}:{API_PORT}")
+                        }
+                    }
                     Err(_) => format!("127.0.0.1:{API_PORT}"),
                 };
                 let config = ApiConfig { bind_addr };
