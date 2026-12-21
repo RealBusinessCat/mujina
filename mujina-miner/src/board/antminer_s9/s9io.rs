@@ -206,6 +206,11 @@ pub fn build_id_is_plausible(build_id: u32) -> bool {
 /// Timeout for TX FIFO space and drain.
 const TX_TIMEOUT: Duration = Duration::from_millis(500);
 
+/// Longest wait for a work FIFO reset to be applied. The core applies it
+/// at the next `WORK_TIME` pulse, at most ~19 ms away (4 midstates at the
+/// slowest accepted 100 MHz chip clock on s9io 1.x).
+const FIFO_RESET_TIMEOUT: Duration = Duration::from_millis(250);
+
 /// Poll interval while waiting on FIFO status.
 const POLL_INTERVAL: Duration = Duration::from_micros(500);
 
@@ -498,9 +503,27 @@ impl S9ioChain {
 
     /// Flush both work FIFOs: queued work is dropped and unread nonces
     /// are discarded. Used when work is invalidated (new block, idle).
+    ///
+    /// The s9io core applies a FIFO reset only at its next `WORK_TIME`
+    /// sync pulse and clears the reset bit once it has, so this waits for
+    /// both bits to clear before returning. Writing work before then lets
+    /// the late reset land between the words of a frame; the FPGA sends a
+    /// work only once a whole frame is queued, so the leftover fragment
+    /// stays forever and the FIFO never reads empty (open-core drain
+    /// timeout). With the doubled `WORK_TIME` of s9io 1.x the reset can
+    /// stay pending for up to ~4-5 ms, which made that race likely.
     pub fn reset_work_fifos(&self) {
         self.work_tx.write(work_tx::CTRL, work_tx::CTRL_RST_TX_FIFO);
         self.work_rx.write(work_rx::CTRL, work_rx::CTRL_RST_RX_FIFO);
+        let pending = |s: &Self| {
+            s.work_tx.read(work_tx::CTRL) & work_tx::CTRL_RST_TX_FIFO != 0
+                || s.work_rx.read(work_rx::CTRL) & work_rx::CTRL_RST_RX_FIFO != 0
+        };
+        // Bounded: a disabled core never reaches a sync pulse. Callers
+        // reset FIFOs only while the core is enabled.
+        let _ = self.wait_for("work FIFO reset to apply", FIFO_RESET_TIMEOUT, |s| {
+            !pending(s)
+        });
     }
 
     /// Set `WORK_TX_IRQ_THR`: `WORK_TX_STAT.IRQ_PEND` is raised while the
@@ -653,6 +676,25 @@ mod tests {
         assert!(build_id_is_plausible(0x5D82_55F0)); // 2019-09-18
         assert!(!build_id_is_plausible(0));
         assert!(!build_id_is_plausible(0xffff_ffff));
+    }
+
+    #[test]
+    fn fifo_reset_timeout_covers_longest_work_time() {
+        use crate::asic::bm1387::work::{MidstateCount, work_time_ticks};
+
+        // Slowest accepted chip clock (100 MHz) with the most midstates
+        // gives the longest WORK_TIME period, i.e. the longest a FIFO
+        // reset can stay pending before the core applies it.
+        for clk in [IP_CORE_CLK_HZ, IP_CORE_V1_WORK_TIME_CLK_HZ] {
+            let ticks = work_time_ticks(MidstateCount::FOUR, 100_000_000, clk);
+            let period = Duration::from_secs_f64(f64::from(ticks) / f64::from(clk));
+            assert!(
+                FIFO_RESET_TIMEOUT >= period * 4,
+                "{clk} Hz: period {period:?}"
+            );
+        }
+        assert_eq!(work_tx::CTRL_RST_TX_FIFO, 1 << 1);
+        assert_eq!(work_rx::CTRL_RST_RX_FIFO, 1 << 0);
     }
 
     #[test]
