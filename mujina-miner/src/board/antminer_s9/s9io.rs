@@ -16,8 +16,24 @@ use anyhow::{Context, Result, bail};
 use super::uio::{self, ChainWindow, Mmio, UioDeviceInfo};
 use crate::asic::bm1387::{ChipAddress, Command, RegisterResponse};
 
-/// Clock of the s9io core (AXI clock).
+/// Reference clock for the s9io UART baud divisor math only.
+///
+/// On the standalone SD image, U-Boot sets the PL clocks FCLK0/FCLK1 to
+/// 100 MHz, so the s9io 1.0.2 UART is really clocked at 100 MHz. Its base
+/// divisor of 4 (see [`IP_CORE_V1_BASE_BAUD_DIV`]) was chosen against the
+/// 50 MHz reference, and 100 MHz / 8 == 50 MHz / 4 == 12.5 MHz, so the
+/// 50 MHz reference with base divisor 4 gives the verified divisors
+/// (107 at 115,740 Bd, 7 at 1,562,500 Bd) on hardware. Do not change this
+/// to 100 MHz without doubling the base divisors, or the UART baud halves.
 pub const IP_CORE_CLK_HZ: u32 = 50_000_000;
+
+/// Clock of the s9io `WORK_TIME` counter: the PL clock itself.
+///
+/// Unlike the UART, `WORK_TIME` counts FCLK0 ticks directly. With FCLK0 at
+/// 100 MHz, computing ticks for 50 MHz halves the work interval and nearly
+/// doubles the work rate (about 330 instead of 185 works/s at 350 MHz with
+/// 4 midstates), which costs hashrate and adds duplicate nonces.
+pub const WORK_TIME_CLK_HZ: u32 = 100_000_000;
 
 /// Base divisor in front of the s9io baud counter for s9io 0.x.
 pub const IP_CORE_BASE_BAUD_DIV: u32 = 16;
@@ -549,5 +565,61 @@ mod tests {
         assert!(build_id_is_plausible(0x5D82_55F0)); // 2019-09-18
         assert!(!build_id_is_plausible(0));
         assert!(!build_id_is_plausible(0xffff_ffff));
+    }
+
+    #[test]
+    fn work_time_clock_is_the_100_mhz_pl_clock() {
+        use crate::asic::bm1387::work::{MidstateCount, work_time_ticks};
+
+        assert_eq!(WORK_TIME_CLK_HZ, 100_000_000);
+        let mc4 = MidstateCount::FOUR;
+        // 4 midstates at 350 MHz: 0.9 * 4 * 2^19 / 350e6 s * 100 MHz.
+        assert_eq!(work_time_ticks(mc4, 350_000_000, WORK_TIME_CLK_HZ), 539_267);
+        assert_eq!(work_time_ticks(mc4, 250_000_000, WORK_TIME_CLK_HZ), 754_974);
+        assert_eq!(work_time_ticks(mc4, 650_000_000, WORK_TIME_CLK_HZ), 290_374);
+        // Slowest accepted chip clock and the widest setting still fit the
+        // 24-bit register without clamping.
+        let slowest = work_time_ticks(mc4, 100_000_000, WORK_TIME_CLK_HZ);
+        assert_eq!(slowest, 1_887_436);
+        assert!(slowest < 0x00ff_ffff);
+        for mhz in 100..=650u32 {
+            for mc in [1, 2, 4] {
+                let mc = MidstateCount::new(mc).unwrap();
+                let ticks = work_time_ticks(mc, mhz * 1_000_000, WORK_TIME_CLK_HZ);
+                assert!(ticks > 0 && ticks <= slowest, "{mhz} MHz, ticks {ticks}");
+                // Twice the 50 MHz figure, within rounding.
+                let half = work_time_ticks(mc, mhz * 1_000_000, IP_CORE_CLK_HZ);
+                assert!(ticks.abs_diff(2 * half) <= 1, "{mhz} MHz");
+            }
+        }
+    }
+
+    #[test]
+    fn uart_baud_divisors_keep_the_50_mhz_reference() {
+        use crate::asic::bm1387::uart_divisor;
+
+        // Verified on hardware with FCLK0 at 100 MHz (s9io 1.0.2).
+        let v1 = IpCoreVersion::from_reg(0x0090_1002);
+        assert_eq!(
+            uart_divisor(115_740, IP_CORE_CLK_HZ, v1.base_baud_div()).unwrap(),
+            (107, 115_740)
+        );
+        assert_eq!(
+            uart_divisor(1_562_500, IP_CORE_CLK_HZ, v1.base_baud_div()).unwrap(),
+            (7, 1_562_500)
+        );
+        // 100 MHz / 8 gives the same divisors as the 50 MHz reference / 4.
+        assert_eq!(
+            uart_divisor(115_740, 100_000_000, 2 * v1.base_baud_div())
+                .unwrap()
+                .0,
+            107
+        );
+        assert_eq!(
+            uart_divisor(1_562_500, 100_000_000, 2 * v1.base_baud_div())
+                .unwrap()
+                .0,
+            7
+        );
     }
 }
