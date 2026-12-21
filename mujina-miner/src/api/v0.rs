@@ -16,7 +16,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use super::commands::SchedulerCommand;
 use super::server::SharedState;
 use crate::api_client::types::{
-    BoardTelemetry, MinerPatchRequest, MinerTelemetry, SourceTelemetry,
+    BoardTelemetry, ChainChipsTelemetry, MinerPatchRequest, MinerTelemetry, SourceTelemetry,
 };
 use crate::tracing::prelude::*;
 
@@ -49,6 +49,7 @@ pub fn routes() -> OpenApiRouter<SharedState> {
         .routes(routes!(get_miner, patch_miner))
         .routes(routes!(get_boards))
         .routes(routes!(get_board))
+        .routes(routes!(get_board_chips))
         .routes(routes!(get_sources))
         .routes(routes!(get_source))
 }
@@ -174,6 +175,36 @@ async fn get_board(
         .into_iter()
         .find(|b| b.name == name)
         .map(Json)
+        .ok_or(StatusCode::NOT_FOUND)
+}
+
+/// Return per-chip telemetry for a board, or 404 if not found.
+#[utoipa::path(
+    get,
+    path = "/boards/{name}/chips",
+    tag = "boards",
+    params(
+        ("name" = String, Path, description = "Board name"),
+    ),
+    responses(
+        (status = OK, description = "Per-chain chip telemetry", body = Vec<ChainChipsTelemetry>),
+        (status = BAD_REQUEST, description = "Invalid board name"),
+        (status = NOT_FOUND, description = "Board not found"),
+    ),
+)]
+async fn get_board_chips(
+    State(state): State<SharedState>,
+    Path(name): Path<String>,
+) -> Result<Json<Vec<ChainChipsTelemetry>>, StatusCode> {
+    validate_resource_name(&name)?;
+    state
+        .board_registry
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .boards()
+        .into_iter()
+        .find(|b| b.name == name)
+        .map(|b| Json(b.chip_telemetry))
         .ok_or(StatusCode::NOT_FOUND)
 }
 

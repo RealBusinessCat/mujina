@@ -175,6 +175,7 @@ values stop startup with an error instead of being clamped.
 | `MUJINA_S9_FREQ_MHZ` | `250` | 100-650 | BM1387 chip frequency. Raise it only together with voltage and with good cooling. |
 | `MUJINA_S9_CHAIN_VOLTAGES` | unset | `chain:volts,...` (8.0-9.2) | Optional per-chain voltage overrides, e.g. `6:8.15,7:8.30,8:8.15`. |
 | `MUJINA_S9_CHAIN_FREQS` | unset | `chain:mhz,...` (100-650) | Optional per-chain frequency overrides, e.g. `6:450,7:425,8:450`. |
+| `MUJINA_S9_CHIP_FREQS` | unset | `chain:chip[-chip]=mhz,...` (chains 6-8, chips 0-62, 100-650 MHz) | Optional per-chip PLL frequency overrides via unicast writes, e.g. `6:0=425,7:5-10=400`. |
 | `MUJINA_S9_MIDSTATES` | `4` | 1, 2, 4 | Midstates per work. 4 enables AsicBoost and needs version rolling (dummy jobs and most pools allow it); use 1 otherwise. |
 | `MUJINA_S9_CHIP_DIFFICULTY` | `64` | power of two | Difficulty at which chips report nonces. Higher means fewer, coarser hashrate samples. |
 | `MUJINA_S9_TARGET_TEMP_C` | `65` | 50-70 | Closed-loop fan target for the hottest board temperature. |

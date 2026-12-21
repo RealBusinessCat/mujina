@@ -77,7 +77,9 @@ use tokio::sync::watch;
 use tracing::{debug, error, info, warn};
 
 use super::{BackplaneConnector, BoardInfo, VirtualBoardDescriptor};
-use crate::api_client::types::{BoardTelemetry, Fan, PowerMeasurement, TemperatureSensor};
+use crate::api_client::types::{
+    BoardTelemetry, ChainChipsTelemetry, ChipTelemetry, Fan, PowerMeasurement, TemperatureSensor,
+};
 use crate::asic::bm1387::work::{MidstateCount, WorkFrame, work_time_ticks};
 use crate::asic::bm1387::{
     self, CHIP_OSC_CLK_HZ, ChipAddress, Command as ChipCommand, EXPECTED_CHIPS_ON_CHAIN,
@@ -131,6 +133,8 @@ pub mod env {
     pub const CHAIN_VOLTAGES: &str = "MUJINA_S9_CHAIN_VOLTAGES";
     /// Per-chain frequency overrides in MHz, e.g. `6:450,7:425,8:450`.
     pub const CHAIN_FREQS: &str = "MUJINA_S9_CHAIN_FREQS";
+    /// Per-chip frequency overrides in MHz, e.g. `6:0=425,7:5-10=400`.
+    pub const CHIP_FREQS: &str = "MUJINA_S9_CHIP_FREQS";
     /// Midstates per work frame: 1, 2 or 4 (AsicBoost; default 4).
     pub const MIDSTATES: &str = "MUJINA_S9_MIDSTATES";
     /// Chip ticket difficulty, a power of two (default 64).
@@ -190,6 +194,8 @@ pub struct S9Config {
     pub pll_hz: u32,
     /// Per-chain chip PLL target frequency overrides in Hz, keyed by connector (1-8).
     pub chain_pll_hz: BTreeMap<u8, u32>,
+    /// Per-chip PLL target frequency overrides in Hz, keyed by `(chain, chip_index)`.
+    pub chip_pll_hz: BTreeMap<(u8, u8), u32>,
     pub midstates: MidstateCount,
     pub chip_difficulty: u32,
     /// Enumerate and hold only.
@@ -246,6 +252,89 @@ fn parse_chain_map<T>(
         }
         let val = parse_value(val_str.trim())?;
         map.insert(chain, val);
+    }
+    Ok(map)
+}
+
+/// Maximum raw byte length accepted for `MUJINA_S9_CHIP_FREQS`.
+const MAX_CHIP_FREQS_LEN: usize = 4096;
+/// Maximum total chip overrides accepted (3 S9 chains x 63 chips).
+const MAX_CHIP_FREQ_ENTRIES: usize = S9_CONNECTORS.len() * EXPECTED_CHIPS_ON_CHAIN;
+
+/// Parse a comma-separated list of `<chain>:<chip-or-range>=<mhz>` overrides.
+///
+/// Accepts connector numbers `6`, `7`, or `8`, linear chip indices `0..=62`
+/// (or inclusive ranges `start-end`), and frequencies in [`FREQ_RANGE_MHZ`].
+/// Rejects oversized strings, malformed syntax, out-of-range values, and
+/// duplicate `(chain, chip)` entries.
+fn parse_chip_freq_map(name: &str, raw: &str) -> Result<BTreeMap<(u8, u8), u32>> {
+    if raw.len() > MAX_CHIP_FREQS_LEN {
+        bail!("{name}: exceeds maximum length of {MAX_CHIP_FREQS_LEN} bytes");
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!("{name}: expected comma-separated chain:chip=mhz pairs");
+    }
+    let mut map = BTreeMap::new();
+    for (count, entry) in trimmed.split(',').enumerate() {
+        if count >= MAX_CHIP_FREQ_ENTRIES {
+            bail!("{name}: exceeds maximum of {MAX_CHIP_FREQ_ENTRIES} entries");
+        }
+        let entry = entry.trim();
+        let Some((target, mhz_str)) = entry.split_once('=') else {
+            bail!("{name}: expected chain:chip=mhz, got {entry:?}");
+        };
+        if mhz_str.contains('=') {
+            bail!("{name}: expected chain:chip=mhz, got {entry:?}");
+        }
+        let Some((chain_str, chip_spec)) = target.split_once(':') else {
+            bail!("{name}: expected chain:chip=mhz, got {entry:?}");
+        };
+        if chip_spec.contains(':') {
+            bail!("{name}: expected chain:chip=mhz, got {entry:?}");
+        }
+        let chain: u8 = parse_num(name, chain_str)?;
+        if !S9_CONNECTORS.contains(&chain) {
+            bail!("{name}: connector {chain} out of range (6-8)");
+        }
+        let mhz: u32 = parse_num(name, mhz_str)?;
+        if !FREQ_RANGE_MHZ.contains(&mhz) {
+            bail!(
+                "{name}: {mhz} MHz outside {}-{} MHz",
+                FREQ_RANGE_MHZ.start(),
+                FREQ_RANGE_MHZ.end()
+            );
+        }
+        let (start, end): (u8, u8) = match chip_spec.split_once('-') {
+            Some((s, e)) => {
+                if e.contains('-') {
+                    bail!("{name}: invalid chip range {chip_spec:?}");
+                }
+                let start: u8 = parse_num(name, s)?;
+                let end: u8 = parse_num(name, e)?;
+                if start > end {
+                    bail!("{name}: chip range {start}-{end} is reversed");
+                }
+                (start, end)
+            }
+            None => {
+                let idx: u8 = parse_num(name, chip_spec)?;
+                (idx, idx)
+            }
+        };
+        let max_chip = (EXPECTED_CHIPS_ON_CHAIN - 1) as u8;
+        if end > max_chip {
+            bail!("{name}: chip index {end} out of range (0-{max_chip})");
+        }
+        let hz = mhz * 1_000_000;
+        for chip in start..=end {
+            if map.len() >= MAX_CHIP_FREQ_ENTRIES {
+                bail!("{name}: exceeds maximum of {MAX_CHIP_FREQ_ENTRIES} chip overrides");
+            }
+            if map.insert((chain, chip), hz).is_some() {
+                bail!("{name}: duplicate override for chain {chain} chip {chip}");
+            }
+        }
     }
     Ok(map)
 }
@@ -365,6 +454,11 @@ impl S9Config {
             None => BTreeMap::new(),
         };
 
+        let chip_pll_hz = match get(env::CHIP_FREQS) {
+            Some(v) => parse_chip_freq_map(env::CHIP_FREQS, &v)?,
+            None => BTreeMap::new(),
+        };
+
         let midstates = match get(env::MIDSTATES) {
             Some(v) => MidstateCount::new(parse_num(env::MIDSTATES, &v)?)
                 .map_err(|e| anyhow!("{}: {e}", env::MIDSTATES))?,
@@ -429,6 +523,7 @@ impl S9Config {
             chain_voltages,
             pll_hz: freq_mhz * 1_000_000,
             chain_pll_hz,
+            chip_pll_hz,
             midstates,
             chip_difficulty,
             probe_only,
@@ -453,6 +548,14 @@ impl S9Config {
             .get(&chain)
             .copied()
             .unwrap_or(self.pll_hz)
+    }
+
+    /// Per-chip PLL overrides `(chip_index, target_hz)` configured for `chain`.
+    pub fn chip_pll_overrides_for(&self, chain: u8) -> Vec<(u8, u32)> {
+        self.chip_pll_hz
+            .range((chain, 0)..=(chain, u8::MAX))
+            .map(|(&(_, chip), &hz)| (chip, hz))
+            .collect()
     }
 
     /// Fan duty while bringing chains up.
@@ -836,6 +939,70 @@ fn init_hashing(
         "Chip PLLs set."
     );
 
+    // 1b. Optional per-chip PLL overrides via unicast register writes.
+    // Track each chip's effective MHz for telemetry and pace FPGA work
+    // using the fastest chip on the chain so no core starves.
+    let base_mhz = (pll_hz + 500_000) / 1_000_000;
+    let mut chip_freq_mhz = [base_mhz; EXPECTED_CHIPS_ON_CHAIN];
+    let mut max_pll_hz = pll_hz;
+    let overrides = config.chip_pll_overrides_for(chain);
+    if !overrides.is_empty() {
+        let mut applied: Vec<(u8, PllConfig, u32)> = Vec::with_capacity(overrides.len());
+        for (chip_idx, target_hz) in overrides {
+            if usize::from(chip_idx) >= chips {
+                warn!(
+                    chain,
+                    chip = chip_idx,
+                    chips,
+                    "Ignoring per-chip frequency override beyond enumerated chip count."
+                );
+                continue;
+            }
+            let chip_pll = PllConfig::from_frequency(CHIP_OSC_CLK_HZ, target_hz)?;
+            let chip_hz = chip_pll.frequency_hz(CHIP_OSC_CLK_HZ);
+            let chip_addr = ChipAddress::chip(usize::from(chip_idx))?;
+            state
+                .io
+                .write_register(chip_addr, bm1387::reg::PLL, chip_pll.to_value())?;
+            if let Some(slot) = chip_freq_mhz.get_mut(usize::from(chip_idx)) {
+                *slot = (chip_hz + 500_000) / 1_000_000;
+            }
+            max_pll_hz = max_pll_hz.max(chip_hz);
+            applied.push((chip_idx, chip_pll, chip_hz));
+        }
+        if !applied.is_empty() {
+            sleep_or_abort(PLL_SETTLE_DELAY, abort)?;
+            for &(chip_idx, chip_pll, chip_hz) in &applied {
+                let chip_addr = ChipAddress::chip(usize::from(chip_idx))?;
+                let readback = state
+                    .io
+                    .read_register(chip_addr, bm1387::reg::PLL, CMD_TIMEOUT)?;
+                if !PllConfig::readback_matches(chip_pll.to_value(), readback) {
+                    warn!(
+                        chain,
+                        chip = chip_idx,
+                        expected = %format!("{:#010x}", chip_pll.to_value()),
+                        read = %format!("{:#010x}", readback),
+                        "Overridden chip reports a different or unlocked PLL."
+                    );
+                }
+                debug!(
+                    chain,
+                    chip = chip_idx,
+                    mhz = %format!("{:.2}", f64::from(chip_hz) / 1e6),
+                    pll = %format!("{:#010x}", chip_pll.to_value()),
+                    "Per-chip PLL override applied."
+                );
+            }
+            info!(
+                chain,
+                overrides = applied.len(),
+                max_mhz = %format!("{:.2}", f64::from(max_pll_hz) / 1e6),
+                "Per-chip PLL overrides applied."
+            );
+        }
+    }
+
     // 2. UART speed. The chips switch as soon as they take the
     //    MISC_CONTROL write, so the FPGA must follow right after; until it
     //    does, nothing on the chain can be read. `gate_block` lets the
@@ -907,7 +1074,7 @@ fn init_hashing(
     //    ticks, slightly faster than the cores finish one (see
     //    `work_time_ticks`), and tags work with log2(midstates) bits.
     let mc = config.midstates;
-    let ticks = work_time_ticks(mc, pll_hz, s9io::IP_CORE_CLK_HZ);
+    let ticks = work_time_ticks(mc, max_pll_hz, s9io::IP_CORE_CLK_HZ);
     state.io.set_work_time(ticks);
     state.io.set_midstate_count_log2(mc.log2());
     state.io.reset_work_fifos();
@@ -993,6 +1160,7 @@ fn init_hashing(
         state,
         sensor,
         pll_hz,
+        chip_freq_mhz,
         first_reading: reading,
     })
 }
@@ -1001,8 +1169,10 @@ fn init_hashing(
 struct HashingChain {
     state: ChainState,
     sensor: TempSensor,
-    /// Actual PLL frequency (the nearest the PLL can make).
+    /// Actual broadcast PLL frequency (the nearest the PLL can make).
     pll_hz: u32,
+    /// Effective per-chip PLL frequencies in MHz after any unicast overrides.
+    chip_freq_mhz: [u32; EXPECTED_CHIPS_ON_CHAIN],
     first_reading: Temperature,
 }
 
@@ -1067,6 +1237,9 @@ impl ChainHardware for HashingChain {
 struct ChainLoop {
     chain: u8,
     volts: f32,
+    chips: usize,
+    freq_mhz: u32,
+    chip_freq_mhz: [u32; EXPECTED_CHIPS_ON_CHAIN],
     telemetry: Arc<Mutex<ChainTelemetry>>,
     join: Option<std_thread::JoinHandle<()>>,
 }
@@ -1230,6 +1403,9 @@ impl S9Board {
                 nominal_ths = %format!("{:.2}", u64::from(params.nominal_hashrate()) as f64 / 1e12),
                 "Starting hash loop."
             );
+            let chips_count = params.chips;
+            let freq_mhz = (params.pll_hz + 500_000) / 1_000_000;
+            let chip_freq_mhz = hw.chip_freq_mhz;
             let (thread, join) = S9HashThread::spawn(
                 params,
                 hw,
@@ -1241,6 +1417,9 @@ impl S9Board {
             board.loops.push(ChainLoop {
                 chain,
                 volts,
+                chips: chips_count,
+                freq_mhz,
+                chip_freq_mhz,
                 telemetry,
                 join: Some(join),
             });
@@ -1323,6 +1502,7 @@ impl S9Board {
             .collect();
         let mut temperatures = Vec::new();
         let mut powers = Vec::new();
+        let mut chip_telemetry = Vec::with_capacity(self.loops.len());
         for (l, c) in self.loops.iter().zip(&chains) {
             let t = c.temperature.as_ref();
             temperatures.push(TemperatureSensor {
@@ -1337,17 +1517,40 @@ impl S9Board {
                     .and_then(Temperature::die_c)
                     .map(ApiTemperature::from_celsius),
             });
+            let voltage_v = if c.running { l.volts } else { 0.0 };
             powers.push(PowerMeasurement {
                 name: format!("j{}", l.chain),
-                voltage_v: Some(if c.running { l.volts } else { 0.0 }),
+                voltage_v: Some(voltage_v),
                 current_a: None,
                 power_w: None,
+            });
+            let chip_count = l.chips.min(EXPECTED_CHIPS_ON_CHAIN);
+            let chips = (0..chip_count)
+                .map(|idx| {
+                    let st = c.chips[idx];
+                    ChipTelemetry {
+                        chip: idx as u8,
+                        freq_mhz: l.chip_freq_mhz[idx],
+                        valid_nonces: st.valid_nonces,
+                        duplicates: st.duplicates,
+                        hw_errors: st.hw_errors,
+                        below_target: st.below_target,
+                    }
+                })
+                .collect();
+            chip_telemetry.push(ChainChipsTelemetry {
+                chain: l.chain,
+                running: c.running,
+                freq_mhz: l.freq_mhz,
+                voltage_v,
+                chips,
             });
         }
         BoardTelemetry {
             fans,
             temperatures,
             powers,
+            chip_telemetry,
             ..base.clone()
         }
     }
@@ -1742,5 +1945,44 @@ mod tests {
         });
         assert!(err.is_err());
         assert_eq!(calls, 1);
+    }
+
+    #[test]
+    fn parses_per_chip_freq_overrides() {
+        let c = cfg(&[(env::CHIP_FREQS, "6:0=425, 6:12=400, 7:5-7=425, 8:62=650")]).unwrap();
+        assert_eq!(
+            c.chip_pll_overrides_for(6),
+            vec![(0, 425_000_000), (12, 400_000_000)]
+        );
+        assert_eq!(
+            c.chip_pll_overrides_for(7),
+            vec![(5, 425_000_000), (6, 425_000_000), (7, 425_000_000)]
+        );
+        assert_eq!(c.chip_pll_overrides_for(8), vec![(62, 650_000_000)]);
+    }
+
+    #[test]
+    fn rejects_invalid_per_chip_freq_overrides() {
+        let huge = "6:0=400,".repeat(600);
+        for bad in [
+            "",
+            "5:0=400",
+            "9:0=400",
+            "6:63=400",
+            "6:10-5=400",
+            "6:0=99",
+            "6:0=651",
+            "6:0=400,6:0=425",
+            "6:5=400,6:3-7=425",
+            "6:0:1=400",
+            "6:0=400=425",
+            "6:0",
+            huge.as_str(),
+        ] {
+            assert!(
+                cfg(&[(env::CHIP_FREQS, bad)]).is_err(),
+                "expected {bad:?} to be rejected"
+            );
+        }
     }
 }

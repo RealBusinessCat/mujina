@@ -236,6 +236,15 @@ const GROUPS: &[EnvGroup] = &[
                 example: Some("6:450,7:425,8:450"),
             },
             EnvVar {
+                name: "MUJINA_S9_CHIP_FREQS",
+                summary: "Per-chip PLL frequency overrides in MHz (100-650) \
+                          as comma-separated chain:chip=mhz or \
+                          chain:start-end=mhz pairs, applied via unicast \
+                          writes after broadcast chain PLL setup.",
+                default: None,
+                example: Some("6:0=425,6:12=400,7:5-10=425"),
+            },
+            EnvVar {
                 name: "MUJINA_S9_MIDSTATES",
                 summary: "Midstates per work (1, 2 or 4). 4 enables AsicBoost \
                           and needs a pool that allows version rolling; use 1 \

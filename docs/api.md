@@ -104,6 +104,7 @@ table is a summary and may not be exhaustive.
 |--------|-------------------|-----------------------|
 | GET    | `/boards`         | List connected boards |
 | GET    | `/boards/{name}`  | Single board detail   |
+| GET    | `/boards/{name}/chips` | Per-chain, per-chip telemetry counters |
 
 ### Sources
 
