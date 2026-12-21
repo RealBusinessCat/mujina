@@ -890,6 +890,7 @@ mod tests {
         Temperature {
             local: Measurement::Ok(40.0),
             remote: Measurement::Ok(55.0),
+            die_estimated: false,
         }
     }
 
@@ -1159,6 +1160,7 @@ mod tests {
         rig.sim.temps.lock().push_back(Some(Temperature {
             local: Measurement::Ok(50.0),
             remote: Measurement::Ok(86.0),
+            die_estimated: false,
         }));
         rig.join.join().unwrap();
         assert!(rig.sim.powered_off.load(Ordering::SeqCst));

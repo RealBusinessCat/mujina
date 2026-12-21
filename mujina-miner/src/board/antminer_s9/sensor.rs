@@ -34,14 +34,19 @@ use std::thread;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::s9io::S9ioChain;
 use crate::asic::bm1387::{ChipAddress, I2cBusSelect, I2cControl, MiscControl, reg};
 
-/// Chips that may carry the sensor's I2C bus, most likely first. S9 and
-/// S9i boards use chip 61; chip 62 is a fallback for board variants.
-pub const SENSOR_CHIPS: [u8; 2] = [61, 62];
+/// Chips that may carry the sensor's I2C bus, most likely first. Standard S9
+/// and S9i boards use chip 61 (or 62); if neither answers, fall back across
+/// the remaining chips near the end of the chain (`58..=62`).
+pub const SENSOR_CHIPS: [u8; 5] = [61, 62, 60, 59, 58];
+
+/// Die temperature offset added to PCB temperature for NCT218 (local-only)
+/// sensors, matching Braiins' `bmminer` estimate.
+pub const NCT218_DIE_ESTIMATE_OFFSET_C: f32 = 15.0;
 
 /// 8-bit I2C addresses where S9 boards place their sensor.
 pub const SENSOR_I2C_ADDRESSES: [u8; 3] = [0x98, 0x9a, 0x9c];
@@ -241,8 +246,10 @@ impl Measurement {
 pub struct Temperature {
     /// Sensor's own temperature, i.e. the hashboard PCB.
     pub local: Measurement,
-    /// BM1387 die diode.
+    /// BM1387 die diode (or `local + 15 C` estimate on local-only NCT218).
     pub remote: Measurement,
+    /// True when `remote` is estimated from `local` (NCT218 has no remote diode).
+    pub die_estimated: bool,
 }
 
 impl Temperature {
@@ -355,6 +362,17 @@ impl TempSensor {
                     sensor.init(regs)?;
                     return Ok(Some(sensor));
                 }
+                // Ignore floating/idle bus reads (0x00 or 0xff), but log any real
+                // unknown SMBus ID so unlisted sensors can be identified from logs.
+                if !matches!(manufacturer, 0x00 | 0xff) {
+                    warn!(
+                        chip,
+                        addr = %format!("{addr:#04x}"),
+                        manufacturer = %format!("{manufacturer:#04x}"),
+                        device = %format!("{device:#04x}"),
+                        "Unknown temperature sensor ID encountered during probe."
+                    );
+                }
             }
             if let Err(e) = i2c.close(regs) {
                 debug!(chip, error = %e, "Failed to release I2C pins.");
@@ -426,10 +444,11 @@ impl TempSensor {
                 Ok(decode_lm90(status, local, local_frac, remote, remote_frac))
             }
             SensorModel::Nct218 => {
-                let local = i2c.read(regs, addr, lm90::LOCAL_TEMP)?;
+                let pcb_c = extended_c(i2c.read(regs, addr, lm90::LOCAL_TEMP)?, 0.0);
                 Ok(Temperature {
-                    local: Measurement::Ok(extended_c(local, 0.0)),
-                    remote: Measurement::NotPresent,
+                    local: Measurement::Ok(pcb_c),
+                    remote: Measurement::Ok(pcb_c + NCT218_DIE_ESTIMATE_OFFSET_C),
+                    die_estimated: true,
                 })
             }
             SensorModel::Tmp42x => {
@@ -438,6 +457,7 @@ impl TempSensor {
                         return Ok(Temperature {
                             local: Measurement::Invalid,
                             remote: Measurement::Invalid,
+                            die_estimated: false,
                         });
                     }
                     self.stale_local = None;
@@ -449,7 +469,11 @@ impl TempSensor {
                 };
                 let local = channel(0)?;
                 let remote = channel(1)?;
-                Ok(Temperature { local, remote })
+                Ok(Temperature {
+                    local,
+                    remote,
+                    die_estimated: false,
+                })
             }
         }
     }
@@ -467,6 +491,7 @@ fn decode_lm90(status: u8, local: u8, local_frac: u8, remote: u8, remote_frac: u
     Temperature {
         local: Measurement::Ok(extended_c(local, f32::from(local_frac) / 256.0)),
         remote,
+        die_estimated: false,
     }
 }
 
@@ -608,6 +633,7 @@ pub(crate) mod tests {
             Temperature {
                 local: Measurement::Ok(23.1875),
                 remote: Measurement::Ok(41.25),
+                die_estimated: false,
             }
         );
         assert_eq!(
@@ -654,7 +680,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn nct218_is_local_only() {
+    fn nct218_reports_pcb_plus_15c_estimated_die() {
         let regs = [
             (REG_MANUFACTURER_ID, 0x1a),
             (REG_DEVICE_ID, 0x37),
@@ -664,7 +690,21 @@ pub(crate) mod tests {
         let mut sensor = TempSensor::probe(&mut sim, 63).unwrap().unwrap();
         let t = sensor.read(&mut sim).unwrap();
         assert_eq!(t.pcb_c(), Some(46.0));
-        assert_eq!(t.remote, Measurement::NotPresent);
+        assert_eq!(t.die_c(), Some(61.0));
+        assert!(t.die_estimated);
+    }
+
+    #[test]
+    fn falls_back_across_chips_58_to_62_and_rejects_unknown_id() {
+        let mut sim = SimSensorChain::new(58, 0x98, &tmp451_regs());
+        let sensor = TempSensor::probe(&mut sim, 63)
+            .unwrap()
+            .expect("sensor found on chip 58");
+        assert_eq!(sensor.chip(), 58);
+
+        let unknown = [(REG_MANUFACTURER_ID, 0x42), (REG_DEVICE_ID, 0x01)];
+        let mut sim_unknown = SimSensorChain::new(61, 0x98, &unknown);
+        assert!(TempSensor::probe(&mut sim_unknown, 63).unwrap().is_none());
     }
 
     #[test]

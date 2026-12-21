@@ -94,7 +94,7 @@ use i2c::I2cBus;
 use pic::{EXPECTED_PIC_VERSION, Pic, Voltage};
 use power::{PicI2c, PowerGuard};
 use s9io::S9ioChain;
-use sensor::{TempSensor, Temperature};
+use sensor::{NCT218_DIE_ESTIMATE_OFFSET_C, SensorModel, TempSensor, Temperature};
 use thermal::{FanController, FanCurve, ThermalGuard, ThermalLimits, ThermalVerdict};
 use thread::{ChainHardware, ChainParams, ChainTelemetry, S9HashThread};
 
@@ -149,6 +149,10 @@ pub mod env {
     pub const ENUM_RETRIES: &str = "MUJINA_S9_ENUM_RETRIES";
     /// I2C bus of the PIC voltage controllers.
     pub const I2C_BUS: &str = "MUJINA_S9_I2C_BUS";
+    /// Allow hashing chains with fewer than 63 BM1387 chips (repair boards).
+    pub const ALLOW_PARTIAL_CHAIN: &str = "MUJINA_S9_ALLOW_PARTIAL_CHAIN";
+    /// Read and log factory calibration from PIC flash at startup (read-only).
+    pub const DUMP_PIC_CAL: &str = "MUJINA_S9_DUMP_PIC_CAL";
 }
 
 /// Lowest fan duty cycle accepted while hashboards may be powered.
@@ -208,13 +212,48 @@ pub struct S9Config {
     pub enum_retries: usize,
     /// I2C bus of the PIC voltage controllers.
     pub i2c_bus: PathBuf,
+    /// Allow hashing chains with fewer than 63 chips (repair boards).
+    pub allow_partial_chain: bool,
+    /// Read and log factory calibration from PIC flash at startup (read-only).
+    pub dump_pic_cal: bool,
 }
+
+/// Diagnostic hint included when expected S9 control-board devices are absent.
+const EXPECTED_S9_LAYOUT_HINT: &str = "expected Antminer S9 Zynq-7010 layout \
+    (s9io FPGA UIO devices fan-control + chain6..8, I2C /dev/i2c-0, \
+    plug-detect GPIOs 902..904, reset GPIOs 893..895)";
 
 fn truthy(value: &str) -> bool {
     !matches!(
         value.trim().to_ascii_lowercase().as_str(),
         "" | "0" | "false" | "no" | "off"
     )
+}
+
+/// Parse a strict boolean env var (`0`/`1`/`true`/`false`/`yes`/`no`/`on`/`off`).
+fn parse_bool(name: &str, value: &str) -> Result<bool> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => bail!("{name}: expected boolean (0/1/true/false), got {value:?}"),
+    }
+}
+
+/// Parse `MemTotal:` in MiB from `/proc/meminfo` text.
+fn parse_meminfo_mib(contents: &str) -> Option<u64> {
+    for line in contents.lines().take(32) {
+        if let Some(rest) = line.strip_prefix("MemTotal:") {
+            let kb: u64 = rest.split_whitespace().next()?.parse().ok()?;
+            return Some(kb / 1024);
+        }
+    }
+    None
+}
+
+fn read_system_ram_mib() -> Option<u64> {
+    std::fs::read_to_string("/proc/meminfo")
+        .ok()
+        .and_then(|s| parse_meminfo_mib(&s))
 }
 
 fn parse_num<T: std::str::FromStr>(name: &str, value: &str) -> Result<T> {
@@ -515,6 +554,15 @@ impl S9Config {
             None => PathBuf::from("/dev/i2c-0"),
         };
 
+        let allow_partial_chain = match get(env::ALLOW_PARTIAL_CHAIN) {
+            Some(v) => parse_bool(env::ALLOW_PARTIAL_CHAIN, &v)?,
+            None => false,
+        };
+        let dump_pic_cal = match get(env::DUMP_PIC_CAL) {
+            Some(v) => parse_bool(env::DUMP_PIC_CAL, &v)?,
+            None => false,
+        };
+
         Ok(Self {
             chains,
             chains_explicit,
@@ -531,6 +579,8 @@ impl S9Config {
             min_fans,
             enum_retries,
             i2c_bus,
+            allow_partial_chain,
+            dump_pic_cal,
         })
     }
 
@@ -630,6 +680,9 @@ fn check_abort(abort: &AtomicBool) -> Result<()> {
 struct ChainState {
     chain: u8,
     chips: usize,
+    chip_id: u16,
+    fpga_version: String,
+    fpga_build_id: u32,
     /// Current FPGA baud divisor, re-applied whenever the core is re-enabled.
     baud_divisor: u32,
     /// Base divisor of this s9io version (4 on 1.x, 16 on 0.x).
@@ -715,14 +768,18 @@ fn bring_up_chain(
     i2c: &Arc<Mutex<I2cBus>>,
     abort: &AtomicBool,
 ) -> Result<ChainState> {
-    let io = S9ioChain::open(devices, chain)?;
+    let io = S9ioChain::open(devices, chain).with_context(|| {
+        format!("chain {chain} s9io FPGA UIO device missing ({EXPECTED_S9_LAYOUT_HINT})")
+    })?;
     // Cycling the enable bit hard-resets the core's buffers.
     io.disable();
     io.enable();
     let version = io.version();
     let build_id = io.build_id();
     if !s9io::build_id_is_plausible(build_id) || !version.is_antminer_s9() {
-        bail!("no s9io core answered (version {version}, build id {build_id:#010x})");
+        bail!(
+            "no s9io core answered (version {version}, build id {build_id:#010x}; {EXPECTED_S9_LAYOUT_HINT})"
+        );
     }
     info!(chain, version = %version, build_id, "s9io IP core found.");
     if !version.is_known_register_map() {
@@ -740,18 +797,60 @@ fn bring_up_chain(
     info!(chain, baud, divisor, base_div, "IP core baud rate set.");
 
     // Hold the chips in reset until the supply is up.
-    let reset = Gpio::output(gpio::reset_gpio(chain)?, false)?;
+    let reset = Gpio::output(gpio::reset_gpio(chain)?, false).with_context(|| {
+        format!("chain {chain} reset GPIO unavailable ({EXPECTED_S9_LAYOUT_HINT})")
+    })?;
 
+    let pic_addr = pic::i2c_address(chain)?;
     let mut pic = Pic::new(PicI2c::new(Arc::clone(i2c), chain)?, chain);
-    pic.reset()?;
-    pic.jump_to_app()?;
-    let pic_version = pic.software_version()?;
+    let pic_version = (|| -> Result<u8> {
+        pic.reset()?;
+        pic.jump_to_app()?;
+        pic.software_version()
+    })()
+    .with_context(|| {
+        format!(
+            "no PIC answered on chain {chain} (I2C {pic_addr:#04x}): early batch 1-5 / \
+             unregulated C5 hashboards and unpowered chains are unsupported; refusing to \
+             power the hashboard"
+        )
+    })?;
     info!(chain, pic_version = %format!("{pic_version:#04x}"), "PIC voltage controller running.");
     if pic_version != EXPECTED_PIC_VERSION {
         bail!(
-            "PIC firmware version {pic_version:#04x} is not the verified \
-             {EXPECTED_PIC_VERSION:#04x}; refusing to power the hashboard"
+            "PIC version mismatch on chain {chain}: reported {pic_version:#04x}, expected \
+             {EXPECTED_PIC_VERSION:#04x} (non-S9/S9i/S9j voltage controller or unexpected PIC \
+             firmware); refusing to power the hashboard"
         );
+    }
+    if config.dump_pic_cal {
+        // Strictly read-only calibration dump; never writes or erases PIC flash.
+        match pic.read_calibration() {
+            Ok(cal) => {
+                let freq_summary = match &cal.chip_freq_indices {
+                    Some(indices) => format!(
+                        "present(min_idx={},max_idx={})",
+                        indices.iter().copied().min().unwrap_or(0),
+                        indices.iter().copied().max().unwrap_or(0)
+                    ),
+                    None => "absent".to_string(),
+                };
+                info!(
+                    chain,
+                    bad_cores = %cal.bad_core_summary(),
+                    freq_table = %freq_summary,
+                    backup_voltage_mv = ?cal.backup_voltage_mv,
+                    test_ok_temp_c = ?cal.test_ok_temp_c,
+                    temp_offset_raw = ?cal.temp_offset_raw,
+                    "PIC flash calibration dump (read-only)."
+                );
+            }
+            Err(e) => warn!(
+                chain,
+                error = format!("{e:#}"),
+                "Read-only PIC flash calibration dump failed; continuing bring-up."
+            ),
+        }
     }
     check_abort(abort)?;
 
@@ -767,6 +866,9 @@ fn bring_up_chain(
     let mut state = ChainState {
         chain,
         chips: 0,
+        chip_id: 0x1387,
+        fpga_version: version.to_string(),
+        fpga_build_id: build_id,
         baud_divisor: divisor,
         base_baud_div: base_div,
         pic_version,
@@ -804,14 +906,26 @@ fn bring_up_chain(
         }
         sleep_or_abort(ENUM_RETRY_DELAY, abort)?;
     }
-    if found.len() < EXPECTED_CHIPS_ON_CHAIN {
+    if found.len() != EXPECTED_CHIPS_ON_CHAIN {
+        if !config.allow_partial_chain {
+            bail!(
+                "unsupported hashboard layout on chain {chain}: enumerated {} BM1387 chips, \
+                 expected {EXPECTED_CHIPS_ON_CHAIN} (non-S9/S9i/S9j board such as S9k/S9 SE/\
+                 S9 Hydro/T9/T9+, or a board with dead chips; set {}=1 to override for a \
+                 repair board)",
+                found.len(),
+                env::ALLOW_PARTIAL_CHAIN
+            );
+        }
         warn!(
             chain,
             found = found.len(),
             expected = EXPECTED_CHIPS_ON_CHAIN,
-            "Continuing with fewer chips than expected."
+            "Allowing partial chain because {}=1 is set.",
+            env::ALLOW_PARTIAL_CHAIN
         );
     }
+    state.chip_id = found.first().map_or(0x1387, |c| c.chip_id);
     info!(
         chain,
         chips = found.len(),
@@ -1134,11 +1248,21 @@ fn init_hashing(
     //    hashing.
     let Some(mut sensor) = TempSensor::probe(&mut state.io, chips)? else {
         bail!(
-            "no temperature sensor answered behind chips 61/62; refusing to hash \
+            "no temperature sensor answered behind chips 58..=62; refusing to hash \
              without thermal protection (the chain can still be probed with {}=1)",
             env::PROBE_ONLY
         );
     };
+    if sensor.model() == SensorModel::Nct218 {
+        warn!(
+            chain,
+            chip = sensor.chip(),
+            addr = %format!("{:#04x}", sensor.i2c_address()),
+            offset_c = NCT218_DIE_ESTIMATE_OFFSET_C,
+            "NCT218 sensor has no remote die channel; using estimated die temperature \
+             (PCB + 15 C) for fan control and thermal cutoff."
+        );
+    }
     let reading = sensor
         .read(&mut state.io)
         .context("first temperature read failed")?;
@@ -1259,23 +1383,40 @@ struct S9Board {
     fan_loop: Option<FanController>,
     min_fans: usize,
     low_fan_ticks: u32,
+    /// Fan channels that were spinning at bring-up; warns if any drop to 0 RPM while PWM is high.
+    active_fan_channels: [bool; fan::FAN_RPS_COUNT],
 }
 
 impl S9Board {
     fn bring_up(config: &S9Config, abort: &AtomicBool) -> Result<(Self, Vec<Box<dyn HashThread>>)> {
-        let devices = uio::scan(Path::new(uio::SYSFS_UIO_ROOT))?;
+        let devices = uio::scan(Path::new(uio::SYSFS_UIO_ROOT))
+            .with_context(|| format!("failed to scan UIO devices ({EXPECTED_S9_LAYOUT_HINT})"))?;
         debug!(count = devices.len(), "UIO devices found.");
 
-        let mut fan = FanControl::open(&devices)?;
+        let mut fan = FanControl::open(&devices).with_context(|| {
+            format!("FPGA fan-control UIO device missing ({EXPECTED_S9_LAYOUT_HINT})")
+        })?;
         let pwm = config.bring_up_fan_speed();
         fan.set_pwm(pwm)?;
         info!(pwm, "Fan speed set.");
 
         let start = Instant::now();
+        let initial_fan_rpm: [u32; fan::FAN_RPS_COUNT];
         loop {
-            let spinning = fan.spinning();
+            let rpm = fan.rpm();
+            let spinning = rpm.iter().filter(|&&r| r > 0).count();
             if spinning >= config.min_fans {
-                info!(rpm = ?fan.rpm(), spinning, "Fans running.");
+                info!(rpm = ?rpm, spinning, "Fans running.");
+                if spinning < 2 {
+                    warn!(
+                        pwm,
+                        rpm = ?rpm,
+                        spinning,
+                        "Only {spinning} fan reports RPM while PWM is active; \
+                         if this is not a single-fan conversion, check fan cabling or tach signal."
+                    );
+                }
+                initial_fan_rpm = rpm;
                 break;
             }
             if start.elapsed() > FAN_SPINUP_TIMEOUT {
@@ -1305,9 +1446,17 @@ impl S9Board {
             fan_loop,
             min_fans: config.min_fans,
             low_fan_ticks: 0,
+            active_fan_channels: initial_fan_rpm.map(|r| r > 0),
         };
 
-        let i2c = Arc::new(Mutex::new(I2cBus::open(&config.i2c_bus)?));
+        let i2c = Arc::new(Mutex::new(I2cBus::open(&config.i2c_bus).with_context(
+            || {
+                format!(
+                    "PIC I2C bus {} unavailable ({EXPECTED_S9_LAYOUT_HINT})",
+                    config.i2c_bus.display()
+                )
+            },
+        )?));
         let mut ready = Vec::new();
         for &chain in &config.chains {
             check_abort(abort)?;
@@ -1329,6 +1478,7 @@ impl S9Board {
                     warn!(
                         chain,
                         error = format!("{e:#}"),
+                        expected_layout = EXPECTED_S9_LAYOUT_HINT,
                         "Cannot read the plug-detect GPIO."
                     );
                     continue;
@@ -1365,7 +1515,46 @@ impl S9Board {
             bail!("no hashboard came up (see the errors above)");
         }
 
-        let mut threads: Vec<Box<dyn HashThread>> = Vec::new();
+        let fpga_info = ready
+            .first()
+            .map(|h| (h.state.fpga_version.as_str(), h.state.fpga_build_id))
+            .or_else(|| {
+                board
+                    .probe_chains
+                    .first()
+                    .map(|s| (s.fpga_version.as_str(), s.fpga_build_id))
+            });
+        let chain_identities: Vec<String> = ready
+            .iter()
+            .map(|h| {
+                format!(
+                    "J{}:pic={:#04x},chips={},chip_id={:#06x},sensor={}@chip{}/{:#04x}",
+                    h.state.chain,
+                    h.state.pic_version,
+                    h.state.chips,
+                    h.state.chip_id,
+                    h.sensor.model().name(),
+                    h.sensor.chip(),
+                    h.sensor.i2c_address()
+                )
+            })
+            .chain(board.probe_chains.iter().map(|s| {
+                format!(
+                    "J{}:pic={:#04x},chips={},chip_id={:#06x},sensor=probe-only",
+                    s.chain, s.pic_version, s.chips, s.chip_id
+                )
+            }))
+            .collect();
+        info!(
+            fpga_version = %fpga_info.map_or("none", |(v, _)| v),
+            fpga_build_id = %fpga_info.map_or_else(|| "none".to_string(), |(_, b)| format!("{b:#010x}")),
+            ram_mib = %read_system_ram_mib().map_or_else(|| "unknown".to_string(), |m| m.to_string()),
+            fan_rpm = ?initial_fan_rpm,
+            chains = ?chain_identities,
+            "Antminer S9 hardware identity."
+        );
+
+        let mut threads: Vec<Box<dyn HashThread>> = Vec::with_capacity(ready.len());
         for hw in ready {
             let params = hw.params(config);
             let chain = params.chain;
@@ -1475,6 +1664,22 @@ impl S9Board {
         let pwm = fan.pwm();
         let rpm = fan.rpm();
         drop(fan);
+        if powered && pwm >= MIN_FAN_SPEED {
+            let stalled: Vec<usize> = rpm
+                .iter()
+                .enumerate()
+                .filter(|&(i, &r)| self.active_fan_channels[i] && r == 0)
+                .map(|(i, _)| i)
+                .collect();
+            if !stalled.is_empty() {
+                warn!(
+                    pwm,
+                    rpm = ?rpm,
+                    stalled_channels = ?stalled,
+                    "Fan channel(s) reading 0 RPM while PWM is active; check fan cabling or tach signal."
+                );
+            }
+        }
         if log_status {
             let hashrate: u64 = chains.iter().map(|c| u64::from(c.hashrate)).sum();
             info!(
@@ -1984,5 +2189,34 @@ mod tests {
                 "expected {bad:?} to be rejected"
             );
         }
+    }
+
+    #[test]
+    fn parses_allow_partial_chain_and_dump_pic_cal() {
+        let def = cfg(&[]).unwrap();
+        assert!(!def.allow_partial_chain);
+        assert!(!def.dump_pic_cal);
+
+        let on = cfg(&[(env::ALLOW_PARTIAL_CHAIN, "1"), (env::DUMP_PIC_CAL, "true")]).unwrap();
+        assert!(on.allow_partial_chain);
+        assert!(on.dump_pic_cal);
+
+        assert!(cfg(&[(env::ALLOW_PARTIAL_CHAIN, "maybe")]).is_err());
+        assert!(cfg(&[(env::DUMP_PIC_CAL, "2")]).is_err());
+    }
+
+    #[test]
+    fn parses_proc_meminfo_total_mib() {
+        let sample = "MemTotal:         510976 kB
+MemFree:          312000 kB
+";
+        assert_eq!(parse_meminfo_mib(sample), Some(499));
+        assert_eq!(
+            parse_meminfo_mib(
+                "MemFree: 1000 kB
+"
+            ),
+            None
+        );
     }
 }

@@ -254,6 +254,7 @@ mod tests {
         Temperature {
             local: Measurement::Ok(pcb),
             remote: Measurement::Ok(die),
+            die_estimated: false,
         }
     }
 
@@ -293,6 +294,7 @@ mod tests {
         let local_only = Temperature {
             local: Measurement::Ok(76.0),
             remote: Measurement::NotPresent,
+            die_estimated: false,
         };
         assert!(matches!(
             g.observe(Some(&local_only)),
@@ -311,6 +313,7 @@ mod tests {
         let unusable = Temperature {
             local: Measurement::Invalid,
             remote: Measurement::OpenCircuit,
+            die_estimated: false,
         };
         for n in 1..5 {
             assert_eq!(

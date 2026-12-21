@@ -28,13 +28,102 @@ pub const PIC_MAGIC: [u8; 2] = [0x55, 0xaa];
 
 /// PIC commands.
 pub mod cmd {
+    // Read-only flash pointer and read commands (write/erase opcodes are intentionally omitted).
+    pub const SET_FLASH_POINTER: u8 = 0x01;
+    pub const READ_DATA_FROM_FLASH: u8 = 0x03;
     pub const JUMP_FROM_LOADER_TO_APP: u8 = 0x06;
     pub const RESET_PIC: u8 = 0x07;
+    pub const GET_FLASH_POINTER: u8 = 0x08;
     pub const SET_VOLTAGE: u8 = 0x10;
     pub const ENABLE_VOLTAGE: u8 = 0x15;
     pub const SEND_HEART_BEAT: u8 = 0x16;
     pub const GET_PIC_SOFTWARE_VERSION: u8 = 0x17;
     pub const GET_VOLTAGE: u8 = 0x18;
+    pub const GET_TEMP_OFFSET: u8 = 0x23;
+}
+
+/// PIC flash start address of the 64-byte BADCORE section (`0x0F80..=0x0F9F` in 16-bit words).
+const FLASH_BADCORE_ADDR: [u8; 2] = [0x0f, 0x80];
+/// PIC flash start address of the 128-byte FREQ section (`0x0FA0..=0x0FDF` in 16-bit words).
+const FLASH_FREQ_ADDR: [u8; 2] = [0x0f, 0xa0];
+const FREQ_MAGIC: u8 = 0x7d;
+const BADCORE_MAGIC: u8 = 0x23;
+const BACKUP_FIELD_MAGIC: u8 = 0x23;
+const FLASH_CHUNK_LEN: usize = 16;
+const FREQ_SECTION_LEN: usize = 128;
+const BADCORE_SECTION_LEN: usize = 64;
+const TEMP_OFFSET_LEN: usize = 8;
+const CHIPS_PER_S9_CHAIN: usize = 63;
+
+/// Factory calibration data read (strictly read-only) from a hashboard PIC.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PicCalibration {
+    /// Per-chip factory frequency table indices when `FREQ_MAGIC` (`0x7d`) is present.
+    pub chip_freq_indices: Option<[u8; CHIPS_PER_S9_CHAIN]>,
+    /// Per-chip bad-core counts when `BADCORE_MAGIC` (`0x23`) is present.
+    pub bad_cores: Option<[u8; CHIPS_PER_S9_CHAIN]>,
+    /// Optional backup chain voltage in millivolts (from the FREQ section).
+    pub backup_voltage_mv: Option<u32>,
+    /// Optional factory test-OK temperature in degrees C (from the FREQ section).
+    pub test_ok_temp_c: Option<i8>,
+    /// Raw 8-byte temperature offset table read via `GET_TEMP_OFFSET` (`0x23`).
+    pub temp_offset_raw: [u8; TEMP_OFFSET_LEN],
+}
+
+impl PicCalibration {
+    /// Parse raw PIC flash and temperature-offset bytes without panicking on
+    /// blank (`0xff`), zeroed, or malformed flash contents.
+    pub fn parse(
+        freq_raw: &[u8; FREQ_SECTION_LEN],
+        badcore_raw: &[u8; BADCORE_SECTION_LEN],
+        temp_offset_raw: [u8; TEMP_OFFSET_LEN],
+    ) -> Self {
+        let has_freq = freq_raw[1] == FREQ_MAGIC;
+        let chip_freq_indices = has_freq.then(|| std::array::from_fn(|j| freq_raw[j * 2 + 3]));
+        let backup_voltage_mv = (has_freq && freq_raw[40] == BACKUP_FIELD_MAGIC).then(|| {
+            let raw = (u32::from(freq_raw[36] & 0x0f) << 4) | u32::from(freq_raw[38] & 0x0f);
+            raw * 10
+        });
+        let test_ok_temp_c = (has_freq && freq_raw[46] == BACKUP_FIELD_MAGIC)
+            .then(|| (((freq_raw[42] & 0x0f) << 4) | (freq_raw[44] & 0x0f)) as i8);
+        let bad_cores = (badcore_raw[0] == BADCORE_MAGIC).then(|| {
+            std::array::from_fn(|j| {
+                let byte = badcore_raw[(j / 2) * 2 + 1];
+                if j % 2 == 1 {
+                    byte & 0x0f
+                } else {
+                    (byte >> 4) & 0x0f
+                }
+            })
+        });
+        Self {
+            chip_freq_indices,
+            bad_cores,
+            backup_voltage_mv,
+            test_ok_temp_c,
+            temp_offset_raw,
+        }
+    }
+
+    /// Format a compact summary of non-zero bad-core entries for logging.
+    pub fn bad_core_summary(&self) -> String {
+        match &self.bad_cores {
+            None => "absent".to_string(),
+            Some(counts) => {
+                let entries: Vec<String> = counts
+                    .iter()
+                    .enumerate()
+                    .filter(|&(_, &n)| n > 0)
+                    .map(|(i, n)| format!("c{i}:{n}"))
+                    .collect();
+                if entries.is_empty() {
+                    "none(0)".to_string()
+                } else {
+                    entries.join(",")
+                }
+            }
+        }
+    }
 }
 
 /// Firmware version the protocol above was verified against.
@@ -229,6 +318,42 @@ impl<B: PicBus> Pic<B> {
     pub fn heartbeat(&mut self) -> Result<()> {
         self.write(cmd::SEND_HEART_BEAT, &[])
     }
+
+    fn read_flash_section<const N: usize>(&mut self, addr: [u8; 2]) -> Result<[u8; N]> {
+        debug_assert_eq!(N % FLASH_CHUNK_LEN, 0);
+        self.write(cmd::SET_FLASH_POINTER, &addr)?;
+        let ptr = self.read(cmd::GET_FLASH_POINTER, 2)?;
+        if ptr.as_slice() != addr {
+            bail!(
+                "PIC on chain {}: flash pointer readback {:02x}{:02x}, expected {:02x}{:02x}",
+                self.chain,
+                ptr[0],
+                ptr[1],
+                addr[0],
+                addr[1]
+            );
+        }
+        let mut out = [0u8; N];
+        for chunk in out.as_chunks_mut::<FLASH_CHUNK_LEN>().0 {
+            let bytes = self.read(cmd::READ_DATA_FROM_FLASH, FLASH_CHUNK_LEN)?;
+            chunk.copy_from_slice(&bytes);
+        }
+        Ok(out)
+    }
+
+    /// Read factory calibration sections from PIC flash (strictly read-only).
+    pub fn read_calibration(&mut self) -> Result<PicCalibration> {
+        let freq_raw = self.read_flash_section::<FREQ_SECTION_LEN>(FLASH_FREQ_ADDR)?;
+        let badcore_raw = self.read_flash_section::<BADCORE_SECTION_LEN>(FLASH_BADCORE_ADDR)?;
+        let temp_vec = self.read(cmd::GET_TEMP_OFFSET, TEMP_OFFSET_LEN)?;
+        let mut temp_offset_raw = [0u8; TEMP_OFFSET_LEN];
+        temp_offset_raw.copy_from_slice(&temp_vec);
+        Ok(PicCalibration::parse(
+            &freq_raw,
+            &badcore_raw,
+            temp_offset_raw,
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -347,5 +472,45 @@ pub(crate) mod tests {
             ..Default::default()
         });
         assert!(p.heartbeat().is_err());
+    }
+
+    #[test]
+    fn calibration_parser_handles_valid_and_blank_flash() {
+        let mut freq = [0u8; FREQ_SECTION_LEN];
+        freq[1] = FREQ_MAGIC;
+        freq[3] = 42;
+        freq[127] = 55;
+        freq[36] = 0x03;
+        freq[38] = 0x05;
+        freq[40] = BACKUP_FIELD_MAGIC;
+        freq[42] = 0x03;
+        freq[44] = 0x0c;
+        freq[46] = BACKUP_FIELD_MAGIC;
+        let mut badcore = [0u8; BADCORE_SECTION_LEN];
+        badcore[0] = BADCORE_MAGIC;
+        badcore[1] = 0x21; // chip 0 = 2 bad cores, chip 1 = 1 bad core
+        let cal = PicCalibration::parse(&freq, &badcore, [0, 1, 2, 3, 4, 5, 6, 7]);
+        let freqs = cal.chip_freq_indices.expect("freq table present");
+        assert_eq!(freqs[0], 42);
+        assert_eq!(freqs[62], 55);
+        assert_eq!(cal.backup_voltage_mv, Some(0x35 * 10));
+        assert_eq!(cal.test_ok_temp_c, Some(0x3c));
+        let bc = cal.bad_cores.expect("badcore table present");
+        assert_eq!(bc[0], 2);
+        assert_eq!(bc[1], 1);
+        assert_eq!(bc[2], 0);
+        assert_eq!(cal.bad_core_summary(), "c0:2,c1:1");
+
+        // Blank (0xff) and zeroed flash must parse gracefully with no panic.
+        let blank = PicCalibration::parse(
+            &[0xff; FREQ_SECTION_LEN],
+            &[0xff; BADCORE_SECTION_LEN],
+            [0xff; TEMP_OFFSET_LEN],
+        );
+        assert!(blank.chip_freq_indices.is_none());
+        assert!(blank.bad_cores.is_none());
+        assert!(blank.backup_voltage_mv.is_none());
+        assert!(blank.test_ok_temp_c.is_none());
+        assert_eq!(blank.bad_core_summary(), "absent");
     }
 }
