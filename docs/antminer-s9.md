@@ -1,9 +1,12 @@
 # Antminer S9 (experimental)
 
-Mujina can drive the hashboards of an Antminer S9 from its own control
-board (Xilinx Zynq-7010, 32-bit ARMv7). Support is experimental: it has
-hashed on one hashboard at the default settings, and it has not yet been
-run for long periods or on all three boards at once.
+Mujina can drive all three hashboards (189 BM1387 chips) of an Antminer
+S9 from its own control board (Xilinx Zynq-7010, 32-bit ARMv7). It has
+completed an 8 h 49 min continuous 3-chain soak at 350 MHz / 8.30 V
+averaging 6.47 TH/s (2.16–2.17 TH/s per chain, 748,873 valid nonces,
+8,600 pool shares submitted, 0 hardware errors, 0 rejected shares, 0
+faults or disconnects, 59.6–65.6 °C die, 52.9–56.9 °C PCB, flat 11.7 MB
+RSS, ~15.6% of one CPU core).
 
 With no configuration beyond `MUJINA_S9_ENABLE=1`, the daemon finds the
 plugged hashboards, brings them up at conservative settings (8.60 V,
@@ -31,7 +34,15 @@ in software before it is reported as a share.
   and exposes its register windows as UIO devices named
   `chainN-common`, `chainN-cmd-rx`, `chainN-work-rx`, `chainN-work-tx`
   and `fan-control`, plus `/dev/i2c-0` and the sysfs GPIO interface.
-  Braiins OS (OpenWrt based) provides all of these. Check with:
+  Braiins OS (OpenWrt based) provides all of these. On standalone SD
+  images using the Braiins 22.08.1 `s9io` 1.0.2 bitstream (build
+  `0x5FCA47E9`), U-Boot must configure both Zynq-7010 PL clocks
+  `FCLK0` (`0xf8000170`) and `FCLK1` (`0xf8000180`) to 100 MHz
+  (`0x00200500`, unlocking SLCR `0xf8000008` = `0xdf0d` and re-locking
+  `0xf8000004` = `0x767b`) before loading `system.bit.gz`. Leaving the
+  PL clocks at 50 MHz results in 0-byte chip RX during enumeration;
+  setting 100 MHz brings up all three chains cleanly on first try.
+  Check UIO exposure with:
 
   ```sh
   ls /sys/class/uio/

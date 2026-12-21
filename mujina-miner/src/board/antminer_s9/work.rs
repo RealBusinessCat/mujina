@@ -33,7 +33,7 @@ fn deposit(mut counter: u32, mask: u16) -> u16 {
     let mut out = 0u16;
     let mut m = mask;
     while m != 0 && counter != 0 {
-        let lowest = m & m.wrapping_neg();
+        let lowest = m.isolate_lowest_one();
         if counter & 1 != 0 {
             out |= lowest;
         }

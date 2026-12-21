@@ -260,7 +260,7 @@ impl S9Config {
                     None => thermal::DEFAULT_TARGET_C,
                 };
                 // Keep a clear margin below the 75 °C PCB cutoff.
-                if !(50.0..=70.0).contains(&target_c) {
+                if !target_c.is_finite() || !(50.0..=70.0).contains(&target_c) {
                     bail!("{}: {target_c} °C outside 50-70 °C", env::TARGET_TEMP_C);
                 }
                 FanMode::Auto { target_c }
@@ -274,8 +274,13 @@ impl S9Config {
                 Voltage::new(mv as f32 / 1000.0)
                     .with_context(|| format!("{} rejected", env::VOLTAGE_MV))?
             }
-            (None, Some(v)) => Voltage::new(parse_num(env::VOLTAGE, &v)?)
-                .with_context(|| format!("{} rejected", env::VOLTAGE))?,
+            (None, Some(v)) => {
+                let volts: f32 = parse_num(env::VOLTAGE, &v)?;
+                if !volts.is_finite() {
+                    bail!("{}: voltage must be finite", env::VOLTAGE);
+                }
+                Voltage::new(volts).with_context(|| format!("{} rejected", env::VOLTAGE))?
+            }
             (None, None) => Voltage::new(DEFAULT_VOLTAGE_MV as f32 / 1000.0)?,
         };
 
@@ -331,9 +336,22 @@ impl S9Config {
             bail!("{}: at most 6", env::ENUM_RETRIES);
         }
 
-        let i2c_bus = get(env::I2C_BUS)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/dev/i2c-0"));
+        let i2c_bus = match get(env::I2C_BUS) {
+            Some(raw) => {
+                let path = PathBuf::from(raw.trim());
+                let valid = path.starts_with("/dev")
+                    && path != Path::new("/dev")
+                    && !path
+                        .components()
+                        .any(|c| matches!(c, std::path::Component::ParentDir))
+                    && path.file_name().is_some();
+                if !valid {
+                    bail!("{}: must be a device path under /dev", env::I2C_BUS);
+                }
+                path
+            }
+            None => PathBuf::from("/dev/i2c-0"),
+        };
 
         Ok(Self {
             chains,
@@ -1461,6 +1479,15 @@ mod tests {
             (env::MIN_FANS, "0"),
             (env::MIN_FANS, "5"),
             (env::ENUM_RETRIES, "7"),
+            (env::TARGET_TEMP_C, "NaN"),
+            (env::TARGET_TEMP_C, "inf"),
+            (env::TARGET_TEMP_C, "-inf"),
+            (env::VOLTAGE, "NaN"),
+            (env::VOLTAGE, "inf"),
+            (env::I2C_BUS, "i2c-0"),
+            (env::I2C_BUS, "/etc/passwd"),
+            (env::I2C_BUS, "/dev/../etc/passwd"),
+            (env::I2C_BUS, "/dev"),
         ] {
             assert!(cfg(&[bad]).is_err(), "{bad:?} should be rejected");
         }
