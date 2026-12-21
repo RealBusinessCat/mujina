@@ -907,7 +907,7 @@ fn init_hashing(
     //    ticks, slightly faster than the cores finish one (see
     //    `work_time_ticks`), and tags work with log2(midstates) bits.
     let mc = config.midstates;
-    let ticks = work_time_ticks(mc, pll_hz, s9io::WORK_TIME_CLK_HZ);
+    let ticks = work_time_ticks(mc, pll_hz, s9io::IP_CORE_CLK_HZ);
     state.io.set_work_time(ticks);
     state.io.set_midstate_count_log2(mc.log2());
     state.io.reset_work_fifos();
