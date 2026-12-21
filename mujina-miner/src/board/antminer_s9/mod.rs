@@ -806,7 +806,9 @@ fn bring_up_chain(
     // The flash read commands only work while the PIC sits in its
     // bootloader, so read them between reset and jump-to-app. A failed
     // read resets the PIC again so the parser is idle before the jump,
-    // and the jump always runs so no chain is left in the bootloader.
+    // and the jump then runs so no chain is left in the bootloader. If an
+    // I2C transfer itself fails, the sequence stops there: the chain is
+    // refused and stays unpowered, with its DC-DC off after the reset.
     let mut flash_sections = None;
     let pic_version = (|| -> Result<u8> {
         pic.reset()?;

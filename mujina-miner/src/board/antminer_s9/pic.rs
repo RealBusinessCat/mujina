@@ -529,7 +529,7 @@ pub(crate) mod tests {
         let mut bus = MockBus::default();
         // FREQ pointer readback, 128 bytes; BADCORE pointer readback, 64 bytes.
         bus.reads.extend([0x0f, 0xa0]);
-        bus.reads.extend((0..128u8).map(|b| b));
+        bus.reads.extend(0..128u8);
         bus.reads.extend([0x0f, 0x80]);
         bus.reads.extend((0..64u8).map(|b| 0x80 | b));
         let mut p = pic(bus);

@@ -55,6 +55,13 @@ validate_kv() {
 				stratum+tcp://*|stratum+ssl://*|stratum+tls://*) return 0 ;;
 				*) return 1 ;;
 			esac ;;
+		MUJINA_API_LISTEN)
+			# host[:port], IPv4[:port] or [IPv6][:port]; no shell metacharacters.
+			printf '%s' "$val" | grep -qE '^([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$' ;;
+		MUJINA_S9_I2C_BUS)
+			# Device path under /dev without ".." components.
+			case "$val" in *..*) return 1 ;; esac
+			printf '%s' "$val" | grep -qE '^/dev/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$' ;;
 		*)
 			return 0 ;;
 	esac

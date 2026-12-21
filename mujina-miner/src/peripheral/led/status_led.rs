@@ -169,6 +169,7 @@ mod tests {
         // Let it breathe some more after flash
         tokio::time::sleep(Duration::from_secs(1)).await;
 
+        // Copy the log out so the lock is released before the await below.
         let writes = writes.lock().unwrap().clone();
 
         // Should see white (breathing), then orange (flash), then white again (resumed)
