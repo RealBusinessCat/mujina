@@ -220,6 +220,22 @@ const GROUPS: &[EnvGroup] = &[
                 example: None,
             },
             EnvVar {
+                name: "MUJINA_S9_CHAIN_VOLTAGES",
+                summary: "Per-chain voltage overrides in volts (8.0-9.2) as \
+                          comma-separated chain:volts pairs, overriding \
+                          MUJINA_S9_VOLTAGE for listed connectors.",
+                default: None,
+                example: Some("6:8.15,7:8.30,8:8.15"),
+            },
+            EnvVar {
+                name: "MUJINA_S9_CHAIN_FREQS",
+                summary: "Per-chain chip frequency overrides in MHz (100-650) \
+                          as comma-separated chain:mhz pairs, overriding \
+                          MUJINA_S9_FREQ_MHZ for listed connectors.",
+                default: None,
+                example: Some("6:450,7:425,8:450"),
+            },
+            EnvVar {
                 name: "MUJINA_S9_MIDSTATES",
                 summary: "Midstates per work (1, 2 or 4). 4 enables AsicBoost \
                           and needs a pool that allows version rolling; use 1 \
