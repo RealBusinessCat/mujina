@@ -94,7 +94,7 @@ use i2c::I2cBus;
 use pic::{EXPECTED_PIC_VERSION, Pic, Voltage};
 use power::{PicI2c, PowerGuard};
 use s9io::S9ioChain;
-use sensor::{NCT218_DIE_ESTIMATE_OFFSET_C, SensorModel, TempSensor, Temperature};
+use sensor::{NCT218_DIE_ESTIMATE_OFFSET_C, SensorModel, TempPoller, TempSensor, Temperature};
 use thermal::{FanController, FanCurve, ThermalGuard, ThermalLimits, ThermalVerdict};
 use thread::{ChainHardware, ChainParams, ChainTelemetry, S9HashThread};
 
@@ -642,16 +642,17 @@ const FAN_FAILURE_TICKS: u32 = 3;
 const PLL_SETTLE_DELAY: Duration = Duration::from_millis(50);
 /// Settle time after switching the chips' UART, before the FPGA follows.
 const BAUD_SWITCH_DELAY: Duration = Duration::from_millis(20);
-/// Work frames left in the work-tx FIFO when it asks for more: enough to
-/// cover the hash loop's polling jitter, small enough that a new block
-/// reaches the chips within a few work times (~30 ms at 250 MHz).
-const WORK_TX_THRESHOLD_FRAMES: usize = 4;
+/// Work frames kept queued in the 2,048-word FPGA work-tx FIFO (32 frames =
+/// 1,152 words at 4 midstates, ~134 ms cushion at 450 MHz). A new block
+/// (`Command::Replace`) flushes the FIFO immediately via `CTRL_RST_TX_FIFO`,
+/// so a deep cushion prevents starvation without delaying block switches.
+const WORK_TX_THRESHOLD_FRAMES: usize = 32;
 /// Opencore nonces are drained until none arrives for this long.
 const OPENCORE_QUIET: Duration = Duration::from_millis(300);
 /// Longest time spent draining opencore nonces.
 const OPENCORE_DRAIN_LIMIT: Duration = Duration::from_secs(3);
-/// Longest wait for the work-tx FIFO to drain one frame during bring-up.
-const WORK_TX_TIMEOUT: Duration = Duration::from_secs(2);
+/// Longest wait for the work-tx FIFO to drain during bring-up.
+const WORK_TX_TIMEOUT: Duration = Duration::from_secs(3);
 /// Temperature read interval of the hash loop.
 const TEMP_INTERVAL: Duration = Duration::from_secs(2);
 /// Status (hashrate, shares) log interval of the hash loop.
@@ -687,6 +688,8 @@ struct ChainState {
     baud_divisor: u32,
     /// Base divisor of this s9io version (4 on 1.x, 16 on 0.x).
     base_baud_div: u32,
+    /// Clock driving the s9io `WORK_TIME` counter (100 MHz on 1.x, 50 MHz on 0.x).
+    work_time_clk_hz: u32,
     pic_version: u8,
     power: PowerGuard<PicI2c>,
     reset: Gpio,
@@ -899,6 +902,7 @@ fn bring_up_chain(
         fpga_build_id: build_id,
         baud_divisor: divisor,
         base_baud_div: base_div,
+        work_time_clk_hz: version.work_time_clk_hz(),
         pic_version,
         power,
         reset,
@@ -1216,7 +1220,7 @@ fn init_hashing(
     //    ticks, slightly faster than the cores finish one (see
     //    `work_time_ticks`), and tags work with log2(midstates) bits.
     let mc = config.midstates;
-    let ticks = work_time_ticks(mc, max_pll_hz, s9io::IP_CORE_CLK_HZ);
+    let ticks = work_time_ticks(mc, max_pll_hz, state.work_time_clk_hz);
     state.io.set_work_time(ticks);
     state.io.set_midstate_count_log2(mc.log2());
     state.io.reset_work_fifos();
@@ -1308,9 +1312,15 @@ fn init_hashing(
         "Temperature sensor found."
     );
 
+    let cmd = state
+        .io
+        .take_cmd()
+        .context("s9io command window already detached")?;
+    let temp_poller = TempPoller::spawn(chain, sensor, cmd, reading, TEMP_INTERVAL)?;
+
     Ok(HashingChain {
         state,
-        sensor,
+        temp_poller,
         pll_hz,
         chip_freq_mhz,
         first_reading: reading,
@@ -1320,7 +1330,7 @@ fn init_hashing(
 /// A chain ready to hash, driven by its [`S9HashThread`].
 struct HashingChain {
     state: ChainState,
-    sensor: TempSensor,
+    temp_poller: TempPoller,
     /// Actual broadcast PLL frequency (the nearest the PLL can make).
     pll_hz: u32,
     /// Effective per-chip PLL frequencies in MHz after any unicast overrides.
@@ -1363,7 +1373,7 @@ impl ChainHardware for HashingChain {
     }
 
     fn read_temperature(&mut self) -> Result<Temperature> {
-        self.sensor.read(&mut self.state.io)
+        self.temp_poller.latest()
     }
 
     fn crc_errors(&mut self) -> u32 {
@@ -1371,6 +1381,9 @@ impl ChainHardware for HashingChain {
     }
 
     fn power_off(&mut self) {
+        // Stop the background temperature poller before disabling the chain
+        // or its s9io IP core so it never touches cmd-rx during teardown.
+        self.temp_poller.stop();
         self.state.io.reset_work_fifos();
         if let Err(e) = self.state.power.shutdown() {
             error!(
@@ -1561,9 +1574,9 @@ impl S9Board {
                     h.state.pic_version,
                     h.state.chips,
                     h.state.chip_id,
-                    h.sensor.model().name(),
-                    h.sensor.chip(),
-                    h.sensor.i2c_address()
+                    h.temp_poller.model().name(),
+                    h.temp_poller.chip(),
+                    h.temp_poller.i2c_address()
                 )
             })
             .chain(board.probe_chains.iter().map(|s| {

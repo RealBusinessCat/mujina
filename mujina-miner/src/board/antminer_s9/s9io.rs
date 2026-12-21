@@ -16,8 +16,19 @@ use anyhow::{Context, Result, bail};
 use super::uio::{self, ChainWindow, Mmio, UioDeviceInfo};
 use crate::asic::bm1387::{ChipAddress, Command, RegisterResponse};
 
-/// Clock of the s9io core (AXI clock).
+/// Reference clock for s9io 0.x and for the verified UART baud divisor math.
+///
+/// On s9io 1.x bitstreams whose PL clock FCLK0 runs at 100 MHz, the UART
+/// base divisor of 4 against 50 MHz produces the exact same divisors as
+/// base divisor 8 against 100 MHz (107 at 115,740 Bd, 7 at 1,562,500 Bd).
 pub const IP_CORE_CLK_HZ: u32 = 50_000_000;
+
+/// Clock of the s9io 1.x `WORK_TIME` counter (100 MHz PL clock FCLK0).
+///
+/// Unlike the UART baud math above, `WORK_TIME` counts FCLK0 ticks directly.
+/// Computing ticks against 50 MHz on a 100 MHz PL clock halves the work
+/// interval and preempts every work halfway through the chips' nonce sweep.
+pub const IP_CORE_V1_WORK_TIME_CLK_HZ: u32 = 100_000_000;
 
 /// Base divisor in front of the s9io baud counter for s9io 0.x.
 pub const IP_CORE_BASE_BAUD_DIV: u32 = 16;
@@ -144,6 +155,18 @@ impl IpCoreVersion {
         }
     }
 
+    /// Clock frequency driving the `WORK_TIME` counter on this s9io version.
+    ///
+    /// s9io 0.x runs on a 50 MHz PL clock; s9io 1.x (major >= 1) runs on a
+    /// 100 MHz PL clock.
+    pub fn work_time_clk_hz(self) -> u32 {
+        if self.major >= 1 {
+            IP_CORE_V1_WORK_TIME_CLK_HZ
+        } else {
+            IP_CORE_CLK_HZ
+        }
+    }
+
     /// Whether this core uses a register map this driver was checked
     /// against: 0.2 (the published reference) or 1.0, which keeps the
     /// same offsets and bit fields and only changes the baud divisor.
@@ -186,96 +209,23 @@ const TX_TIMEOUT: Duration = Duration::from_millis(500);
 /// Poll interval while waiting on FIFO status.
 const POLL_INTERVAL: Duration = Duration::from_micros(500);
 
-/// One s9io core: the four register windows of a hashboard connector.
-pub struct S9ioChain {
+/// Command TX/RX FIFO register window of one s9io core (`chainN-cmd-rx`).
+///
+/// Separate from the work FIFOs so a background temperature poller can run
+/// slow BM1387 I2C register transactions without stalling work submission.
+pub struct S9ioCmd {
     chain: u8,
-    common: Mmio,
     cmd: Mmio,
-    work_rx: Mmio,
-    work_tx: Mmio,
 }
 
-impl S9ioChain {
-    /// Map the four windows of the core behind connector `chain`.
-    pub fn open(devices: &[UioDeviceInfo], chain: u8) -> Result<Self> {
-        let open = |w: ChainWindow| -> Result<Mmio> {
-            let name = w.uio_name(chain);
-            let info = uio::find(devices, &name)
-                .with_context(|| format!("UIO device {name} not found"))?;
-            Mmio::open(info)
-        };
-        Ok(Self {
-            chain,
-            common: open(ChainWindow::Common)?,
-            cmd: open(ChainWindow::CmdRx)?,
-            work_rx: open(ChainWindow::WorkRx)?,
-            work_tx: open(ChainWindow::WorkTx)?,
-        })
-    }
-
-    pub fn chain(&self) -> u8 {
-        self.chain
-    }
-
-    pub fn version(&self) -> IpCoreVersion {
-        IpCoreVersion::from_reg(self.common.read(common::VERSION))
-    }
-
-    pub fn build_id(&self) -> u32 {
-        self.common.read(common::BUILD_ID)
-    }
-
-    /// Raw `common` CTRL register, for diagnostics.
-    pub fn ctrl(&self) -> u32 {
-        self.common.read(common::CTRL)
-    }
-
-    /// Raw `cmd-rx` STAT register, for diagnostics.
-    pub fn cmd_stat(&self) -> u32 {
+impl S9ioCmd {
+    pub fn stat(&self) -> u32 {
         self.cmd.read(cmd::STAT)
     }
 
-    /// Number of responses dropped for CRC mismatch.
-    pub fn crc_errors(&self) -> u32 {
-        self.common.read(common::ERR_COUNTER)
-    }
-
-    pub fn enable(&self) {
-        self.common.modify(common::CTRL, |v| {
-            (v | common::CTRL_ENABLE) & !common::CTRL_BM139X
-        });
-    }
-
-    /// Disable the core, which also hard-resets its FIFOs.
-    pub fn disable(&self) {
-        self.common
-            .modify(common::CTRL, |v| v & !common::CTRL_ENABLE);
-    }
-
-    pub fn set_midstate_count_log2(&self, log2: u8) {
-        self.common
-            .modify(common::CTRL, |v| ctrl_with_midstates(v, log2));
-    }
-
-    pub fn set_baud_divisor(&self, divisor: u32) {
-        self.common.write(common::BAUD, divisor & common::BAUD_MASK);
-    }
-
-    pub fn baud_divisor(&self) -> u32 {
-        self.common.read(common::BAUD) & common::BAUD_MASK
-    }
-
-    pub fn set_work_time(&self, ticks: u32) {
-        self.common.write(common::WORK_TIME, ticks & 0x00ff_ffff);
-    }
-
-    /// Flush the command and work FIFOs. Interrupts stay disabled: this
-    /// driver polls.
     pub fn reset_fifos(&self) {
         self.cmd
             .write(cmd::CTRL, cmd::CTRL_RST_RX_FIFO | cmd::CTRL_RST_TX_FIFO);
-        self.work_rx.write(work_rx::CTRL, work_rx::CTRL_RST_RX_FIFO);
-        self.work_tx.write(work_tx::CTRL, work_tx::CTRL_RST_TX_FIFO);
     }
 
     fn wait_for(&self, what: &str, timeout: Duration, cond: impl Fn(&Self) -> bool) -> Result<()> {
@@ -293,13 +243,13 @@ impl S9ioChain {
     pub fn send_command(&self, command: &Command, wait: bool) -> Result<()> {
         for word in command.to_fifo_words()? {
             self.wait_for("command TX FIFO space", TX_TIMEOUT, |s| {
-                s.cmd_stat() & cmd::STAT_TX_FULL == 0
+                s.stat() & cmd::STAT_TX_FULL == 0
             })?;
             self.cmd.write(cmd::TX_FIFO, word);
         }
         if wait {
             self.wait_for("command TX FIFO to drain", TX_TIMEOUT, |s| {
-                s.cmd_stat() & cmd::STAT_TX_EMPTY != 0
+                s.stat() & cmd::STAT_TX_EMPTY != 0
             })?;
         }
         Ok(())
@@ -308,7 +258,7 @@ impl S9ioChain {
     fn read_cmd_word(&self, timeout: Duration) -> Option<u32> {
         let start = Instant::now();
         loop {
-            if self.cmd_stat() & cmd::STAT_RX_EMPTY == 0 {
+            if self.stat() & cmd::STAT_RX_EMPTY == 0 {
                 return Some(self.cmd.read(cmd::RX_FIFO));
             }
             if start.elapsed() > timeout {
@@ -380,6 +330,164 @@ impl S9ioChain {
             },
             true,
         )
+    }
+
+    /// Discard any responses still sitting in the RX FIFO.
+    pub fn flush_responses(&self) -> Result<usize> {
+        let mut n = 0;
+        while self.recv_response(Duration::from_millis(1))?.is_some() {
+            n += 1;
+        }
+        Ok(n)
+    }
+}
+
+/// One s9io core: the four register windows of a hashboard connector.
+pub struct S9ioChain {
+    chain: u8,
+    common: Mmio,
+    cmd: Option<S9ioCmd>,
+    work_rx: Mmio,
+    work_tx: Mmio,
+}
+
+impl S9ioChain {
+    /// Map the four windows of the core behind connector `chain`.
+    pub fn open(devices: &[UioDeviceInfo], chain: u8) -> Result<Self> {
+        let open = |w: ChainWindow| -> Result<Mmio> {
+            let name = w.uio_name(chain);
+            let info = uio::find(devices, &name)
+                .with_context(|| format!("UIO device {name} not found"))?;
+            Mmio::open(info)
+        };
+        Ok(Self {
+            chain,
+            common: open(ChainWindow::Common)?,
+            cmd: Some(S9ioCmd {
+                chain,
+                cmd: open(ChainWindow::CmdRx)?,
+            }),
+            work_rx: open(ChainWindow::WorkRx)?,
+            work_tx: open(ChainWindow::WorkTx)?,
+        })
+    }
+
+    /// Detach the command window so a dedicated thread (temperature poller)
+    /// can access chip registers without blocking the work FIFOs.
+    pub fn take_cmd(&mut self) -> Option<S9ioCmd> {
+        self.cmd.take()
+    }
+
+    fn cmd_port(&self) -> Result<&S9ioCmd> {
+        self.cmd
+            .as_ref()
+            .with_context(|| format!("chain {}: command window already detached", self.chain))
+    }
+
+    pub fn chain(&self) -> u8 {
+        self.chain
+    }
+
+    pub fn version(&self) -> IpCoreVersion {
+        IpCoreVersion::from_reg(self.common.read(common::VERSION))
+    }
+
+    pub fn build_id(&self) -> u32 {
+        self.common.read(common::BUILD_ID)
+    }
+
+    /// Raw `common` CTRL register, for diagnostics.
+    pub fn ctrl(&self) -> u32 {
+        self.common.read(common::CTRL)
+    }
+
+    /// Raw `cmd-rx` STAT register, for diagnostics.
+    pub fn cmd_stat(&self) -> u32 {
+        self.cmd.as_ref().map_or(0, S9ioCmd::stat)
+    }
+
+    /// Number of responses dropped for CRC mismatch.
+    pub fn crc_errors(&self) -> u32 {
+        self.common.read(common::ERR_COUNTER)
+    }
+
+    pub fn enable(&self) {
+        self.common.modify(common::CTRL, |v| {
+            (v | common::CTRL_ENABLE) & !common::CTRL_BM139X
+        });
+    }
+
+    /// Disable the core, which also hard-resets its FIFOs.
+    pub fn disable(&self) {
+        self.common
+            .modify(common::CTRL, |v| v & !common::CTRL_ENABLE);
+    }
+
+    pub fn set_midstate_count_log2(&self, log2: u8) {
+        self.common
+            .modify(common::CTRL, |v| ctrl_with_midstates(v, log2));
+    }
+
+    pub fn set_baud_divisor(&self, divisor: u32) {
+        self.common.write(common::BAUD, divisor & common::BAUD_MASK);
+    }
+
+    pub fn baud_divisor(&self) -> u32 {
+        self.common.read(common::BAUD) & common::BAUD_MASK
+    }
+
+    pub fn set_work_time(&self, ticks: u32) {
+        self.common.write(common::WORK_TIME, ticks & 0x00ff_ffff);
+    }
+
+    /// Flush the command and work FIFOs. Interrupts stay disabled: this
+    /// driver polls.
+    pub fn reset_fifos(&self) {
+        if let Some(cmd) = &self.cmd {
+            cmd.reset_fifos();
+        }
+        self.work_rx.write(work_rx::CTRL, work_rx::CTRL_RST_RX_FIFO);
+        self.work_tx.write(work_tx::CTRL, work_tx::CTRL_RST_TX_FIFO);
+    }
+
+    fn wait_for(&self, what: &str, timeout: Duration, cond: impl Fn(&Self) -> bool) -> Result<()> {
+        let start = Instant::now();
+        while !cond(self) {
+            if start.elapsed() > timeout {
+                bail!("chain {}: timed out waiting for {what}", self.chain);
+            }
+            thread::sleep(POLL_INTERVAL);
+        }
+        Ok(())
+    }
+
+    /// Queue a command. With `wait`, block until it has been sent.
+    pub fn send_command(&self, command: &Command, wait: bool) -> Result<()> {
+        self.cmd_port()?.send_command(command, wait)
+    }
+
+    /// Receive one register response, or `None` if nothing arrives in time.
+    pub fn recv_response(&self, timeout: Duration) -> Result<Option<RegisterResponse>> {
+        self.cmd_port()?.recv_response(timeout)
+    }
+
+    /// Send a register read and collect every response until the line has
+    /// been quiet for `timeout`.
+    pub fn query(&self, command: &Command, timeout: Duration) -> Result<Vec<RegisterResponse>> {
+        self.cmd_port()?.query(command, timeout)
+    }
+
+    /// Read `register` from one chip: a unicast `GET_STATUS` answered by
+    /// exactly that chip, so the first reply is the answer. Much faster
+    /// than [`Self::query`], which waits for the line to go quiet.
+    pub fn read_register(&self, chip: ChipAddress, register: u8, timeout: Duration) -> Result<u32> {
+        self.cmd_port()?.read_register(chip, register, timeout)
+    }
+
+    /// Write `value` to `register` on one chip or all chips and wait until
+    /// the command has left the FPGA.
+    pub fn write_register(&self, address: ChipAddress, register: u8, value: u32) -> Result<()> {
+        self.cmd_port()?.write_register(address, register, value)
     }
 
     /// Clear the CRC error counter (`CTRL.ERR_CNT_CLEAR` is write-one).
@@ -460,11 +568,7 @@ impl S9ioChain {
 
     /// Discard any responses still sitting in the RX FIFO.
     pub fn flush_responses(&self) -> Result<usize> {
-        let mut n = 0;
-        while self.recv_response(Duration::from_millis(1))?.is_some() {
-            n += 1;
-        }
-        Ok(n)
+        self.cmd_port()?.flush_responses()
     }
 }
 
@@ -549,5 +653,33 @@ mod tests {
         assert!(build_id_is_plausible(0x5D82_55F0)); // 2019-09-18
         assert!(!build_id_is_plausible(0));
         assert!(!build_id_is_plausible(0xffff_ffff));
+    }
+
+    #[test]
+    fn work_time_clk_by_version() {
+        use crate::asic::bm1387::work::{MidstateCount, work_time_ticks};
+
+        let v0 = IpCoreVersion::from_reg(0x0090_0200);
+        let v1 = IpCoreVersion::from_reg(0x0090_1002);
+        assert_eq!(v0.work_time_clk_hz(), 50_000_000);
+        assert_eq!(v1.work_time_clk_hz(), 100_000_000);
+
+        // At 450 MHz with 4 midstates, s9io 1.x uses the 100 MHz PL clock
+        // (4.194 ms = 419,430 ticks), fitting cleanly inside the 24-bit
+        // WORK_TIME register across the entire 100-650 MHz range.
+        let mc4 = MidstateCount::FOUR;
+        assert_eq!(
+            work_time_ticks(mc4, 450_000_000, v1.work_time_clk_hz()),
+            419_430
+        );
+        assert_eq!(
+            work_time_ticks(mc4, 375_000_000, v1.work_time_clk_hz()),
+            503_316
+        );
+        assert_eq!(
+            work_time_ticks(mc4, 450_000_000, v0.work_time_clk_hz()),
+            209_715
+        );
+        assert!(work_time_ticks(mc4, 100_000_000, v1.work_time_clk_hz()) < 0x00ff_ffff);
     }
 }

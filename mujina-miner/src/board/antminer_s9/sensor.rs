@@ -30,13 +30,16 @@
 //! temperature. All supported sensors are put in extended range, where a
 //! register value `v` means `v - 64` degrees Celsius.
 
-use std::thread;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
+use parking_lot::Mutex;
 use tracing::{debug, warn};
 
-use super::s9io::S9ioChain;
+use super::s9io::{S9ioChain, S9ioCmd};
 use crate::asic::bm1387::{ChipAddress, I2cBusSelect, I2cControl, MiscControl, reg};
 
 /// Chips that may carry the sensor's I2C bus, most likely first. Standard S9
@@ -103,6 +106,16 @@ pub trait ChipRegisters {
 }
 
 impl ChipRegisters for S9ioChain {
+    fn read_reg(&mut self, chip: ChipAddress, register: u8) -> Result<u32> {
+        self.read_register(chip, register, REG_TIMEOUT)
+    }
+
+    fn write_reg(&mut self, chip: ChipAddress, register: u8, value: u32) -> Result<()> {
+        self.write_register(chip, register, value)
+    }
+}
+
+impl ChipRegisters for S9ioCmd {
     fn read_reg(&mut self, chip: ChipAddress, register: u8) -> Result<u32> {
         self.read_register(chip, register, REG_TIMEOUT)
     }
@@ -508,6 +521,130 @@ fn decode_tmp42x(high: u8, low: u8) -> Measurement {
     }
 }
 
+/// Latest temperature snapshot published by [`TempPoller`].
+struct LatestReading {
+    at: Instant,
+    result: std::result::Result<Temperature, String>,
+}
+
+/// Polls a hashboard's [`TempSensor`] on a dedicated background thread.
+///
+/// Reading a TMP451 over a BM1387's internal I2C master takes ~200 ms across
+/// five register transactions. Doing that synchronously inside the hash loop
+/// starves the FPGA `work-tx` FIFO for ~200 ms every 2 s, causing chips to
+/// re-sweep the last work repeatedly (duplicate bursts + ~11 % dead time).
+/// Driving the independent `cmd-rx` window from this thread keeps the hash
+/// loop's work/nonce polling completely non-blocking.
+pub struct TempPoller {
+    model: SensorModel,
+    chip: u8,
+    i2c_address: u8,
+    stop: Arc<AtomicBool>,
+    latest: Arc<Mutex<LatestReading>>,
+    max_age: Duration,
+    join: Option<JoinHandle<()>>,
+}
+
+impl TempPoller {
+    /// Start polling `sensor` over `regs` every `interval`, seeded with the
+    /// already-verified `initial` reading from bring-up.
+    pub fn spawn<R>(
+        chain: u8,
+        mut sensor: TempSensor,
+        mut regs: R,
+        initial: Temperature,
+        interval: Duration,
+    ) -> Result<Self>
+    where
+        R: ChipRegisters + Send + 'static,
+    {
+        let model = sensor.model();
+        let chip = sensor.chip();
+        let i2c_address = sensor.i2c_address();
+        let stop = Arc::new(AtomicBool::new(false));
+        let latest = Arc::new(Mutex::new(LatestReading {
+            at: Instant::now(),
+            result: Ok(initial),
+        }));
+        // A reading older than 3 intervals means the poller stalled; surface
+        // an error so ThermalGuard still trips on hung I2C.
+        let max_age = interval.saturating_mul(3).max(Duration::from_secs(1));
+        let stop_bg = Arc::clone(&stop);
+        let latest_bg = Arc::clone(&latest);
+        let join = thread::Builder::new()
+            .name(format!("s9-temp-j{chain}"))
+            .spawn(move || {
+                const SLEEP_SLICE: Duration = Duration::from_millis(50);
+                while !stop_bg.load(Ordering::SeqCst) {
+                    let wake_at = Instant::now() + interval;
+                    while Instant::now() < wake_at {
+                        if stop_bg.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let rem = wake_at.saturating_duration_since(Instant::now());
+                        thread::sleep(rem.min(SLEEP_SLICE));
+                    }
+                    if stop_bg.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    let result = sensor.read(&mut regs).map_err(|e| format!("{e:#}"));
+                    *latest_bg.lock() = LatestReading {
+                        at: Instant::now(),
+                        result,
+                    };
+                }
+            })?;
+        Ok(Self {
+            model,
+            chip,
+            i2c_address,
+            stop,
+            latest,
+            max_age,
+            join: Some(join),
+        })
+    }
+
+    pub fn model(&self) -> SensorModel {
+        self.model
+    }
+
+    pub fn chip(&self) -> u8 {
+        self.chip
+    }
+
+    pub fn i2c_address(&self) -> u8 {
+        self.i2c_address
+    }
+
+    /// Return the most recent temperature reading without blocking on I2C.
+    pub fn latest(&self) -> Result<Temperature> {
+        let guard = self.latest.lock();
+        let age = guard.at.elapsed();
+        if age > self.max_age {
+            bail!(
+                "temperature poller reading is stale ({:.1} s old)",
+                age.as_secs_f64()
+            );
+        }
+        guard.result.clone().map_err(|msg| anyhow!("{msg}"))
+    }
+
+    /// Stop and join the background thread before disabling the chain or core.
+    pub fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(join) = self.join.take() {
+            let _ = join.join();
+        }
+    }
+}
+
+impl Drop for TempPoller {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::HashMap;
@@ -725,5 +862,57 @@ pub(crate) mod tests {
         let mut sensor = TempSensor::probe(&mut sim, 63).unwrap().unwrap();
         sim.dead = true;
         assert!(sensor.read(&mut sim).is_err());
+    }
+
+    #[test]
+    fn temp_poller_updates_non_blocking_and_stops_cleanly() {
+        let mut chain = SimSensorChain::new(61, 0x98, &tmp451_regs());
+        let mut sensor = TempSensor::probe(&mut chain, 63).unwrap().unwrap();
+        let initial = sensor.read(&mut chain).unwrap();
+        // Change the sensor's remote die temperature before handing it off.
+        chain.sensor_regs.insert(lm90::REMOTE_TEMP, 0x70); // 112 - 64 = 48.0 C
+        chain.sensor_regs.insert(lm90::REMOTE_FRAC, 0x00);
+
+        let mut poller =
+            TempPoller::spawn(6, sensor, chain, initial, Duration::from_millis(20)).unwrap();
+        // First read returns the bring-up reading immediately.
+        assert_eq!(poller.latest().unwrap(), initial);
+
+        // Wait for the background poller to pick up the updated die temp.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut saw_update = false;
+        while Instant::now() < deadline {
+            if let Ok(t) = poller.latest()
+                && t.die_c() == Some(48.0)
+            {
+                saw_update = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saw_update, "background poller never published updated temp");
+        poller.stop();
+    }
+
+    #[test]
+    fn temp_poller_surfaces_sensor_errors() {
+        let mut chain = SimSensorChain::new(61, 0x98, &tmp451_regs());
+        let mut sensor = TempSensor::probe(&mut chain, 63).unwrap().unwrap();
+        let initial = sensor.read(&mut chain).unwrap();
+        chain.dead = true;
+
+        let mut poller =
+            TempPoller::spawn(7, sensor, chain, initial, Duration::from_millis(20)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let mut saw_err = false;
+        while Instant::now() < deadline {
+            if poller.latest().is_err() {
+                saw_err = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(saw_err, "background poller never surfaced sensor error");
+        poller.stop();
     }
 }

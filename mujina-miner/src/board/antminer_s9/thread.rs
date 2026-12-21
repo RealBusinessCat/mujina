@@ -49,8 +49,9 @@ use crate::types::{Difficulty, HashRate};
 
 /// Hash loop poll period.
 const POLL_INTERVAL: Duration = Duration::from_millis(1);
-/// Work frames pushed per poll at most (keeps the loop responsive).
-const MAX_WORK_PER_POLL: usize = 8;
+/// Work frames pushed per poll at most (matches the 32-frame FIFO cushion
+/// so startup and post-block-flush refills finish in one poll).
+const MAX_WORK_PER_POLL: usize = 32;
 /// Nonce frames drained per poll at most.
 const MAX_NONCES_PER_POLL: usize = 256;
 /// Window of the hashrate estimate.
