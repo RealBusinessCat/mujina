@@ -19,6 +19,7 @@ in software before it is reported as a share.
 - [Requirements](#requirements)
 - [Quick test from /tmp (non-destructive)](#quick-test-from-tmp-non-destructive)
 - [Persistent install](#persistent-install)
+- [SD card MAC address](#sd-card-mac-address)
 - [Configuration reference](#configuration-reference)
 - [Safety behavior](#safety-behavior)
 - [Building from source](#building-from-source)
@@ -162,6 +163,81 @@ To go back to Braiins OS mining:
 /etc/init.d/bosminer enable
 /etc/init.d/bosminer start
 ```
+
+
+## SD card MAC address
+
+A generic Mujina SD image for the S9 contains no MAC address. On the
+first boot from a card, the miner generates a random locally administered
+unicast address (`02:xx:xx:xx:xx:xx`) and saves it as
+`mac-address.txt` on the card's BOOT partition (the FAT partition that
+also holds `mujina.env`). Every later boot reads that file and uses the
+same address, so the miner keeps the same DHCP lease. Lines starting with
+`#` are comments; the address itself is written in lowercase
+`xx:xx:xx:xx:xx:xx` form.
+
+Because the address lives on the card, flashing a new image onto the card
+erases it, and the miner picks a new random address on its next boot. If
+you reserved an IP address for the miner in your router, or simply want
+it to keep its current address, copy the MAC before re-flashing and write
+it back afterwards with
+[`contrib/antminer-s9/pin-mac.sh`](../contrib/antminer-s9/pin-mac.sh).
+
+Keep the MAC across a re-flash:
+
+1. Mount the old card's BOOT partition (for example at `/mnt/sd-boot`)
+   and save its MAC:
+
+   ```sh
+   contrib/antminer-s9/pin-mac.sh --save-mac s9-mac.txt --from-boot /mnt/sd-boot
+   ```
+
+2. Flash the new image, then mount the new card's BOOT partition.
+
+3. Write the saved MAC back (`--mac-file` is an alias for `--preserve-mac`):
+
+   ```sh
+   contrib/antminer-s9/pin-mac.sh --boot-dir /mnt/sd-boot --preserve-mac s9-mac.txt
+   ```
+
+   If both cards (or card readers) are mounted at the same time, one
+   command copies the MAC from the old card to the new one:
+
+   ```sh
+   contrib/antminer-s9/pin-mac.sh --from-boot /mnt/old-boot --boot-dir /mnt/new-boot
+   ```
+
+To pin a specific address instead:
+
+```sh
+contrib/antminer-s9/pin-mac.sh --boot-dir /mnt/sd-boot --mac 02:00:00:00:00:01
+```
+
+`pin-mac.sh --check <addr>` validates an address without writing
+anything. The tool accepts six hex octets separated by `:` or `-`, in
+upper or lower case, and writes the lowercase `:` form, using the same
+file layout the miner creates on first boot. It writes the file
+atomically (temporary file, then rename) with mode `0644`, and refuses
+to read or replace a symlink. It rejects:
+
+- malformed addresses, including extra spaces, mixed separators and
+  anything other than hex digits and separators;
+- the all-zeros address `00:00:00:00:00:00`;
+- the broadcast address `ff:ff:ff:ff:ff:ff`;
+- multicast addresses (an odd first octet, such as `01:...` or
+  `03:...`).
+
+A valid address whose first octet has the locally administered bit clear
+(for example `00:11:22:33:44:55`) is accepted with a warning. For a
+custom address, prefer a locally administered one starting with `02`,
+`06`, `0a` or `0e`. Keeping a miner's existing hardware address is
+fine even if it is globally administered.
+
+Never give two miners on the same network the same MAC address. Switches
+and routers expect each MAC to identify one device, so duplicates cause
+dropped or misdirected traffic, flapping connections and unstable DHCP
+leases on both miners. Only copy a MAC back onto a card for the same
+miner, and never reuse a saved MAC file for a different miner.
 
 ## Configuration reference
 
