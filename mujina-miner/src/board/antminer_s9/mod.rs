@@ -64,6 +64,7 @@ pub mod thread;
 pub mod uio;
 pub mod work;
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -126,6 +127,10 @@ pub mod env {
     pub const VOLTAGE_MV: &str = "MUJINA_S9_VOLTAGE_MV";
     /// Chip frequency in MHz (default 250).
     pub const FREQ_MHZ: &str = "MUJINA_S9_FREQ_MHZ";
+    /// Per-chain voltage overrides in volts, e.g. `6:8.15,7:8.30,8:8.15`.
+    pub const CHAIN_VOLTAGES: &str = "MUJINA_S9_CHAIN_VOLTAGES";
+    /// Per-chain frequency overrides in MHz, e.g. `6:450,7:425,8:450`.
+    pub const CHAIN_FREQS: &str = "MUJINA_S9_CHAIN_FREQS";
     /// Midstates per work frame: 1, 2 or 4 (AsicBoost; default 4).
     pub const MIDSTATES: &str = "MUJINA_S9_MIDSTATES";
     /// Chip ticket difficulty, a power of two (default 64).
@@ -177,10 +182,14 @@ pub struct S9Config {
     /// then worth a warning rather than a note.
     pub chains_explicit: bool,
     pub fan: FanMode,
-    /// Hashboard voltage.
+    /// Default hashboard voltage.
     pub voltage: Voltage,
-    /// Chip PLL target frequency in Hz.
+    /// Per-chain voltage overrides keyed by connector number (1-8).
+    pub chain_voltages: BTreeMap<u8, Voltage>,
+    /// Default chip PLL target frequency in Hz.
     pub pll_hz: u32,
+    /// Per-chain chip PLL target frequency overrides in Hz, keyed by connector (1-8).
+    pub chain_pll_hz: BTreeMap<u8, u32>,
     pub midstates: MidstateCount,
     pub chip_difficulty: u32,
     /// Enumerate and hold only.
@@ -207,6 +216,38 @@ fn parse_num<T: std::str::FromStr>(name: &str, value: &str) -> Result<T> {
         .trim()
         .parse()
         .map_err(|_| anyhow!("{name}: cannot parse {value:?}"))
+}
+
+/// Parse a comma-separated list of `chain:value` pairs (connector 1-8).
+fn parse_chain_map<T>(
+    name: &str,
+    raw: &str,
+    parse_value: impl Fn(&str) -> Result<T>,
+) -> Result<BTreeMap<u8, T>> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        bail!("{name}: expected comma-separated chain:value pairs");
+    }
+    let mut map = BTreeMap::new();
+    for entry in trimmed.split(',') {
+        let entry = entry.trim();
+        let Some((chain_str, val_str)) = entry.split_once(':') else {
+            bail!("{name}: expected chain:value pair, got {entry:?}");
+        };
+        if val_str.contains(':') {
+            bail!("{name}: expected chain:value pair, got {entry:?}");
+        }
+        let chain: u8 = parse_num(name, chain_str)?;
+        if !(1..=8).contains(&chain) {
+            bail!("{name}: connector {chain} out of range (1-8)");
+        }
+        if map.contains_key(&chain) {
+            bail!("{name}: duplicate connector {chain}");
+        }
+        let val = parse_value(val_str.trim())?;
+        map.insert(chain, val);
+    }
+    Ok(map)
 }
 
 impl S9Config {
@@ -297,6 +338,33 @@ impl S9Config {
             );
         }
 
+        let chain_voltages = match get(env::CHAIN_VOLTAGES) {
+            Some(v) => parse_chain_map(env::CHAIN_VOLTAGES, &v, |raw| {
+                let volts: f32 = parse_num(env::CHAIN_VOLTAGES, raw)?;
+                if !volts.is_finite() {
+                    bail!("{}: voltage must be finite", env::CHAIN_VOLTAGES);
+                }
+                Voltage::new(volts).with_context(|| format!("{} rejected", env::CHAIN_VOLTAGES))
+            })?,
+            None => BTreeMap::new(),
+        };
+
+        let chain_pll_hz = match get(env::CHAIN_FREQS) {
+            Some(v) => parse_chain_map(env::CHAIN_FREQS, &v, |raw| {
+                let mhz: u32 = parse_num(env::CHAIN_FREQS, raw)?;
+                if !FREQ_RANGE_MHZ.contains(&mhz) {
+                    bail!(
+                        "{}: {mhz} MHz outside {}-{} MHz",
+                        env::CHAIN_FREQS,
+                        FREQ_RANGE_MHZ.start(),
+                        FREQ_RANGE_MHZ.end()
+                    );
+                }
+                Ok(mhz * 1_000_000)
+            })?,
+            None => BTreeMap::new(),
+        };
+
         let midstates = match get(env::MIDSTATES) {
             Some(v) => MidstateCount::new(parse_num(env::MIDSTATES, &v)?)
                 .map_err(|e| anyhow!("{}: {e}", env::MIDSTATES))?,
@@ -358,7 +426,9 @@ impl S9Config {
             chains_explicit,
             fan,
             voltage,
+            chain_voltages,
             pll_hz: freq_mhz * 1_000_000,
+            chain_pll_hz,
             midstates,
             chip_difficulty,
             probe_only,
@@ -367,6 +437,22 @@ impl S9Config {
             enum_retries,
             i2c_bus,
         })
+    }
+
+    /// Effective supply voltage for `chain`, applying any per-chain override.
+    pub fn voltage_for(&self, chain: u8) -> Voltage {
+        self.chain_voltages
+            .get(&chain)
+            .copied()
+            .unwrap_or(self.voltage)
+    }
+
+    /// Effective chip PLL target frequency in Hz for `chain`, applying any per-chain override.
+    pub fn pll_hz_for(&self, chain: u8) -> u32 {
+        self.chain_pll_hz
+            .get(&chain)
+            .copied()
+            .unwrap_or(self.pll_hz)
     }
 
     /// Fan duty while bringing chains up.
@@ -486,6 +572,39 @@ impl Drop for ChainState {
     }
 }
 
+/// Error returned when the s9io work-tx FIFO stalls during open-core drain.
+const WORK_TX_OPEN_CORES_DRAIN_ERR: &str = "s9io work-tx FIFO did not drain after opening cores";
+
+fn is_work_tx_drain_error(err: &anyhow::Error) -> bool {
+    err.chain()
+        .any(|cause| cause.to_string().contains(WORK_TX_OPEN_CORES_DRAIN_ERR))
+}
+
+/// Run a chain bring-up closure, retrying at most once if the s9io work-tx
+/// FIFO fails to drain after opening cores (seen occasionally on rapid
+/// restarts). The failed attempt drops its `ChainState` first, power-cycling
+/// the board before the retry.
+fn run_with_single_drain_retry<T>(
+    chain: u8,
+    abort: &AtomicBool,
+    retry_delay: Duration,
+    mut attempt: impl FnMut() -> Result<T>,
+) -> Result<T> {
+    match attempt() {
+        Ok(v) => Ok(v),
+        Err(e) if is_work_tx_drain_error(&e) && !abort.load(Ordering::SeqCst) => {
+            warn!(
+                chain,
+                error = format!("{e:#}"),
+                "Work-tx FIFO stall during bring-up; power-cycling and retrying chain once."
+            );
+            sleep_or_abort(retry_delay, abort)?;
+            attempt()
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn bring_up_chain(
     chain: u8,
     config: &S9Config,
@@ -533,7 +652,15 @@ fn bring_up_chain(
     }
     check_abort(abort)?;
 
-    let power = PowerGuard::enable(pic, config.voltage)?;
+    let chain_voltage = config.voltage_for(chain);
+    let chain_target_mhz = config.pll_hz_for(chain) / 1_000_000;
+    info!(
+        chain,
+        voltage_v = %format!("{:.2}", chain_voltage.volts()),
+        target_mhz = chain_target_mhz,
+        "Powering chain with effective tuning."
+    );
+    let power = PowerGuard::enable(pic, chain_voltage)?;
     let mut state = ChainState {
         chain,
         chips: 0,
@@ -671,7 +798,7 @@ fn init_hashing(
 
     // 1. PLL. Every chip derives its core clock from the 25 MHz chain
     //    oscillator through this PLL; a broadcast sets them all.
-    let pll = PllConfig::from_frequency(CHIP_OSC_CLK_HZ, config.pll_hz)?;
+    let pll = PllConfig::from_frequency(CHIP_OSC_CLK_HZ, config.pll_hz_for(chain))?;
     let pll_hz = pll.frequency_hz(CHIP_OSC_CLK_HZ);
     state
         .io
@@ -814,7 +941,7 @@ fn init_hashing(
     let start = Instant::now();
     while !state.io.work_tx_empty() {
         if start.elapsed() > WORK_TX_TIMEOUT {
-            bail!("s9io work-tx FIFO did not drain after opening cores");
+            bail!("{WORK_TX_OPEN_CORES_DRAIN_ERR}");
         }
         sleep_or_abort(Duration::from_millis(5), abort)?;
     }
@@ -1034,7 +1161,8 @@ impl S9Board {
                     continue;
                 }
             }
-            let result = bring_up_chain(chain, config, &devices, &i2c, abort).and_then(|state| {
+            let result = run_with_single_drain_retry(chain, abort, INIT_DELAY, || {
+                let state = bring_up_chain(chain, config, &devices, &i2c, abort)?;
                 info!(
                     chain,
                     chips = state.chips,
@@ -1042,20 +1170,22 @@ impl S9Board {
                     "Chain enumerated."
                 );
                 if config.probe_only {
-                    board.probe_chains.push(state);
-                    Ok(())
+                    Ok(Err(state))
                 } else {
-                    ready.push(init_hashing(state, config, abort)?);
-                    Ok(())
+                    Ok(Ok(init_hashing(state, config, abort)?))
                 }
             });
-            if let Err(e) = result {
-                error!(
-                    chain,
-                    error = format!("{e:#}"),
-                    "Chain bring-up failed; it stays off."
-                );
-                check_abort(abort)?;
+            match result {
+                Ok(Ok(hw)) => ready.push(hw),
+                Ok(Err(state)) => board.probe_chains.push(state),
+                Err(e) => {
+                    error!(
+                        chain,
+                        error = format!("{e:#}"),
+                        "Chain bring-up failed; it stays off."
+                    );
+                    check_abort(abort)?;
+                }
             }
         }
         if board.probe_chains.is_empty() && ready.is_empty() {
@@ -1066,7 +1196,13 @@ impl S9Board {
         for hw in ready {
             let params = hw.params(config);
             let chain = params.chain;
-            let volts = config.voltage.volts();
+            let volts = config.voltage_for(chain).volts();
+            info!(
+                chain,
+                voltage_v = %format!("{volts:.2}"),
+                mhz = %format!("{:.2}", f64::from(params.pll_hz) / 1e6),
+                "Chain ready with effective tuning."
+            );
             let telemetry = Arc::new(Mutex::new(ChainTelemetry {
                 temperature: Some(hw.first_reading),
                 ..Default::default()
@@ -1515,5 +1651,96 @@ mod tests {
         assert!(sleep_or_abort(Duration::from_millis(1), &abort).is_ok());
         abort.store(true, Ordering::SeqCst);
         assert!(sleep_or_abort(Duration::from_secs(60), &abort).is_err());
+    }
+
+    #[test]
+    fn per_chain_voltage_and_freq_overrides() {
+        let c = cfg(&[
+            (env::VOLTAGE, "8.30"),
+            (env::FREQ_MHZ, "350"),
+            (env::CHAIN_VOLTAGES, "6:8.15, 8:8.25"),
+            (env::CHAIN_FREQS, "6:450, 7:425"),
+        ])
+        .unwrap();
+        assert_eq!(c.voltage_for(6), Voltage::new(8.15).unwrap());
+        assert_eq!(c.voltage_for(7), Voltage::new(8.30).unwrap());
+        assert_eq!(c.voltage_for(8), Voltage::new(8.25).unwrap());
+        assert_eq!(c.pll_hz_for(6), 450_000_000);
+        assert_eq!(c.pll_hz_for(7), 425_000_000);
+        assert_eq!(c.pll_hz_for(8), 350_000_000);
+    }
+
+    #[test]
+    fn rejects_invalid_per_chain_overrides() {
+        for bad in [
+            (env::CHAIN_VOLTAGES, ""),
+            (env::CHAIN_VOLTAGES, "6"),
+            (env::CHAIN_VOLTAGES, "6:8.15:extra"),
+            (env::CHAIN_VOLTAGES, "0:8.15"),
+            (env::CHAIN_VOLTAGES, "9:8.15"),
+            (env::CHAIN_VOLTAGES, "6:8.15,6:8.20"),
+            (env::CHAIN_VOLTAGES, "6:7.50"),
+            (env::CHAIN_VOLTAGES, "6:9.50"),
+            (env::CHAIN_VOLTAGES, "6:NaN"),
+            (env::CHAIN_VOLTAGES, "6:inf"),
+            (env::CHAIN_FREQS, ""),
+            (env::CHAIN_FREQS, "6"),
+            (env::CHAIN_FREQS, "6:450:extra"),
+            (env::CHAIN_FREQS, "0:450"),
+            (env::CHAIN_FREQS, "9:450"),
+            (env::CHAIN_FREQS, "6:450,6:425"),
+            (env::CHAIN_FREQS, "6:99"),
+            (env::CHAIN_FREQS, "6:651"),
+            (env::CHAIN_FREQS, "6:abc"),
+        ] {
+            assert!(cfg(&[bad]).is_err(), "{bad:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn drain_retry_retries_once_only_on_fifo_drain_error() {
+        let abort = AtomicBool::new(false);
+        let delay = Duration::from_millis(1);
+
+        // Recovers on the single retry.
+        let mut calls = 0;
+        let ok = run_with_single_drain_retry(6, &abort, delay, || {
+            calls += 1;
+            if calls == 1 {
+                bail!("{WORK_TX_OPEN_CORES_DRAIN_ERR}");
+            }
+            Ok(42)
+        })
+        .unwrap();
+        assert_eq!(ok, 42);
+        assert_eq!(calls, 2);
+
+        // Bounded strictly to 1 retry (2 total attempts).
+        let mut calls = 0;
+        let err = run_with_single_drain_retry::<()>(6, &abort, delay, || {
+            calls += 1;
+            bail!("{WORK_TX_OPEN_CORES_DRAIN_ERR}");
+        });
+        assert!(err.is_err());
+        assert_eq!(calls, 2);
+
+        // Does not retry unrelated bring-up errors.
+        let mut calls = 0;
+        let err = run_with_single_drain_retry::<()>(6, &abort, delay, || {
+            calls += 1;
+            bail!("PIC firmware mismatch");
+        });
+        assert!(err.is_err());
+        assert_eq!(calls, 1);
+
+        // Does not retry when abort is set.
+        abort.store(true, Ordering::SeqCst);
+        let mut calls = 0;
+        let err = run_with_single_drain_retry::<()>(6, &abort, delay, || {
+            calls += 1;
+            bail!("{WORK_TX_OPEN_CORES_DRAIN_ERR}");
+        });
+        assert!(err.is_err());
+        assert_eq!(calls, 1);
     }
 }
