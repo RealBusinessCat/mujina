@@ -15,6 +15,19 @@ The API currently has no authentication or encryption, so
 binding to a non-localhost address exposes it to the network
 without access control. These will be addressed later.
 
+### Security hardening
+
+- Every response includes OWASP baseline security headers
+  (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`,
+  `Cross-Origin-Opener-Policy`, and `Cross-Origin-Resource-Policy`),
+  and `/api/*` responses set `Cache-Control: no-store`.
+- Request bodies are capped at 16 KiB (`413 Payload Too Large` above the
+  limit) and handlers enforce a 15-second timeout.
+- State-changing requests (`PATCH /api/v0/miner`) require the custom
+  CSRF header `X-Mujina-Action: 1`. Cross-site `Sec-Fetch-Site` values
+  and mismatched `Origin`/`Host` headers are rejected with `403 Forbidden`.
+
 An OpenAPI spec is served at `/api/v0/openapi.json`. A Swagger
 UI is available at `/swagger-ui` for interactive browsing.
 

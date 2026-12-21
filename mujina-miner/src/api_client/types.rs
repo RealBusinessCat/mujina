@@ -80,6 +80,7 @@ pub struct ThreadTelemetry {
 /// applied. Read-only fields like `uptime_secs` and `hashrate` are not
 /// included and cannot be set.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct MinerPatchRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused: Option<bool>,
@@ -87,6 +88,7 @@ pub struct MinerPatchRequest {
 
 /// Request body for setting a fan's target duty cycle.
 #[derive(Clone, Debug, Deserialize, Serialize, ToSchema)]
+#[serde(deny_unknown_fields)]
 pub struct SetFanTargetRequest {
     /// Target duty cycle percentage (0--100), or null for automatic control.
     pub target_percent: Option<u8>,
