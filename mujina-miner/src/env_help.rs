@@ -298,6 +298,22 @@ const GROUPS: &[EnvGroup] = &[
                 default: Some("/dev/i2c-0"),
                 example: None,
             },
+            EnvVar {
+                name: "MUJINA_S9_ALLOW_PARTIAL_CHAIN",
+                summary: "Set to 1 to allow hashing chains with fewer than 63 \
+                          BM1387 chips (repair boards). Default refuses \
+                          non-63-chip layouts.",
+                default: Some("0"),
+                example: Some("1"),
+            },
+            EnvVar {
+                name: "MUJINA_S9_DUMP_PIC_CAL",
+                summary: "Set to 1 to read and log factory calibration data \
+                          from each hashboard PIC flash at startup (strictly \
+                          read-only).",
+                default: Some("0"),
+                example: Some("1"),
+            },
         ],
     },
     EnvGroup {

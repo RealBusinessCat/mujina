@@ -28,8 +28,9 @@ in software before it is reported as a share.
 
 ## Requirements
 
-- An Antminer S9, S9i or S9j control board (the S9i and S9j use the same
-  control board and BM1387 hashboards).
+- An Antminer S9 (batch 6+), S9i, or S9j Zynq-7010 control board and
+  63-chip BM1387 hashboards (see [SUPPORTED_HARDWARE.md](../SUPPORTED_HARDWARE.md)
+  for the full compatibility matrix and unsupported variants).
 - A Linux image on the control board that loads an s9io FPGA bitstream
   and exposes its register windows as UIO devices named
   `chainN-common`, `chainN-cmd-rx`, `chainN-work-rx`, `chainN-work-tx`
@@ -180,11 +181,13 @@ values stop startup with an error instead of being clamped.
 | `MUJINA_S9_CHIP_DIFFICULTY` | `64` | power of two | Difficulty at which chips report nonces. Higher means fewer, coarser hashrate samples. |
 | `MUJINA_S9_TARGET_TEMP_C` | `65` | 50-70 | Closed-loop fan target for the hottest board temperature. |
 | `MUJINA_S9_FAN_SPEED` | unset (closed loop) | 50-100 | Fixed fan duty in percent; disables closed-loop control. Cutoffs stay active. |
-| `MUJINA_S9_MIN_FANS` | `2` | 1-4 | Fans that must report RPM before boards are powered and while they run. |
+| `MUJINA_S9_MIN_FANS` | `2` | 1-4 | Fans that must report RPM before boards are powered and while they run. Set to `1` for single-fan conversions. |
 | `MUJINA_S9_PROBE_ONLY` | `0` | `0`, `1` | `1`: only enumerate the chips, hold them for `MUJINA_S9_PROBE_HOLD_SECS`, then power off. A hardware check without hashing. |
 | `MUJINA_S9_PROBE_HOLD_SECS` | `10` | 0-600 | Probe mode only: how long probed boards stay powered. |
 | `MUJINA_S9_ENUM_RETRIES` | `3` | 0-6 | Extra enumeration attempts when fewer than 63 chips answer. |
 | `MUJINA_S9_I2C_BUS` | `/dev/i2c-0` | path | I2C bus of the hashboard voltage controllers. |
+| `MUJINA_S9_ALLOW_PARTIAL_CHAIN` | `0` | `0`, `1` | Allow hashing chains with fewer than 63 BM1387 chips (repair boards). By default non-63-chip boards are refused. |
+| `MUJINA_S9_DUMP_PIC_CAL` | `0` | `0`, `1` | Read and log factory calibration from PIC flash at startup (strictly read-only; never writes or erases). |
 | `MUJINA_POOL_URL` | unset (dummy jobs) | Stratum v1 URL | Pool to mine for. |
 | `MUJINA_POOL_USER`, `MUJINA_POOL_PASS` | `mujina-testing`, `x` | strings | Pool credentials. |
 | `MUJINA_USB_DISABLE` | unset | any value | Skip USB board discovery; set it on the S9. |
