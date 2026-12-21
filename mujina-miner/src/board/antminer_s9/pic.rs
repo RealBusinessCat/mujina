@@ -341,18 +341,28 @@ impl<B: PicBus> Pic<B> {
         Ok(out)
     }
 
-    /// Read factory calibration sections from PIC flash (strictly read-only).
-    pub fn read_calibration(&mut self) -> Result<PicCalibration> {
+    /// Read the FREQ and BADCORE calibration sections from PIC flash
+    /// (strictly read-only: only pointer-set, pointer-read and data-read
+    /// commands are sent).
+    ///
+    /// The flash commands belong to the PIC bootloader, so call this after
+    /// reset and before jump-to-app. In application mode the PIC answers
+    /// them with its "unknown command" byte (0xf1).
+    pub fn read_flash_sections(
+        &mut self,
+    ) -> Result<([u8; FREQ_SECTION_LEN], [u8; BADCORE_SECTION_LEN])> {
         let freq_raw = self.read_flash_section::<FREQ_SECTION_LEN>(FLASH_FREQ_ADDR)?;
         let badcore_raw = self.read_flash_section::<BADCORE_SECTION_LEN>(FLASH_BADCORE_ADDR)?;
-        let temp_vec = self.read(cmd::GET_TEMP_OFFSET, TEMP_OFFSET_LEN)?;
-        let mut temp_offset_raw = [0u8; TEMP_OFFSET_LEN];
-        temp_offset_raw.copy_from_slice(&temp_vec);
-        Ok(PicCalibration::parse(
-            &freq_raw,
-            &badcore_raw,
-            temp_offset_raw,
-        ))
+        Ok((freq_raw, badcore_raw))
+    }
+
+    /// Read the 8-byte temperature offset table. This is an application
+    /// command, so call it after jump-to-app.
+    pub fn read_temp_offset(&mut self) -> Result<[u8; TEMP_OFFSET_LEN]> {
+        let bytes = self.read(cmd::GET_TEMP_OFFSET, TEMP_OFFSET_LEN)?;
+        let mut out = [0u8; TEMP_OFFSET_LEN];
+        out.copy_from_slice(&bytes);
+        Ok(out)
     }
 }
 
@@ -512,5 +522,55 @@ pub(crate) mod tests {
         assert!(blank.backup_voltage_mv.is_none());
         assert!(blank.test_ok_temp_c.is_none());
         assert_eq!(blank.bad_core_summary(), "absent");
+    }
+
+    #[test]
+    fn flash_sections_use_loader_read_only_framing() {
+        let mut bus = MockBus::default();
+        // FREQ pointer readback, 128 bytes; BADCORE pointer readback, 64 bytes.
+        bus.reads.extend([0x0f, 0xa0]);
+        bus.reads.extend((0..128u8).map(|b| b));
+        bus.reads.extend([0x0f, 0x80]);
+        bus.reads.extend((0..64u8).map(|b| 0x80 | b));
+        let mut p = pic(bus);
+        let (freq, badcore) = p.read_flash_sections().unwrap();
+        assert_eq!(freq[5], 5);
+        assert_eq!(badcore[3], 0x83);
+
+        let mut expected = vec![0x55, 0xaa, 0x01, 0x0f, 0xa0, 0x55, 0xaa, 0x08];
+        expected.extend([0x55, 0xaa, 0x03].repeat(8));
+        expected.extend([0x55, 0xaa, 0x01, 0x0f, 0x80, 0x55, 0xaa, 0x08]);
+        expected.extend([0x55, 0xaa, 0x03].repeat(4));
+        let written = p.into_bus().written;
+        assert_eq!(written, expected);
+        // Never send flash write (0x02), erase (0x04), program (0x05) or
+        // erase-app (0x09) opcodes.
+        // Opcode is the byte after each 0x55 0xaa preamble.
+        let opcodes: Vec<u8> = written
+            .windows(3)
+            .filter(|w| w[..2] == [0x55, 0xaa])
+            .map(|w| w[2])
+            .collect();
+        assert_eq!(opcodes.len(), 16);
+        assert!(opcodes.iter().all(|op| [0x01, 0x03, 0x08].contains(op)));
+    }
+
+    #[test]
+    fn flash_pointer_in_app_mode_is_rejected() {
+        // In application mode the PIC answers bootloader opcodes with 0xf1.
+        let mut bus = MockBus::default();
+        bus.reads.extend([0xf1, 0xf1]);
+        let mut p = pic(bus);
+        let err = p.read_flash_sections().unwrap_err().to_string();
+        assert!(err.contains("flash pointer readback f1f1"), "{err}");
+    }
+
+    #[test]
+    fn temp_offset_read_framing() {
+        let mut bus = MockBus::default();
+        bus.reads.extend(0..8u8);
+        let mut p = pic(bus);
+        assert_eq!(p.read_temp_offset().unwrap(), [0, 1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(p.into_bus().written, [0x55, 0xaa, 0x23]);
     }
 }
