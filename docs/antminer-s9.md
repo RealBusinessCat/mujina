@@ -24,6 +24,7 @@ in software before it is reported as a share.
 - [Building from source](#building-from-source)
 - [Bring-up sequence](#bring-up-sequence)
 - [Hardware interfaces](#hardware-interfaces)
+- [Tuning takeaways](#tuning-takeaways)
 - [Troubleshooting](#troubleshooting)
 
 ## Requirements
@@ -272,6 +273,72 @@ Check it with `file`: it should say `ELF 32-bit ... ARM ... statically linked`.
 The S9 uses connectors J6, J7 and J8. Register maps and protocol details
 follow Braiins' GPL-3.0-or-later open-source S9 work (the
 `zynq-io-am1-s9` FPGA design and the `bosminer-am1-s9` driver).
+
+## Tuning takeaways
+
+Empirical results from per-chain (Phase 2) and per-chip (Phase 3) sweeps on
+one live-tested S9i with three 63-chip boards. Treat the numbers as a
+starting point for your own unit, not as guaranteed settings. Wall power
+is measured at the wall, so it includes the PSU and fans. Efficiency
+(J/TH) is wall watts divided by hashrate.
+
+### Measuring hashrate
+
+- Compare settings with the **nonce-rate hashrate**: the `valid_nonces`
+  rate of each chain times the chip difficulty times 2^32. The API
+  hashrate can vary between runs and builds, so API-based J/TH is less
+  reliable for comparisons.
+- `below_target` counts nonces whose hash reached difficulty 1 but not
+  the chip ticket difficulty. A healthy chain reports 0. A rising
+  `below_target` on a chain or chip means chips are browning out, for
+  example when the voltage is too low for the frequency. Before this
+  counter existed, such nonces inflated `valid_nonces` and the reported
+  hashrate several times over while the pool share rate stayed flat.
+
+### Voltage and frequency
+
+| Setting | Wall W | Nonce TH/s | Nonce J/TH | Notes |
+|---------|-------:|-----------:|-----------:|-------|
+| 350 MHz / 8.30 V uniform | ~577 | ~6.5 | ~86 | Quiet, cool overnight profile. |
+| 450 MHz / 8.30 V uniform | ~732 | ~8.3-8.4 | ~87-88 | Reference point. |
+| 450 MHz, `MUJINA_S9_CHAIN_FREQS=6:475,7:450,8:475` | ~757 | ~8.7 | ~87 | More hashrate, same efficiency, hotter. |
+| 450 MHz / 8.20 V uniform | ~683 | ~6.6 | ~100 | One chain browned out (`below_target` in the thousands). |
+| 450 MHz / 8.20 V, `MUJINA_S9_CHAIN_FREQS=7:375` | ~679 | ~7.6-8.0 | ~85-87 | Browned-out chain recovered; ~53 W below the reference. |
+
+- Lowering the voltage on the stronger chains by 0.05-0.10 V with
+  `MUJINA_S9_CHAIN_VOLTAGES` cost more hashrate than it saved in watts.
+- No per-chain setting clearly beat uniform 450 MHz / 8.30 V on
+  efficiency. The useful trade-off was power: the 8.20 V profile with the
+  weak chain slowed down used about 53 W less at similar J/TH.
+- Chains differ. On the tested unit one chain browned out as a whole at
+  8.20 V / 450 MHz while the other two stayed healthy.
+
+### Per-chip profiling and tuning
+
+1. Run the miner at the settings you want to profile.
+2. Fetch the per-chip counters:
+   `curl -s http://127.0.0.1:7785/api/v0/boards/antminer-s9/chips`
+3. For each chain compare `valid_nonces` per chip against the chain
+   median, and look for chips with non-zero `below_target`. Chips that
+   collect `below_target` first are the first to brown out.
+
+Findings:
+
+- `below_target` per chip locates brownouts well. On the tested unit two
+  chips of the weak chain flagged first at 8.20 V / 450 MHz.
+- The chips with the lowest `valid_nonces` at nominal voltage were not
+  the chips that browned out under undervolt.
+- Per-chip fixes with `MUJINA_S9_CHIP_FREQS` did not help:
+  - Slowing only the two chips that flagged `below_target` moved the
+    brownout to another chip and lowered that chain's output.
+  - Slowing the chips with the lowest baseline `valid_nonces` changed
+    nothing measurable.
+  - Raising the strongest chips of the weak chain lowered its output.
+- Lowering the whole chain's frequency with `MUJINA_S9_CHAIN_FREQS`
+  recovered the browned-out chain (`below_target` back to 0). Brownout
+  behaved as a chain-wide effect.
+- Keep the FPGA work cadence unchanged when tuning; per-chip overrides
+  pace work for the fastest chip on the chain.
 
 ## Troubleshooting
 

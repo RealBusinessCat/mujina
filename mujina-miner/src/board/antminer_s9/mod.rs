@@ -803,8 +803,20 @@ fn bring_up_chain(
 
     let pic_addr = pic::i2c_address(chain)?;
     let mut pic = Pic::new(PicI2c::new(Arc::clone(i2c), chain)?, chain);
+    // The flash read commands only work while the PIC sits in its
+    // bootloader, so read them between reset and jump-to-app. A failed
+    // read resets the PIC again so the parser is idle before the jump,
+    // and the jump always runs so no chain is left in the bootloader.
+    let mut flash_sections = None;
     let pic_version = (|| -> Result<u8> {
         pic.reset()?;
+        if config.dump_pic_cal {
+            let sections = pic.read_flash_sections();
+            if sections.is_err() {
+                pic.reset()?;
+            }
+            flash_sections = Some(sections);
+        }
         pic.jump_to_app()?;
         pic.software_version()
     })()
@@ -823,9 +835,23 @@ fn bring_up_chain(
              firmware); refusing to power the hashboard"
         );
     }
-    if config.dump_pic_cal {
+    if let Some(flash_sections) = flash_sections {
         // Strictly read-only calibration dump; never writes or erases PIC flash.
-        match pic.read_calibration() {
+        // The temperature offset is an application command, read after the jump.
+        let result = flash_sections.map(|sections| {
+            let temp_offset = pic.read_temp_offset().unwrap_or_else(|e| {
+                warn!(
+                    chain,
+                    error = format!("{e:#}"),
+                    "PIC temperature offset read failed."
+                );
+                [0xff; 8]
+            });
+            (sections, temp_offset)
+        });
+        match result.map(|((freq_raw, badcore_raw), temp_offset)| {
+            pic::PicCalibration::parse(&freq_raw, &badcore_raw, temp_offset)
+        }) {
             Ok(cal) => {
                 let freq_summary = match &cal.chip_freq_indices {
                     Some(indices) => format!(
