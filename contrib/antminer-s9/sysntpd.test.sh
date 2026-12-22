@@ -47,13 +47,14 @@ setup_root() {
 	    -e 's|^\#!/bin/sh /etc/rc.common|#!/bin/sh|' \
 	    "$SCRIPT" > "$TMP/sysntpd"
 	: > "$TMP/jail.log"
+	: > "$TMP/params.log"
 }
 
 run_start() {
 	(
 		procd_open_instance() { :; }
 		procd_close_instance() { :; }
-		procd_set_param() { :; }
+		procd_set_param() { echo "param $*" >> "$TMP/params.log"; }
 		procd_append_param() { :; }
 		procd_add_jail() { echo jail >> "$TMP/jail.log"; }
 		procd_add_jail_mount() { :; }
@@ -79,6 +80,31 @@ check "ujail present, no PID namespaces: not jailed" "$(run_start)" "0"
 
 setup_root noujail pidns
 check "no ujail: not jailed" "$(run_start)" "0"
+
+# ntpd must drop to the ntp user with no_new_privs on every path,
+# including kernels without PID namespaces where ujail is skipped.
+check_privs() {
+	for want in "param user ntp" "param group ntp" "param no_new_privs 1"; do
+		if grep -qxF "$want" "$TMP/params.log"; then
+			pass=$((pass + 1))
+		else
+			fail=$((fail + 1))
+			echo "FAIL: $1: missing '$want'"
+		fi
+	done
+}
+
+setup_root ujail pidns
+run_start > /dev/null
+check_privs "ujail present, PID namespaces present"
+
+setup_root ujail nopidns
+run_start > /dev/null
+check_privs "ujail present, no PID namespaces"
+
+setup_root noujail pidns
+run_start > /dev/null
+check_privs "no ujail"
 
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

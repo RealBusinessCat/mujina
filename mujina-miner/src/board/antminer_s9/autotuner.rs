@@ -106,9 +106,6 @@ pub const S9_MAX_RIG_WALL_W: f64 = 1_000.0;
 /// `V^2`, which is why voltage is the dominant efficiency lever.
 pub const S9_DYNAMIC_W_PER_V2_MHZ_PER_CHIP: f64 = 0.000_114_2;
 
-/// Reference voltage always included in the Stage 1 grid, in millivolts.
-pub const REFERENCE_VOLTAGE_MV: u32 = 8_200;
-
 /// Counter for unique temporary filenames during atomic saves.
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -886,6 +883,34 @@ impl Autotuner {
         }
     }
 
+    /// Count chains that the caller stopped reporting toward the inactivity
+    /// timeout, and lock any that exceed it at their baseline.
+    fn lock_unreported_chains(
+        &mut self,
+        elapsed: Duration,
+        snapshots: &[ChainSnapshot],
+        stage: &str,
+        actions: &mut Vec<TuneAction>,
+    ) {
+        for (&chain, st) in self.chains.iter_mut() {
+            if snapshots.iter().any(|s| s.chain == chain) {
+                continue;
+            }
+            let finished = if stage == "stage1" {
+                st.stage1.done
+            } else {
+                st.stage2.as_ref().is_none_or(|s| s.converged)
+            };
+            if finished {
+                continue;
+            }
+            st.inactive_for = st.inactive_for.saturating_add(elapsed);
+            if st.inactive_for >= CHAIN_INACTIVE_TIMEOUT {
+                lock_chain_at_baseline(chain, st, stage, actions);
+            }
+        }
+    }
+
     /// Advance the autotuner by `elapsed` using the latest chain snapshots.
     ///
     /// Returns any hardware actions to apply. Once [`AutotunerStage::Locked`]
@@ -906,6 +931,7 @@ impl Autotuner {
                         step_stage1(&self.config, snap, st, elapsed, &mut actions);
                     }
                 }
+                self.lock_unreported_chains(elapsed, snapshots, "stage1", &mut actions);
                 if self.chains.values().all(ChainState::stage1_done) {
                     info!(
                         chains = self.chains.len(),
@@ -923,6 +949,7 @@ impl Autotuner {
                         step_stage2(&self.config, snap, st, elapsed, &mut actions);
                     }
                 }
+                self.lock_unreported_chains(elapsed, snapshots, "stage2", &mut actions);
                 if self.chains.values().all(ChainState::is_locked) {
                     let profile = self.current_profile();
                     match profile.save_atomic(&self.config.profile_path) {
@@ -1131,6 +1158,8 @@ struct ChainState {
     trimmed_down: [bool; EXPECTED_CHIPS_ON_CHAIN],
     stage1: Stage1State,
     stage2: Option<Stage2State>,
+    /// Time this chain has spent stopped or not hashing in the current stage.
+    inactive_for: Duration,
 }
 
 impl ChainState {
@@ -1158,6 +1187,7 @@ impl ChainState {
                 done: false,
             },
             stage2: None,
+            inactive_for: Duration::ZERO,
         }
     }
 
@@ -1203,6 +1233,7 @@ impl ChainState {
                 verified_ths: None,
                 converged: true,
             }),
+            inactive_for: Duration::ZERO,
         }
     }
 
@@ -1231,6 +1262,7 @@ impl ChainState {
     }
 
     fn enter_stage2(&mut self) {
+        self.inactive_for = Duration::ZERO;
         self.chip_freqs = [self.base_freq_mhz; EXPECTED_CHIPS_ON_CHAIN];
         self.trimmed_down = [false; EXPECTED_CHIPS_ON_CHAIN];
         self.stage2 = Some(Stage2State {
@@ -1577,6 +1609,54 @@ impl Stage1PhaseKind {
     }
 }
 
+/// How long a chain may stay stopped or not hashing before the autotuner
+/// gives up on it and locks it at its baseline operating point.
+const CHAIN_INACTIVE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// Track how long `snap`'s chain has been stopped or not hashing. Returns
+/// true once it has been inactive for [`CHAIN_INACTIVE_TIMEOUT`].
+fn inactive_too_long(snap: &ChainSnapshot, st: &mut ChainState, elapsed: Duration) -> bool {
+    if snap.running && snap.hashing {
+        st.inactive_for = Duration::ZERO;
+        return false;
+    }
+    st.inactive_for = st.inactive_for.saturating_add(elapsed);
+    st.inactive_for >= CHAIN_INACTIVE_TIMEOUT
+}
+
+/// Give up tuning `chain`: restore its baseline voltage and frequency and
+/// mark the given stage finished, so one dead chain cannot stall the others.
+fn lock_chain_at_baseline(
+    chain: u8,
+    st: &mut ChainState,
+    stage: &str,
+    actions: &mut Vec<TuneAction>,
+) {
+    let voltage_mv = st.stage1.baseline_voltage_mv;
+    let freq_mhz = st.stage1.baseline_freq_mhz;
+    warn!(
+        chain,
+        stage,
+        timeout_secs = CHAIN_INACTIVE_TIMEOUT.as_secs(),
+        voltage_mv,
+        freq_mhz,
+        "Chain stopped hashing for too long; locking it at its baseline."
+    );
+    if st.voltage_mv != voltage_mv {
+        actions.push(TuneAction::SetChainVoltage { chain, voltage_mv });
+    }
+    actions.push(TuneAction::SetChainFreq { chain, freq_mhz });
+    st.voltage_mv = voltage_mv;
+    st.base_freq_mhz = freq_mhz;
+    st.chip_freqs = [freq_mhz; EXPECTED_CHIPS_ON_CHAIN];
+    st.trimmed_down = [false; EXPECTED_CHIPS_ON_CHAIN];
+    st.stage1.winner.get_or_insert((voltage_mv, freq_mhz));
+    st.stage1.done = true;
+    if let Some(s2) = st.stage2.as_mut() {
+        s2.converged = true;
+    }
+}
+
 /// Step Stage 1 (voltage descent, frequency ascent, confirmation) for one chain.
 fn step_stage1(
     config: &AutotunerConfig,
@@ -1585,9 +1665,16 @@ fn step_stage1(
     elapsed: Duration,
     actions: &mut Vec<TuneAction>,
 ) {
-    if st.stage1.done || !snap.running || !snap.hashing {
+    if st.stage1.done {
         return;
     }
+    if !snap.running || !snap.hashing {
+        if inactive_too_long(snap, st, elapsed) {
+            lock_chain_at_baseline(snap.chain, st, "stage1", actions);
+        }
+        return;
+    }
+    st.inactive_for = Duration::ZERO;
 
     match &mut st.stage1.phase {
         WindowPhase::ApplyPending => {
@@ -1839,12 +1926,16 @@ fn step_stage2(
     elapsed: Duration,
     actions: &mut Vec<TuneAction>,
 ) {
-    if !snap.running || !snap.hashing {
-        return;
-    }
     if st.stage2.as_ref().is_none_or(|s| s.converged) {
         return;
     }
+    if !snap.running || !snap.hashing {
+        if inactive_too_long(snap, st, elapsed) {
+            lock_chain_at_baseline(snap.chain, st, "stage2", actions);
+        }
+        return;
+    }
+    st.inactive_for = Duration::ZERO;
     let count = snap.chip_count.min(EXPECTED_CHIPS_ON_CHAIN);
 
     enum Ev {
@@ -2213,11 +2304,10 @@ fn stage2_final_guard(
         revert = worse_eff || lost_hash;
     }
 
-    if revert
-        && (st.voltage_mv, st.base_freq_mhz, st.mean_chip_freq())
-            != (stage1_pt.0, stage1_pt.1, f64::from(stage1_pt.1))
-        || (revert && st.chip_freqs[..count].iter().any(|&f| f != stage1_pt.1))
-    {
+    let differs_from_stage1 = (st.voltage_mv, st.base_freq_mhz, st.mean_chip_freq())
+        != (stage1_pt.0, stage1_pt.1, f64::from(stage1_pt.1))
+        || st.chip_freqs[..count].iter().any(|&f| f != stage1_pt.1);
+    if revert && differs_from_stage1 {
         warn!(
             chain = snap.chain,
             final_ths = %format!("{final_ths:.3}"),
@@ -2296,8 +2386,9 @@ fn thermal_within_ceiling(
     die_temp_c: Option<f32>,
     pcb_temp_c: Option<f32>,
 ) -> bool {
-    die_temp_c.is_none_or(|d| d <= config.die_ceiling_c)
-        && pcb_temp_c.is_none_or(|p| p <= config.pcb_ceiling_c)
+    // A missing reading is not proof that the chain is cool.
+    die_temp_c.is_some_and(|d| d <= config.die_ceiling_c)
+        && pcb_temp_c.is_some_and(|p| p <= config.pcb_ceiling_c)
 }
 
 fn nonces_to_ths(valid_nonces: u64, chip_difficulty: u32, window_secs: f64) -> f64 {

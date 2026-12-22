@@ -38,6 +38,10 @@ struct Bucket {
 pub struct HashrateHistory {
     start: Option<Instant>,
     buckets: VecDeque<Bucket>,
+    /// When the current run of consecutive powered samples began.
+    powered_run_start: Option<Instant>,
+    /// Time of the latest powered sample.
+    last_powered: Option<Instant>,
 }
 
 /// Rolling averages in H/s; None until at least one sample exists.
@@ -56,6 +60,13 @@ pub struct HashrateWindows {
 /// Powered samples a window needs before it reports an efficiency (one
 /// minute of 10 s samples).
 pub const MIN_POWERED_SAMPLES: u64 = 6;
+
+/// Longest gap between powered samples that still counts as continuous.
+/// The sampler records every 10 s, so this tolerates two missed samples.
+pub const MAX_POWERED_GAP: Duration = Duration::from_secs(30);
+
+/// Continuous powered sampling required before Best Ever efficiency may update.
+pub const BEST_EFFICIENCY_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 /// Hashrate below which a sample adds nothing to the efficiency averages
 /// (boot ramp, paused or faulted rig), in H/s.
@@ -86,6 +97,19 @@ impl HashrateHistory {
             Some(w) => (w, hashrate_hs, 1),
             None => (0.0, 0.0, 0),
         };
+        // Track the current continuous run of powered samples.
+        if powered.is_some() {
+            let broken = self
+                .last_powered
+                .is_none_or(|last| now.saturating_duration_since(last) > MAX_POWERED_GAP);
+            if broken {
+                self.powered_run_start = Some(now);
+            }
+            self.last_powered = Some(now);
+        } else {
+            self.powered_run_start = None;
+            self.last_powered = None;
+        }
         match self.buckets.back_mut() {
             Some(b) if b.minute == minute => {
                 b.sum_hs += hashrate_hs;
@@ -150,6 +174,20 @@ impl HashrateHistory {
         (avg, eff)
     }
 
+    /// Power-weighted efficiency (J/TH) over the last 15 minutes, but only
+    /// once powered samples have arrived continuously for at least 15
+    /// minutes. Used to qualify Best Ever efficiency records.
+    pub fn sustained_efficiency_15m(&self, now: Instant) -> Option<f64> {
+        let (start, last) = (self.powered_run_start?, self.last_powered?);
+        if now.saturating_duration_since(last) > MAX_POWERED_GAP {
+            return None;
+        }
+        if last.saturating_duration_since(start) < BEST_EFFICIENCY_WINDOW {
+            return None;
+        }
+        self.efficiency(now, 15)
+    }
+
     /// Rolling 5 min, 1 h and 24 h averages at now.
     pub fn windows(&self, now: Instant) -> HashrateWindows {
         HashrateWindows {
@@ -170,17 +208,18 @@ impl HashrateHistory {
 
 static HISTORY: Mutex<Option<HashrateHistory>> = Mutex::new(None);
 
-/// Record a sample into the process-wide history.
-pub fn record_global(now: Instant, hashrate_hs: f64) {
-    record_global_with_power(now, hashrate_hs, None);
-}
-
 /// Record a sample with an optional wall-power reading into the
 /// process-wide history.
 pub fn record_global_with_power(now: Instant, hashrate_hs: f64, wall_watts: Option<f64>) {
     let mut g = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     g.get_or_insert_with(HashrateHistory::new)
         .record_with_power(now, hashrate_hs, wall_watts);
+}
+
+/// Read the sustained 15-minute efficiency used for Best Ever records.
+pub fn global_sustained_efficiency_15m(now: Instant) -> Option<f64> {
+    let g = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+    g.as_ref().and_then(|h| h.sustained_efficiency_15m(now))
 }
 
 /// Read the process-wide rolling averages.
@@ -282,5 +321,68 @@ mod tests {
         let later = t0 + Duration::from_secs(25 * 3600);
         let w = h.windows(later);
         assert_eq!(w, HashrateWindows::default());
+    }
+
+    /// Feed powered samples every 10 s from `from_s` to `to_s` inclusive.
+    fn feed(h: &mut HashrateHistory, t0: Instant, from_s: u64, to_s: u64, watts: f64) {
+        let mut s = from_s;
+        while s <= to_s {
+            h.record_with_power(t0 + Duration::from_secs(s), 10e12, Some(watts));
+            s += 10;
+        }
+    }
+
+    #[test]
+    fn best_efficiency_window_needs_fifteen_continuous_minutes() {
+        let t0 = Instant::now();
+        let mut h = HashrateHistory::new();
+        // 14 min 50 s of samples: not yet eligible.
+        feed(&mut h, t0, 0, 890, 700.0);
+        assert_eq!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(890)),
+            None
+        );
+        // One more sample reaches a full 15 minutes: 700 W / 10 TH/s.
+        feed(&mut h, t0, 900, 900, 700.0);
+        let eff = h
+            .sustained_efficiency_15m(t0 + Duration::from_secs(900))
+            .unwrap();
+        assert!((eff - 70.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn best_efficiency_window_resets_after_a_gap_or_unpowered_sample() {
+        let t0 = Instant::now();
+        let mut h = HashrateHistory::new();
+        feed(&mut h, t0, 0, 900, 700.0);
+        assert!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(900))
+                .is_some()
+        );
+
+        // Miner stops hashing: the continuous run ends.
+        h.record_with_power(t0 + Duration::from_secs(910), 0.0, Some(50.0));
+        assert_eq!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(910)),
+            None
+        );
+
+        // Restarts, but fewer than 15 minutes have passed since the restart.
+        feed(&mut h, t0, 920, 1700, 700.0);
+        assert_eq!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(1700)),
+            None
+        );
+        feed(&mut h, t0, 1710, 1820, 700.0);
+        assert!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(1820))
+                .is_some()
+        );
+
+        // A long silence (no samples at all) also ends eligibility.
+        assert_eq!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(1900)),
+            None
+        );
     }
 }

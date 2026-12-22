@@ -253,18 +253,30 @@ impl FailoverSource {
     }
 
     /// Forward events from the active pool until shutdown.
+    ///
+    /// If one pool's source ends unexpectedly, that pool is treated as down
+    /// and the other keeps mining; the loop only ends on shutdown or when the
+    /// scheduler side goes away.
     pub async fn run(mut self) -> anyhow::Result<()> {
         let mut tick = tokio::time::interval(DECISION_TICK);
+        let mut primary_open = true;
+        let mut fallback_open = true;
         loop {
             tokio::select! {
                 _ = self.shutdown.cancelled() => break,
-                ev = self.primary.event_rx.recv() => match ev {
+                ev = self.primary.event_rx.recv(), if primary_open => match ev {
                     Some(ev) => self.on_event(PoolRole::Primary, ev).await?,
-                    None => break,
+                    None => {
+                        primary_open = false;
+                        self.on_source_gone(PoolRole::Primary).await?;
+                    }
                 },
-                ev = self.fallback.event_rx.recv() => match ev {
+                ev = self.fallback.event_rx.recv(), if fallback_open => match ev {
                     Some(ev) => self.on_event(PoolRole::Fallback, ev).await?,
-                    None => break,
+                    None => {
+                        fallback_open = false;
+                        self.on_source_gone(PoolRole::Fallback).await?;
+                    }
                 },
                 cmd = self.outer_cmd_rx.recv() => match cmd {
                     Some(cmd) => self.on_command(cmd).await,
@@ -274,6 +286,15 @@ impl FailoverSource {
             }
         }
         Ok(())
+    }
+
+    /// A pool source ended: mark that pool as having no work.
+    async fn on_source_gone(&mut self, pool: PoolRole) -> anyhow::Result<()> {
+        warn!(
+            pool = pool.as_str(),
+            "Pool source ended; treating pool as down."
+        );
+        self.on_event(pool, SourceEvent::ClearJobs).await
     }
 
     async fn on_event(&mut self, pool: PoolRole, ev: SourceEvent) -> anyhow::Result<()> {

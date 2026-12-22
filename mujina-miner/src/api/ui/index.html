@@ -33,6 +33,10 @@
       <div class="stat-card">
         <div id="stat-power-label" class="stat-label">Est. Power</div>
         <div id="stat-power" class="stat-value">— W</div>
+        <div class="stat-windows mono" aria-label="Energy used since boot">
+          <span class="muted small">Since boot</span>
+          <span id="stat-energy">—</span>
+        </div>
       </div>
       <div class="stat-card">
         <div id="stat-eff-label" class="stat-label">Est. Efficiency</div>
@@ -130,18 +134,30 @@
       <div class="panel-header">
         <h2>Best Share &amp; Blocks</h2>
       </div>
-      <div class="records-list">
-        <div class="record-row">
-          <span class="muted small">Best share (session)</span>
+      <div class="records-grid">
+        <div class="record-stat">
+          <span class="record-label">Best Share (Session)</span>
           <span id="record-best-share-session" class="mono record-value">—</span>
         </div>
-        <div class="record-row">
-          <span class="muted small">Best share (all time)</span>
+        <div class="record-stat">
+          <span class="record-label">Best Share (All Time)</span>
           <span id="record-best-share-all" class="mono record-value">—</span>
         </div>
-        <div class="record-row">
-          <span class="muted small">Total blocks found</span>
+        <div class="record-stat">
+          <span class="record-label">Blocks Found</span>
           <span id="record-blocks-found" class="mono record-value">0</span>
+        </div>
+        <div class="record-stat">
+          <span class="record-label">Share Accept Rate</span>
+          <span id="record-accept-rate" class="mono record-value">—</span>
+        </div>
+        <div class="record-stat">
+          <span class="record-label">Accepted / Rejected / Stale</span>
+          <span id="record-share-counts" class="mono record-value">—</span>
+        </div>
+        <div class="record-stat">
+          <span class="record-label">Pool Difficulty</span>
+          <span id="record-pool-diff" class="mono record-value">—</span>
         </div>
       </div>
     </section>

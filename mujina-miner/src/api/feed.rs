@@ -139,6 +139,9 @@ pub struct PowerSummary {
     pub efficiency_5m_j_per_th: Option<f64>,
     pub efficiency_1h_j_per_th: Option<f64>,
     pub efficiency_24h_j_per_th: Option<f64>,
+    /// Energy used since the daemon started, integrated from the power
+    /// samples, in kWh.
+    pub energy_kwh: f64,
     pub note: String,
 }
 
@@ -262,12 +265,11 @@ pub fn build_live_feed(
     let (mut power, chain_watts) = estimate_power(telemetry, &fans);
     super::records::configure_from_config(config_path);
     super::records::observe_efficiency_global(
-        power.wall_watts,
-        telemetry.hashrate as f64 / 1e12,
-        to_ths(windows.m5_hs),
+        super::hashrate_history::global_sustained_efficiency_15m(std::time::Instant::now()),
     );
     let records = super::records::global_snapshot();
     power.best_efficiency_j_per_th = records.best_efficiency_j_per_th;
+    power.energy_kwh = energy_kwh_since_boot();
     power.efficiency_5m_j_per_th = windows.m5_j_per_th.map(round1);
     power.efficiency_1h_j_per_th = windows.h1_j_per_th.map(round1);
     power.efficiency_24h_j_per_th = windows.h24_j_per_th.map(round1);
@@ -576,6 +578,7 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
                 efficiency_5m_j_per_th: None,
                 efficiency_1h_j_per_th: None,
                 efficiency_24h_j_per_th: None,
+                energy_kwh: 0.0,
                 note: "Measured from board power telemetry".to_string(),
             },
             Vec::new(),
@@ -622,6 +625,7 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
             efficiency_5m_j_per_th: None,
             efficiency_1h_j_per_th: None,
             efficiency_24h_j_per_th: None,
+                energy_kwh: 0.0,
             note: "Estimated from chain voltage, chip frequency, active chip count, and fan PWM (Antminer S9 has no PSU current sensor)".to_string(),
         },
         chain_dc_watts,
@@ -1186,4 +1190,88 @@ fn round1(v: f64) -> f64 {
 
 fn round3(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
+}
+
+/// Largest gap between power samples that is still integrated, in seconds.
+/// The sampler runs every 10 s; a longer gap (suspend, stall) is skipped
+/// rather than charged at the latest wattage.
+const MAX_ENERGY_DT_SECS: f64 = 60.0;
+
+/// Watt-hours used since the daemon started, and the last sample.
+#[derive(Debug, Default)]
+struct EnergyMeter {
+    watt_hours: f64,
+    last: Option<(std::time::Instant, f64)>,
+}
+
+impl EnergyMeter {
+    /// Add a power sample of `watts` taken at `now`.
+    fn sample(&mut self, now: std::time::Instant, watts: Option<f64>) {
+        let watts = watts.filter(|w| w.is_finite() && *w >= 0.0);
+        if let (Some((last_at, last_watts)), Some(w)) = (self.last, watts) {
+            let dt = now.saturating_duration_since(last_at).as_secs_f64();
+            if dt > 0.0 && dt <= MAX_ENERGY_DT_SECS {
+                // Trapezoidal integration between the two samples.
+                self.watt_hours += (last_watts + w) / 2.0 * dt / 3600.0;
+            }
+        }
+        // An unpowered sample breaks the interval instead of bridging it.
+        self.last = watts.map(|w| (now, w));
+    }
+}
+
+static ENERGY: std::sync::Mutex<EnergyMeter> = std::sync::Mutex::new(EnergyMeter {
+    watt_hours: 0.0,
+    last: None,
+});
+
+/// Record a power sample (W) for the energy-since-boot total.
+pub fn record_energy_sample(now: std::time::Instant, watts: Option<f64>) {
+    ENERGY
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .sample(now, watts);
+}
+
+/// Energy used since the daemon started, in kWh.
+pub fn energy_kwh_since_boot() -> f64 {
+    let wh = ENERGY.lock().unwrap_or_else(|e| e.into_inner()).watt_hours;
+    (wh / 1000.0 * 10000.0).round() / 10000.0
+}
+
+#[cfg(test)]
+mod energy_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn integrates_power_over_time_and_skips_bad_gaps() {
+        let t0 = Instant::now();
+        let mut m = EnergyMeter::default();
+        // 720 W for one hour in 10 s steps is 720 Wh.
+        for i in 0..=360 {
+            m.sample(t0 + Duration::from_secs(i * 10), Some(720.0));
+        }
+        assert!((m.watt_hours - 720.0).abs() < 1e-6);
+
+        // A gap longer than the limit is not charged.
+        m.sample(t0 + Duration::from_secs(3600 + 600), Some(720.0));
+        assert!((m.watt_hours - 720.0).abs() < 1e-6);
+
+        // An unpowered sample breaks the interval.
+        let base = 4200;
+        m.sample(t0 + Duration::from_secs(base + 10), None);
+        m.sample(t0 + Duration::from_secs(base + 20), Some(720.0));
+        assert!((m.watt_hours - 720.0).abs() < 1e-6);
+
+        // Trapezoid between 600 W and 800 W over 30 s is 700 W * 30 s.
+        m.sample(t0 + Duration::from_secs(base + 30), Some(600.0));
+        m.sample(t0 + Duration::from_secs(base + 60), Some(800.0));
+        let expect = 720.0 + 660.0 * 10.0 / 3600.0 + 700.0 * 30.0 / 3600.0;
+        assert!((m.watt_hours - expect).abs() < 1e-6);
+
+        // Invalid readings are ignored.
+        m.sample(t0 + Duration::from_secs(base + 70), Some(f64::NAN));
+        assert!((m.watt_hours - expect).abs() < 1e-6);
+    }
 }

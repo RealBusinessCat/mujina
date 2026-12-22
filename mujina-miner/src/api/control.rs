@@ -634,17 +634,24 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
         .create_new(true)
         .open(&tmp_path)?;
 
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    let write_result = (|| -> std::io::Result<()> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+
+        file.write_all(content.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+
+        fs::rename(&tmp_path, path)
+    })();
+    if write_result.is_err() {
+        // Never leave a stray temp file (which may hold pool settings) behind.
+        let _ = fs::remove_file(&tmp_path);
     }
-
-    file.write_all(content.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-
-    fs::rename(&tmp_path, path)?;
+    write_result?;
 
     if let Ok(dir) = fs::File::open(parent) {
         let _ = dir.sync_all();

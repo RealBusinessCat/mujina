@@ -41,9 +41,21 @@
     return new Date(bootAnchorMs).toLocaleString(undefined, {
       month: "short",
       day: "numeric",
-      hour: "numeric",
+      hour: "2-digit",
       minute: "2-digit",
+      hour12: false,
     });
+  }
+
+  // Energy since boot: Wh below 1 kWh, otherwise kWh.
+  function formatEnergy(kwh) {
+    if (typeof kwh !== "number" || !Number.isFinite(kwh) || kwh < 0) {
+      return "—";
+    }
+    if (kwh < 1) {
+      return (kwh * 1000).toFixed(0) + " Wh";
+    }
+    return kwh.toFixed(2) + " kWh";
   }
 
   function formatUptime(secs) {
@@ -94,7 +106,8 @@
   const lastMetricText = new Map();
 
   function popMetric(node) {
-    if (window.getComputedStyle(node).display === "inline") {
+    const display = window.getComputedStyle(node).display;
+    if (display === "inline" || display === "table-cell") {
       node.style.display = "inline-block";
     }
     node.classList.remove("metric-pop");
@@ -124,8 +137,14 @@
   }
 
   function metricCell(key, text) {
-    const td = makeCell(text, "mono");
-    trackRebuiltMetric(td, key, text);
+    // Animate an inline-block span inside the cell, not the table cell
+    // itself: scaling a td grows it from its edge and looks like a slide.
+    const td = makeCell("", "mono");
+    const span = document.createElement("span");
+    span.className = "metric-value";
+    span.textContent = text;
+    td.appendChild(span);
+    trackRebuiltMetric(span, key, text);
     return td;
   }
 
@@ -315,6 +334,8 @@
         ? feed.power.wall_watts.toFixed(0) + " W"
         : "— W");
 
+    setMetricText(el("stat-energy"), formatEnergy(feed.power ? feed.power.energy_kwh : null));
+
     el("stat-eff-label").textContent = isEst ? "Est. Efficiency" : "Efficiency";
     setMetricText(el("stat-eff"),
       feed.power && typeof feed.power.efficiency_j_per_th === "number"
@@ -338,6 +359,22 @@
     setMetricText(el("record-best-share-all"), formatDifficulty(feed.best_share_difficulty_all_time));
     setMetricText(el("record-blocks-found"),
       typeof feed.blocks_found === "number" ? String(feed.blocks_found) : "0");
+
+    // Share outcome stats for the records card.
+    const poolShares = (feed.pool && feed.pool.shares) || {};
+    const accepted = typeof poolShares.accepted === "number" ? poolShares.accepted : null;
+    const rejected = typeof poolShares.rejected === "number" ? poolShares.rejected : null;
+    const staleShares = typeof poolShares.stale === "number" ? poolShares.stale : null;
+    const answered = (accepted || 0) + (rejected || 0);
+    setMetricText(el("record-accept-rate"),
+      accepted !== null && answered > 0 ? ((accepted / answered) * 100).toFixed(1) + " %" : "—");
+    setMetricText(el("record-share-counts"),
+      accepted === null && rejected === null
+        ? "—"
+        : (accepted || 0) + " / " + (rejected || 0) + " / " + (staleShares || 0));
+    const poolDiff = feed.pool ? feed.pool.difficulty : null;
+    setMetricText(el("record-pool-diff"),
+      typeof poolDiff === "number" ? formatDifficulty(poolDiff) : "—");
 
     el("power-note").textContent = feed.power && feed.power.note ? feed.power.note : "";
     setMetricText(el("stat-uptime"), formatUptime(feed.uptime_secs));
@@ -402,7 +439,12 @@
       }
     }
 
-    el("last-updated").textContent = "Updated: " + new Date().toLocaleTimeString();
+    el("last-updated").textContent = "Updated: " + new Date().toLocaleTimeString(undefined, {
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
     metricsHydrated = true;
   }
 

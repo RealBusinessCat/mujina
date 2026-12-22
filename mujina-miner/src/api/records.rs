@@ -17,13 +17,6 @@ use serde::{Deserialize, Serialize};
 /// File name of the records state file (placed beside the daemon config).
 pub const RECORDS_FILE_NAME: &str = "mujina-records.json";
 
-/// Minimum steady hashrate (TH/s) before an efficiency sample can set a record.
-pub const MIN_STEADY_THS: f64 = 1.0;
-
-/// Maximum allowed relative gap between the instantaneous hashrate and the
-/// 5-minute rolling average for a sample to count as steady.
-const MAX_STEADY_DEVIATION: f64 = 0.15;
-
 /// Values persisted across reboots.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PersistedRecords {
@@ -86,23 +79,19 @@ impl Records {
         }
     }
 
-    /// Consider an efficiency sample. Returns true if a new record was set.
+    /// Consider a sustained efficiency reading. Returns true if a new record
+    /// was set.
     ///
-    /// A sample only counts when the miner is hashing steadily: the 5-minute
-    /// rolling hashrate must be available and at least [`MIN_STEADY_THS`], the
-    /// instantaneous hashrate must be at least [`MIN_STEADY_THS`], and the two
-    /// must agree within [`MAX_STEADY_DEVIATION`]. The recorded value is the
-    /// wall power divided by the 5-minute rolling hashrate, so a momentary
-    /// nonce burst or boot transient cannot set an unrealistically low record.
-    pub fn observe_efficiency(
-        &mut self,
-        wall_watts: f64,
-        current_ths: f64,
-        rolling_5m_ths: Option<f64>,
-    ) -> bool {
-        let Some(candidate) = steady_efficiency(wall_watts, current_ths, rolling_5m_ths) else {
+    /// `sustained_15m_j_per_th` is the power-weighted 15-minute efficiency,
+    /// and is `None` until powered samples have arrived continuously for at
+    /// least 15 minutes (see `hashrate_history::sustained_efficiency_15m`).
+    /// Short warmup periods or share-variance spikes therefore cannot set a
+    /// bogus Best Ever record.
+    pub fn observe_efficiency(&mut self, sustained_15m_j_per_th: Option<f64>) -> bool {
+        let Some(candidate) = sustained_15m_j_per_th.filter(|e| e.is_finite() && *e > 0.0) else {
             return false;
         };
+        let candidate = (candidate * 10.0).round() / 10.0;
         if self
             .persisted
             .best_efficiency_j_per_th
@@ -161,31 +150,6 @@ impl Records {
     }
 }
 
-/// Steady efficiency (J/TH) for a sample, or `None` if the sample is not a
-/// trustworthy steady-state measurement.
-pub fn steady_efficiency(
-    wall_watts: f64,
-    current_ths: f64,
-    rolling_5m_ths: Option<f64>,
-) -> Option<f64> {
-    let m5 = rolling_5m_ths?;
-    if !wall_watts.is_finite() || wall_watts <= 0.0 {
-        return None;
-    }
-    if !m5.is_finite()
-        || m5 < MIN_STEADY_THS
-        || !current_ths.is_finite()
-        || current_ths < MIN_STEADY_THS
-    {
-        return None;
-    }
-    if (current_ths - m5).abs() > MAX_STEADY_DEVIATION * m5 {
-        return None;
-    }
-    let eff = wall_watts / m5;
-    (eff.is_finite() && eff > 0.0).then(|| (eff * 10.0).round() / 10.0)
-}
-
 /// State file path beside the daemon config file.
 pub fn records_path_for_config(config_path: &Path) -> PathBuf {
     match config_path.parent() {
@@ -194,16 +158,63 @@ pub fn records_path_for_config(config_path: &Path) -> PathBuf {
     }
 }
 
+/// Largest records file accepted when loading, in bytes. The real file is a
+/// few hundred bytes; anything bigger is corrupt or hostile.
+const MAX_RECORDS_FILE_BYTES: u64 = 256 * 1024;
+
+/// Counter for unique temporary file names.
+static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 fn load(path: &Path) -> Option<PersistedRecords> {
-    let text = std::fs::read_to_string(path).ok()?;
+    use std::io::Read;
+    // Read at most one byte past the cap so an oversized file is rejected
+    // without loading it all into memory.
+    let file = std::fs::File::open(path).ok()?;
+    let mut text = String::new();
+    file.take(MAX_RECORDS_FILE_BYTES + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() as u64 > MAX_RECORDS_FILE_BYTES {
+        return None;
+    }
     serde_json::from_str(&text).ok()
 }
 
+/// Write the records through a fresh temporary file in the same directory,
+/// fsync it, then rename it over the old file, so a crash never leaves a
+/// half-written records file. The temporary file is removed on any failure.
 fn save_atomic(path: &Path, records: &PersistedRecords) -> std::io::Result<()> {
-    let tmp = path.with_extension("json.tmp");
+    use std::io::Write;
+    use std::sync::atomic::Ordering;
+
     let text = serde_json::to_string(records).map_err(std::io::Error::other)?;
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(RECORDS_FILE_NAME);
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
+
+    let write_result = (|| -> std::io::Result<()> {
+        // create_new refuses to follow or overwrite an existing file, so a
+        // planted symlink or leftover temp file cannot be written through.
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    })();
+
+    let result = write_result.and_then(|()| std::fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
 }
 
 static RECORDS: Mutex<Records> = Mutex::new(Records {
@@ -229,9 +240,9 @@ pub fn configure_from_config(config_path: &Path) {
 }
 
 /// Feed an efficiency sample into the process-wide records.
-pub fn observe_efficiency_global(wall_watts: f64, current_ths: f64, rolling_5m_ths: Option<f64>) {
+pub fn observe_efficiency_global(sustained_15m_j_per_th: Option<f64>) {
     with_records(|r| {
-        r.observe_efficiency(wall_watts, current_ths, rolling_5m_ths);
+        r.observe_efficiency(sustained_15m_j_per_th);
     });
 }
 
@@ -240,13 +251,20 @@ pub fn record_share_global(difficulty: f64, is_block: bool) {
     with_records(|r| r.record_share(difficulty, is_block));
 }
 
+/// Consider the sustained 15-minute efficiency at `now` for Best Ever.
+pub fn observe_sustained_efficiency(now: std::time::Instant) {
+    observe_efficiency_global(super::hashrate_history::global_sustained_efficiency_15m(
+        now,
+    ));
+}
+
 /// Read the process-wide records.
 pub fn global_snapshot() -> RecordsSnapshot {
     with_records(|r| r.snapshot())
 }
 
-/// Sample current telemetry (with board snapshots), consider its
-/// efficiency for the best-ever record, and return the wall watts it used
+/// Sample current telemetry (with board snapshots) and return the wall
+/// watts it used
 /// (None when nothing is drawing power). Called periodically by the API
 /// server so records keep updating even when no browser is open.
 pub fn observe_current(
@@ -261,10 +279,6 @@ pub fn observe_current(
         .flat_map(|b| b.fans.iter().cloned())
         .collect();
     let (power, _) = super::feed::estimate_power(&telemetry, &fans);
-    let m5 = super::hashrate_history::global_windows(std::time::Instant::now())
-        .m5_hs
-        .map(|v| v / 1e12);
-    observe_efficiency_global(power.wall_watts, telemetry.hashrate as f64 / 1e12, m5);
     (power.wall_watts.is_finite() && power.wall_watts > 0.0).then_some(power.wall_watts)
 }
 
@@ -273,34 +287,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ignores_low_hashrate_zero_power_and_burst_transients() {
-        assert_eq!(steady_efficiency(0.0, 9.0, Some(9.0)), None);
-        assert_eq!(steady_efficiency(690.0, 0.2, Some(0.3)), None);
-        assert_eq!(steady_efficiency(690.0, 9.0, None), None);
-        assert_eq!(steady_efficiency(690.0, 9.0, Some(0.5)), None);
-        // Momentary nonce burst: instant hashrate far above the 5m average.
-        assert_eq!(steady_efficiency(690.0, 20.0, Some(9.0)), None);
-        // Hashrate collapse: instant far below the 5m average.
-        assert_eq!(steady_efficiency(690.0, 3.0, Some(9.0)), None);
-        assert_eq!(steady_efficiency(f64::NAN, 9.0, Some(9.0)), None);
-        assert_eq!(steady_efficiency(694.0, 9.1, Some(9.0)), Some(77.1));
-    }
-
-    #[test]
-    fn efficiency_record_only_updates_on_lower_valid_value() {
+    fn efficiency_record_needs_a_sustained_reading_and_only_updates_lower() {
         let mut r = Records::default();
-        assert!(!r.observe_efficiency(690.0, 0.1, Some(0.1)));
+        // No sustained 15-minute window yet.
+        assert!(!r.observe_efficiency(None));
+        assert!(!r.observe_efficiency(Some(f64::NAN)));
+        assert!(!r.observe_efficiency(Some(0.0)));
         assert_eq!(r.snapshot().best_efficiency_j_per_th, None);
-        assert!(r.observe_efficiency(760.0, 9.0, Some(9.0)));
+
+        assert!(r.observe_efficiency(Some(84.44)));
         assert_eq!(r.snapshot().best_efficiency_j_per_th, Some(84.4));
         // Worse (higher) value does not replace the record.
-        assert!(!r.observe_efficiency(800.0, 9.0, Some(9.0)));
+        assert!(!r.observe_efficiency(Some(88.9)));
         assert_eq!(r.snapshot().best_efficiency_j_per_th, Some(84.4));
-        // Transient burst does not replace the record.
-        assert!(!r.observe_efficiency(700.0, 30.0, Some(9.0)));
-        assert_eq!(r.snapshot().best_efficiency_j_per_th, Some(84.4));
-        // New lower valid value wins.
-        assert!(r.observe_efficiency(680.0, 9.0, Some(9.0)));
+        // New lower sustained value wins.
+        assert!(r.observe_efficiency(Some(75.55)));
         assert_eq!(r.snapshot().best_efficiency_j_per_th, Some(75.6));
     }
 
@@ -331,7 +332,7 @@ mod tests {
 
         let mut r = Records::default();
         r.set_path(path.clone());
-        r.observe_efficiency(680.0, 9.0, Some(9.0));
+        r.observe_efficiency(Some(75.55));
         r.record_share(5.0e6, false);
         r.record_share(10.0, true);
 
@@ -346,7 +347,7 @@ mod tests {
         // Unwritable location: no panic, values kept in memory.
         let mut ro = Records::default();
         ro.set_path(dir.join("missing-subdir").join(RECORDS_FILE_NAME));
-        assert!(ro.observe_efficiency(600.0, 9.0, Some(9.0)));
+        assert!(ro.observe_efficiency(Some(66.7)));
         assert_eq!(ro.snapshot().best_efficiency_j_per_th, Some(66.7));
 
         let _ = std::fs::remove_file(&path);

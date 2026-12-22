@@ -130,11 +130,12 @@ pub async fn serve(
                     _ = interval.tick() => {
                         let hs = rx.borrow().hashrate as f64;
                         let watts = super::records::observe_current(&rx, &sampler_registry);
-                        super::hashrate_history::record_global_with_power(
-                            std::time::Instant::now(),
-                            hs,
-                            watts,
-                        );
+                        let now = std::time::Instant::now();
+                        super::hashrate_history::record_global_with_power(now, hs, watts);
+                        super::feed::record_energy_sample(now, watts);
+                        // Consider Best Ever after recording, so the newest
+                        // sample is part of the sustained 15-minute window.
+                        super::records::observe_sustained_efficiency(now);
                     }
                 }
             }
@@ -221,6 +222,7 @@ pub(crate) fn build_router_with_state(state: SharedState) -> Router {
         .merge(SwaggerUi::new("/swagger-ui").url("/api/v0/openapi.json", api))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .layer(middleware::from_fn(csrf_guard))
+        .layer(middleware::from_fn(host_guard))
         .layer(middleware::from_fn(request_timeout))
         .layer(middleware::from_fn(security_headers))
         .layer(
@@ -228,6 +230,92 @@ pub(crate) fn build_router_with_state(state: SharedState) -> Router {
                 .make_span_with(DefaultMakeSpan::new().level(Level::TRACE))
                 .on_response(DefaultOnResponse::new().level(Level::TRACE)),
         )
+}
+
+/// Split a `Host` authority into its host part and optional port.
+///
+/// Returns `None` for malformed authorities (bad brackets, empty port,
+/// non-numeric port).
+fn split_host_port(authority: &str) -> Option<(&str, Option<&str>)> {
+    if let Some(rest) = authority.strip_prefix('[') {
+        // IPv6 literal: [addr] or [addr]:port
+        let (addr, after) = rest.split_once(']')?;
+        let port = match after {
+            "" => None,
+            _ => Some(after.strip_prefix(':')?),
+        };
+        if addr.is_empty() {
+            None
+        } else {
+            Some((addr, port))
+        }
+    } else {
+        match authority.rsplit_once(':') {
+            Some((host, port)) => Some((host, Some(port))),
+            None => Some((authority, None)),
+        }
+    }
+}
+
+/// Whether a `Host` header names this miner in a way DNS rebinding cannot
+/// forge: an IP literal, `localhost`, or a `.local` mDNS name, with an
+/// optional numeric port. A rebinding attack arrives with the attacker's
+/// own domain name in `Host`, which this rejects.
+fn host_allowed(authority: &str) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr};
+
+    let authority = authority.trim();
+    if authority.is_empty() || authority.len() > 255 {
+        return false;
+    }
+    let Some((host, port)) = split_host_port(authority) else {
+        return false;
+    };
+    if let Some(port) = port
+        && (port.is_empty()
+            || !port.bytes().all(|b| b.is_ascii_digit())
+            || port.parse::<u16>().is_err())
+    {
+        return false;
+    }
+
+    if authority.starts_with('[') {
+        return host.parse::<Ipv6Addr>().is_ok();
+    }
+    if host.parse::<Ipv4Addr>().is_ok() {
+        return true;
+    }
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" {
+        return true;
+    }
+    // mDNS name: one or more DNS labels ending in ".local".
+    let Some(labels) = lower.strip_suffix(".local") else {
+        return false;
+    };
+    !labels.is_empty()
+        && labels.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
+}
+
+/// Reject requests whose `Host` header is not an IP literal, `localhost`,
+/// or a `.local` name (DNS-rebinding protection). The LAN UI stays
+/// passwordless; a missing `Host` (HTTP/1.0 clients) is allowed.
+async fn host_guard(req: Request<Body>, next: Next) -> Response {
+    if let Some(host) = req.headers().get(header::HOST) {
+        let allowed = host.to_str().is_ok_and(host_allowed);
+        if !allowed {
+            return StatusCode::MISDIRECTED_REQUEST.into_response();
+        }
+    }
+    next.run(req).await
 }
 
 fn is_state_changing(method: &Method) -> bool {
@@ -1482,5 +1570,70 @@ mod tests {
         let (status, body) = get(fixtures.router.clone(), "/").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains(r#"<link rel="icon" type="image/svg+xml" href="/favicon.svg">"#));
+    }
+
+    #[test]
+    fn host_header_allows_ip_literals_localhost_and_local_names() {
+        for host in [
+            "127.0.0.1",
+            "127.0.0.1:7785",
+            "192.0.2.10:80",
+            "[::1]",
+            "[::1]:7785",
+            "[2001:db8::1]:7785",
+            "localhost",
+            "localhost:7785",
+            "LOCALHOST:7785",
+            "miner.local",
+            "antminer-s9.local:7785",
+            "a.b.local",
+        ] {
+            assert!(super::host_allowed(host), "{host} should be allowed");
+        }
+    }
+
+    #[test]
+    fn host_header_rejects_dns_names_and_malformed_authorities() {
+        for host in [
+            "",
+            "evil.example",
+            "evil.example:7785",
+            "miner",
+            "local",
+            ".local",
+            "-bad.local",
+            "bad-.local",
+            "bad_name.local",
+            "localhost.evil.example",
+            "127.0.0.1.evil.example",
+            "127.0.0.1:",
+            "127.0.0.1:99999",
+            "127.0.0.1:abc",
+            "[::1",
+            "[::1]x",
+            "[not-v6]",
+            "::1",
+            "user@127.0.0.1",
+        ] {
+            assert!(!super::host_allowed(host), "{host} should be rejected");
+        }
+    }
+
+    #[tokio::test]
+    async fn requests_with_foreign_host_header_are_rejected() {
+        let fixtures = build_test_router(MinerTelemetry::default(), vec![]);
+        for (host, expected) in [
+            ("127.0.0.1:7785", StatusCode::OK),
+            ("miner.local", StatusCode::OK),
+            ("evil.example:7785", StatusCode::MISDIRECTED_REQUEST),
+        ] {
+            let req = Request::builder()
+                .uri("/api/v0/health")
+                .header(header::HOST, host)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let resp = fixtures.router.clone().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), expected, "Host: {host}");
+        }
     }
 }
