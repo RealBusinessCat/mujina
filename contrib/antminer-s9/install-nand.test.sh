@@ -352,5 +352,68 @@ else
 	grep -q 'insufficient free space' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "nospace wrong err: $(cat "$E/err")"
 fi
 
+# 16. Weak NAND ECC (<4-bit) refused unless --allow-weak-ecc is passed
+E=$(setup_env weakecc)
+mkdir -p "$E/sys/mtd0"
+printf '1\n' > "$E/sys/mtd0/ecc_strength"
+printf '512\n' > "$E/sys/mtd0/ecc_step_size"
+if MUJINA_NAND_SYSFS_MTD="$E/sys" run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+	bad "1-bit ECC was accepted without --allow-weak-ecc"
+else
+	grep -q 'requires 4-bit on-die ECC' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "weakecc wrong err: $(cat "$E/err")"
+fi
+if MUJINA_NAND_SYSFS_MTD="$E/sys" run_inst "$E" --skip-backup --allow-weak-ecc --yes >"$E/out" 2>"$E/err"; then
+	ok
+else
+	bad "--allow-weak-ecc failed: $(cat "$E/err")"
+fi
+
+# 17. 4-bit on-die ECC passes and BBT tail blocks are preserved on rootfs (mtd4)
+E=$(setup_env bbt)
+for m in mtd0 mtd1 mtd2 mtd3 mtd4; do
+	mkdir -p "$E/sys/$m"
+	printf '4\n' > "$E/sys/$m/ecc_strength"
+	printf '512\n' > "$E/sys/$m/ecc_step_size"
+	printf '0\n' > "$E/sys/$m/ecc_failures"
+	printf '0\n' > "$E/sys/$m/bbt_blocks"
+done
+printf '4\n' > "$E/sys/mtd4/bbt_blocks"
+if MUJINA_NAND_SYSFS_MTD="$E/sys" run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+	grep -q 'NAND ECC verified: 4-bit / 512 B' "$E/out" && ok || bad "missing ECC verified log"
+	# mtd4 in mock proc/mtd is 0x01000000 / 0x00020000 = 128 blocks; minus 4 BBT = 124
+	grep -q "flash_erase -q $E/dev/mtd4 0 124$" "$E/mock.log" && ok || bad "mtd4 BBT tail not preserved: $(cat "$E/mock.log")"
+	grep -q "flash_erase -q $E/dev/mtd0 0 0$" "$E/mock.log" && ok || bad "mtd0 should erase 0 0"
+else
+	bad "4-bit ECC + BBT run failed: $(cat "$E/err")"
+fi
+
+# 18. Post-write ECC failure delta aborts cleanly
+E=$(setup_env eccfail)
+mkdir -p "$E/sys/mtd0"
+printf '4\n' > "$E/sys/mtd0/ecc_strength"
+printf '512\n' > "$E/sys/mtd0/ecc_step_size"
+printf '0\n' > "$E/sys/mtd0/ecc_failures"
+mkdir -p "$E/eccbin"
+cat > "$E/eccbin/nanddump" <<EOF
+#!/bin/sh
+set -eu
+printf '1\n' > "$E/sys/mtd0/ecc_failures"
+exec "$T/bin/nanddump" "\$@"
+EOF
+chmod +x "$E/eccbin/nanddump"
+if PATH="$E/eccbin:$T/bin:$PATH" \
+	MOCK_LOG="$E/mock.log" \
+	MUJINA_NAND_PROC_MTD="$E/proc/mtd" \
+	MUJINA_NAND_PROC_CMDLINE="$E/proc/cmdline" \
+	MUJINA_NAND_PROC_MOUNTS="$E/proc/mounts" \
+	MUJINA_NAND_DT_COMPAT="$E/proc/compatible" \
+	MUJINA_NAND_DEV_DIR="$E/dev" \
+	MUJINA_NAND_SYSFS_MTD="$E/sys" \
+	sh "$INST" --payload-dir "$E/boot/nand" --boot-dir "$E/boot" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+	bad "post-write ECC failure delta accepted"
+else
+	grep -q 'POST-WRITE ECC FAILURE' "$E/err" && ok || bad "eccfail wrong err: $(cat "$E/err")"
+fi
+
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

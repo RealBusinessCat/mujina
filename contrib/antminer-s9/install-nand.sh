@@ -33,6 +33,7 @@ PROC_CMDLINE=${MUJINA_NAND_PROC_CMDLINE:-/proc/cmdline}
 PROC_MOUNTS=${MUJINA_NAND_PROC_MOUNTS:-/proc/mounts}
 DT_COMPAT=${MUJINA_NAND_DT_COMPAT:-/proc/device-tree/compatible}
 DEV_DIR=${MUJINA_NAND_DEV_DIR:-/dev}
+SYSFS_MTD_DIR=${MUJINA_NAND_SYSFS_MTD:-/sys/class/mtd}
 
 # Defaults.
 PAYLOAD_DIR=/boot/nand
@@ -44,6 +45,7 @@ DRY_RUN=0
 ASSUME_YES=0
 SKIP_BACKUP=0
 NO_VERIFY=0
+ALLOW_WEAK_ECC=0
 
 # Default Mujina S9 NAND partition-to-payload mapping (matching the OpenWrt
 # Antminer S9 build recipe payloads). Override with --map <file> if your
@@ -90,6 +92,7 @@ Options:
                         (default: <boot-dir>/nand-backup-<YYYYMMDD-HHMMSS>).
   --skip-backup         Skip pre-flash nanddump backup (not recommended).
   --no-verify           Skip post-write nanddump readback verification.
+  --allow-weak-ecc      Allow flashing even if kernel reports <4-bit NAND ECC.
   --dry-run             Run all checks and print the exact flash plan
                         without writing backups or modifying NAND.
   --yes                 Skip the interactive 'YES' confirmation prompt.
@@ -206,6 +209,8 @@ parse_args() {
 				SKIP_BACKUP=1; shift ;;
 			--no-verify)
 				NO_VERIFY=1; shift ;;
+			--allow-weak-ecc)
+				ALLOW_WEAK_ECC=1; shift ;;
 			--dry-run)
 				DRY_RUN=1; shift ;;
 			--yes)
@@ -561,21 +566,74 @@ backup_nand() {
 	info "backup complete; manifest written to $BACKUP_DIR/SHA256SUMS"
 }
 
+# Read an integer sysfs attribute, printing empty string if unavailable.
+read_sysfs_uint() {
+	if [ -r "$1" ]; then
+		val=$(tr -d '[:space:]' < "$1" 2>/dev/null || true)
+		case "$val" in
+			''|*[!0-9]*) ;;
+			*) printf '%s\n' "$val" ;;
+		esac
+	fi
+}
+
+# Verify kernel NAND ECC strength (Antminer S9 Micron NAND requires 4-bit/512B
+# on-die ECC so BootROM, U-Boot SPL, U-Boot, and Linux all agree on OOB layout).
+check_nand_ecc() {
+	ecc_logged=0
+	while IFS="$(printf '\t')" read -r mtd_dev part_name part_size erase_size fname payload_path payload_size expected_sha; do
+		ecc_str=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_strength")
+		[ -n "$ecc_str" ] || continue
+		ecc_step=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_step_size")
+		if [ "$ecc_str" -lt 4 ] && [ "$ALLOW_WEAK_ECC" -eq 0 ]; then
+			die "kernel reports ${ecc_str}-bit NAND ECC on $mtd_dev ($part_name); Antminer S9 requires 4-bit on-die ECC (enable nand-ecc-mode = \"on-die\" in DTB, or pass --allow-weak-ecc to override)"
+		fi
+		if [ "$ecc_logged" -eq 0 ]; then
+			if [ -n "$ecc_step" ]; then
+				info "NAND ECC verified: ${ecc_str}-bit / ${ecc_step} B"
+			else
+				info "NAND ECC verified: ${ecc_str}-bit"
+			fi
+			ecc_logged=1
+		fi
+	done < "$TMPDIR_WORK/plan.tsv"
+}
+
 # Step 6: Erase, flash, and optionally verify each partition.
 flash_nand() {
 	while IFS="$(printf '\t')" read -r mtd_dev part_name part_size erase_size fname payload_path payload_size expected_sha; do
 		dev_path="$DEV_DIR/$mtd_dev"
-		info "erasing $dev_path ($part_name) ..."
-		flash_erase -q "$dev_path" 0 0 || die "flash_erase failed on $dev_path ($part_name)"
+		bbt_blocks=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/bbt_blocks")
+		erase_count=0
+		if [ -n "$bbt_blocks" ] && [ "$bbt_blocks" -gt 0 ] && [ "$erase_size" -gt 0 ]; then
+			total_blocks=$((part_size / erase_size))
+			usable_blocks=$((total_blocks - bbt_blocks))
+			[ "$usable_blocks" -gt 0 ] || die "no usable eraseblocks left on $dev_path ($part_name) after reserving $bbt_blocks BBT blocks"
+			usable_bytes=$((usable_blocks * erase_size))
+			if [ "$payload_size" -gt "$usable_bytes" ]; then
+				die "payload $fname ($payload_size bytes) exceeds usable size of $dev_path ($usable_bytes bytes after $bbt_blocks BBT blocks)"
+			fi
+			erase_count=$usable_blocks
+			info "erasing $dev_path ($part_name): $erase_count blocks (preserving $bbt_blocks BBT tail blocks) ..."
+		else
+			info "erasing $dev_path ($part_name) ..."
+		fi
+		flash_erase -q "$dev_path" 0 "$erase_count" || die "flash_erase failed on $dev_path ($part_name)"
 
 		info "writing $fname ($payload_size bytes) -> $dev_path ($part_name) ..."
 		nandwrite -p -q "$dev_path" "$payload_path" || die "nandwrite failed on $dev_path ($part_name)"
 
 		if [ "$NO_VERIFY" -eq 0 ]; then
 			info "verifying readback of $dev_path ($part_name) ..."
+			ecc_fail_before=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_failures")
 			verify_bin="$TMPDIR_WORK/verify-${mtd_dev}.bin"
 			nanddump -l "$payload_size" -f "$verify_bin" "$dev_path" \
 				|| die "nanddump readback failed on $dev_path ($part_name)"
+			ecc_fail_after=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_failures")
+			if [ -n "$ecc_fail_before" ] && [ -n "$ecc_fail_after" ] && [ "$ecc_fail_after" -gt "$ecc_fail_before" ]; then
+				rm -f "$verify_bin"
+				die "POST-WRITE ECC FAILURE on $dev_path ($part_name): ecc_failures increased from $ecc_fail_before to $ecc_fail_after"
+			fi
 			actual_sha=$(head -c "$payload_size" "$verify_bin" | sha256sum | awk '{print tolower($1)}')
 			rm -f "$verify_bin"
 			if [ "$actual_sha" != "$expected_sha" ]; then
@@ -593,6 +651,7 @@ main() {
 	check_required_tools
 	parse_proc_mtd
 	build_and_verify_plan
+	check_nand_ecc
 	print_plan
 
 	if [ "$DRY_RUN" -eq 1 ]; then
