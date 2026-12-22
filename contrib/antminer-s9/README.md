@@ -9,6 +9,8 @@
 | `install-nand.sh` | Permanent microSD-to-NAND installer (run on the miner while booted from microSD). |
 | `install-nand.test.sh` | Off-rig mock test suite for `install-nand.sh`: `sh contrib/antminer-s9/install-nand.test.sh`. |
 | `u-boot/` | U-Boot v2026.04 patch, Kconfig fragment and notes for the microSD + NAND boot loader (`boot.bin`, `u-boot.img`). |
+| `openwrt-files/etc/init.d/sysntpd` | OpenWrt `sysntpd` init script for the S9 rootfs overlay, installed as `/etc/init.d/sysntpd`. It only runs `ntpd` inside a `ujail` sandbox when the kernel has PID namespaces, so `ntpd` still starts (and the clock syncs) on kernels built without namespace support. |
+| `sysntpd.test.sh` | Off-target tests for the `sysntpd` overlay: `sh contrib/antminer-s9/sysntpd.test.sh`. |
 | `tools/zynq-spl-nand-emu.py` | Off-rig emulator that runs `boot.bin` + `u-boot.img` through a NAND boot to the kernel entry. |
 
 See [docs/antminer-s9.md](../../docs/antminer-s9.md) for installation,
