@@ -17,6 +17,15 @@ pub struct MinerTelemetry {
     /// Aggregate hashrate in hashes per second.
     pub hashrate: u64,
     pub shares_submitted: u64,
+    /// Shares accepted by the pool.
+    #[serde(default)]
+    pub shares_accepted: u64,
+    /// Shares rejected by the pool (including stale shares).
+    #[serde(default)]
+    pub shares_rejected: u64,
+    /// Shares rejected by the pool as stale or for an unknown job.
+    #[serde(default)]
+    pub shares_stale: u64,
     pub paused: bool,
     pub boards: Vec<BoardTelemetry>,
     pub sources: Vec<SourceTelemetry>,
@@ -41,6 +50,26 @@ pub struct BoardTelemetry {
     /// Optional autotuner status snapshot (populated on boards with an active autotuner).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub autotuner: Option<AutotunerStatus>,
+    /// Fan control mode and duty cycle on boards with controllable fans.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fan_control: Option<FanControlStatus>,
+}
+
+/// Fan control mode and current duty cycle.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema, PartialEq)]
+pub struct FanControlStatus {
+    /// "auto" (closed-loop thermal control) or "manual" (fixed duty).
+    pub mode: String,
+    /// Manual target duty in percent; null in automatic mode.
+    pub manual_percent: Option<u8>,
+    /// Duty cycle currently applied to the fans, in percent.
+    pub pwm_percent: u8,
+    /// True while a safety override (fault or over-temperature) forces the fans to full speed.
+    pub safety_override: bool,
+    /// Lowest manual duty accepted, in percent.
+    pub min_manual_percent: u8,
+    /// Highest manual duty accepted, in percent.
+    pub max_manual_percent: u8,
 }
 
 /// Board-level autotuner status exposed on board telemetry.

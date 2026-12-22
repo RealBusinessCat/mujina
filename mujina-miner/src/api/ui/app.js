@@ -5,6 +5,8 @@
   let paused = false;
   let formInitialized = false;
   let timerId = null;
+  let fanFormDirty = false;
+  let fanSelectedMode = null;
 
   const el = (id) => document.getElementById(id);
 
@@ -117,7 +119,7 @@
 
     for (const fan of fans) {
       const card = document.createElement("div");
-      card.className = "fan-card";
+      card.className = "fan-card" + (fan.rpm === 0 ? " fan-stalled" : "");
 
       const title = document.createElement("span");
       title.className = "muted small";
@@ -125,7 +127,7 @@
 
       const val = document.createElement("span");
       val.className = "mono";
-      const rpm = fan.rpm == null ? "—" : fan.rpm + " RPM";
+      const rpm = fan.rpm == null ? "—" : fan.rpm === 0 ? "0 RPM (stopped)" : fan.rpm + " RPM";
       const pct = fan.percent == null ? "—" : fan.percent + "% PWM";
       val.textContent = rpm + " (" + pct + ")";
 
@@ -249,6 +251,16 @@
 
     renderChains(feed.chains || []);
     renderFans(feed.fans || []);
+    renderFanControl(feed.fan_control);
+
+    const fmtWindow = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(2) : "—");
+    el("stat-hashrate-windows").textContent =
+      fmtWindow(feed.hashrate_5m_ths) +
+      " / " +
+      fmtWindow(feed.hashrate_1h_ths) +
+      " / " +
+      fmtWindow(feed.hashrate_24h_ths) +
+      " TH/s";
     renderChipGrids(feed.chains || []);
 
     if (feed.config) {
@@ -281,6 +293,122 @@
       el("state-reason").textContent = "Unable to reach miner API";
     }
   }
+
+  function setFanButtons(mode) {
+    el("fan-mode-auto").classList.toggle("active", mode === "auto");
+    el("fan-mode-manual").classList.toggle("active", mode === "manual");
+    const manual = mode === "manual";
+    el("fan-manual-range").disabled = !manual;
+    el("fan-manual-percent").disabled = !manual;
+  }
+
+  function renderFanControl(fc) {
+    const label = el("fan-mode-label");
+    if (!fc) {
+      label.textContent = "not reported";
+      return;
+    }
+    const pwm = typeof fc.pwm_percent === "number" ? fc.pwm_percent + "% PWM" : "—";
+    let text =
+      fc.mode === "manual"
+        ? "Manual " + (fc.manual_percent == null ? "—" : fc.manual_percent + "%")
+        : "Auto";
+    text += " (now " + pwm + ")";
+    if (fc.safety_override) text += " — safety override: fans forced to 100%";
+    label.textContent = text;
+
+    if (typeof fc.min_manual_percent === "number") {
+      el("fan-manual-range").min = String(fc.min_manual_percent);
+      el("fan-manual-percent").min = String(fc.min_manual_percent);
+    }
+    if (typeof fc.max_manual_percent === "number") {
+      el("fan-manual-range").max = String(fc.max_manual_percent);
+      el("fan-manual-percent").max = String(fc.max_manual_percent);
+    }
+
+    // Keep the controls in sync with the miner unless the user is editing.
+    if (!fanFormDirty) {
+      fanSelectedMode = fc.mode === "manual" ? "manual" : "auto";
+      const pct =
+        fc.manual_percent != null
+          ? fc.manual_percent
+          : typeof fc.pwm_percent === "number"
+            ? fc.pwm_percent
+            : 70;
+      el("fan-manual-range").value = String(pct);
+      el("fan-manual-percent").value = String(pct);
+    }
+    setFanButtons(fanSelectedMode || fc.mode);
+  }
+
+  function setFanStatus(msg, ok) {
+    const node = el("fan-control-status");
+    node.textContent = msg;
+    node.className = "action-status " + (ok ? "status-ok" : "status-err");
+  }
+
+  el("fan-mode-auto").addEventListener("click", () => {
+    fanSelectedMode = "auto";
+    fanFormDirty = true;
+    setFanButtons("auto");
+  });
+  el("fan-mode-manual").addEventListener("click", () => {
+    fanSelectedMode = "manual";
+    fanFormDirty = true;
+    setFanButtons("manual");
+  });
+  el("fan-manual-range").addEventListener("input", () => {
+    fanFormDirty = true;
+    fanSelectedMode = "manual";
+    setFanButtons("manual");
+    el("fan-manual-percent").value = el("fan-manual-range").value;
+  });
+  el("fan-manual-percent").addEventListener("input", () => {
+    fanFormDirty = true;
+    fanSelectedMode = "manual";
+    setFanButtons("manual");
+    el("fan-manual-range").value = el("fan-manual-percent").value;
+  });
+
+  el("fan-apply-btn").addEventListener("click", async () => {
+    const mode = fanSelectedMode || "auto";
+    const payload = { mode: mode };
+    if (mode === "manual") {
+      const pct = Number(el("fan-manual-percent").value);
+      const min = Number(el("fan-manual-percent").min || 50);
+      const max = Number(el("fan-manual-percent").max || 100);
+      if (!Number.isInteger(pct) || pct < min || pct > max) {
+        setFanStatus("Enter a whole fan speed between " + min + "% and " + max + "%.", false);
+        return;
+      }
+      payload.percent = pct;
+    }
+    const btn = el("fan-apply-btn");
+    btn.disabled = true;
+    setFanStatus("Applying...", true);
+    try {
+      const resp = await fetch("/api/v1/fan", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Mujina-Action": "1",
+        },
+        body: JSON.stringify(payload),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        setFanStatus(body.error || "Failed to change fan mode (HTTP " + resp.status + ")", false);
+      } else {
+        setFanStatus(body.message || "Fan mode updated.", true);
+        fanFormDirty = false;
+        refresh();
+      }
+    } catch (_err) {
+      setFanStatus("Network error while changing fan mode.", false);
+    } finally {
+      btn.disabled = false;
+    }
+  });
 
   function setActionStatus(msg, ok) {
     const node = el("action-status");

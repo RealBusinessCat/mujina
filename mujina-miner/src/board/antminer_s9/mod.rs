@@ -78,8 +78,10 @@ use tokio::sync::watch;
 use tracing::{debug, error, info, warn};
 
 use super::{BackplaneConnector, BoardInfo, VirtualBoardDescriptor};
+use crate::api::fan_control::{self, FanModeRequest};
 use crate::api_client::types::{
-    BoardTelemetry, ChainChipsTelemetry, ChipTelemetry, Fan, PowerMeasurement, TemperatureSensor,
+    BoardTelemetry, ChainChipsTelemetry, ChipTelemetry, Fan, FanControlStatus, PowerMeasurement,
+    TemperatureSensor,
 };
 use crate::asic::bm1387::work::{MidstateCount, WorkFrame, work_time_ticks};
 use crate::asic::bm1387::{
@@ -1534,6 +1536,14 @@ struct S9Board {
     active_fan_channels: [bool; fan::FAN_RPS_COUNT],
     /// Two-stage chain-then-chip autotuner state machine.
     autotuner: Autotuner,
+    /// Closed-loop target used when switching back to automatic fan control.
+    auto_target_c: f32,
+    /// Sequence number of the last live fan mode request applied.
+    fan_request_seq: u64,
+    /// True while manual mode is overridden to 100 % by over-temperature.
+    manual_safety_override: bool,
+    /// Fixed duty requested in manual mode.
+    manual_percent: Option<u8>,
 }
 
 impl S9Board {
@@ -1624,6 +1634,17 @@ impl S9Board {
             fault: Arc::new(AtomicBool::new(false)),
             fan: Arc::new(Mutex::new(fan)),
             fan_loop,
+            auto_target_c: match config.fan {
+                FanMode::Auto { target_c } => target_c,
+                FanMode::Fixed(_) => thermal::DEFAULT_TARGET_C,
+            },
+            // Ignore requests made before this board came up.
+            fan_request_seq: fan_control::latest_seq(),
+            manual_safety_override: false,
+            manual_percent: match config.fan {
+                FanMode::Fixed(pwm) => Some(pwm),
+                FanMode::Auto { .. } => None,
+            },
             min_fans: config.min_fans,
             low_fan_ticks: 0,
             active_fan_channels: initial_fan_rpm.map(|r| r > 0),
@@ -1866,8 +1887,55 @@ impl S9Board {
             self.low_fan_ticks = 0;
         }
 
-        let target = if self.fault.load(Ordering::SeqCst) {
+        if let Some(request) = fan_control::take_new(&mut self.fan_request_seq) {
+            match request {
+                FanModeRequest::Auto => {
+                    if self.fan_loop.is_none() {
+                        self.fan_loop = Some(FanController::new(
+                            FanCurve::new(self.auto_target_c, MIN_FAN_SPEED),
+                            fan.pwm(),
+                        ));
+                    }
+                    self.manual_percent = None;
+                    self.manual_safety_override = false;
+                    info!("Fan control switched to automatic (closed loop).");
+                }
+                FanModeRequest::Manual(percent) => {
+                    self.fan_loop = None;
+                    self.manual_percent = Some(percent);
+                    self.manual_safety_override = false;
+                    info!(percent, "Fan control switched to manual fixed duty.");
+                }
+            }
+        }
+
+        let faulted = self.fault.load(Ordering::SeqCst);
+        let target = if faulted {
             Some(100)
+        } else if let Some(manual) = self.manual_percent {
+            // Safety: manual mode never keeps the fans slow when a board
+            // runs well above the closed-loop target; release with 2 C of
+            // hysteresis. The per-chain thermal cutoff stays active.
+            let margin =
+                thermal::FanCurve::new(self.auto_target_c, MIN_FAN_SPEED).full_speed_margin_c;
+            if let Some(t) = hottest {
+                if t >= self.auto_target_c + margin {
+                    if !self.manual_safety_override {
+                        warn!(
+                            hottest_c = t,
+                            manual, "Manual fan speed overridden: board too hot, fans to 100 %."
+                        );
+                    }
+                    self.manual_safety_override = true;
+                } else if t < self.auto_target_c + margin - 2.0 {
+                    self.manual_safety_override = false;
+                }
+            }
+            Some(if self.manual_safety_override {
+                100
+            } else {
+                manual
+            })
         } else {
             self.fan_loop.as_mut().map(|l| l.update(hottest, dt_secs))
         };
@@ -1938,9 +2006,18 @@ impl S9Board {
         }
 
         let automatic = self.fan_loop.is_some() && !self.fault.load(Ordering::SeqCst);
-        let fans = rpm
+        // Remember every tach channel that has reported a spinning fan, so a
+        // fan that later stalls is still reported (at 0 RPM) while headers
+        // with nothing plugged in stay hidden.
+        for (i, &r) in rpm.iter().enumerate() {
+            if r > 0 {
+                self.active_fan_channels[i] = true;
+            }
+        }
+        let fans: Vec<Fan> = rpm
             .iter()
             .enumerate()
+            .filter(|&(i, _)| self.active_fan_channels[i])
             .map(|(i, &rpm)| Fan {
                 name: format!("fan{i}"),
                 rpm: Some(rpm),
@@ -2000,6 +2077,19 @@ impl S9Board {
             powers,
             chip_telemetry,
             autotuner: Some(self.autotuner.status()),
+            fan_control: Some(FanControlStatus {
+                mode: if self.manual_percent.is_some() {
+                    "manual".into()
+                } else {
+                    "auto".into()
+                },
+                manual_percent: self.manual_percent,
+                pwm_percent: pwm,
+                safety_override: faulted
+                    || (self.manual_percent.is_some() && self.manual_safety_override),
+                min_manual_percent: fan_control::MIN_MANUAL_PERCENT,
+                max_manual_percent: fan_control::MAX_MANUAL_PERCENT,
+            }),
             ..base.clone()
         }
     }

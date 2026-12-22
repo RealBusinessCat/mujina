@@ -541,3 +541,156 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
 
     Ok(())
 }
+
+/// Request body for POST /api/v1/fan.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FanModeUpdateRequest {
+    /// "auto" or "manual".
+    pub mode: String,
+    /// Manual duty in percent (required for "manual", rejected for "auto").
+    #[serde(default)]
+    pub percent: Option<u8>,
+}
+
+/// Response body for POST /api/v1/fan.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct FanModeUpdateResponse {
+    pub applied: bool,
+    pub mode: String,
+    pub percent: Option<u8>,
+    pub clamped: bool,
+    pub message: String,
+}
+
+/// Lowest manual duty the UI may request, in percent.
+pub const MIN_REQUESTED_MANUAL_PERCENT: u8 = 10;
+
+/// Validate a fan mode request.
+///
+/// Manual duties from MIN_REQUESTED_MANUAL_PERCENT to 100 are accepted;
+/// values below the firmware floor are raised to that floor (safely
+/// clamped) rather than applied as-is.
+pub fn validate_fan_mode(
+    req: &FanModeUpdateRequest,
+) -> Result<(super::fan_control::FanModeRequest, bool), String> {
+    use super::fan_control::{FanModeRequest, MAX_MANUAL_PERCENT, MIN_MANUAL_PERCENT};
+    match req.mode.trim().to_ascii_lowercase().as_str() {
+        "auto" => {
+            if req.percent.is_some() {
+                return Err("percent is only allowed with mode \"manual\"".to_string());
+            }
+            Ok((FanModeRequest::Auto, false))
+        }
+        "manual" => {
+            let Some(p) = req.percent else {
+                return Err("manual mode requires percent".to_string());
+            };
+            if !(MIN_REQUESTED_MANUAL_PERCENT..=MAX_MANUAL_PERCENT).contains(&p) {
+                return Err(format!(
+                    "percent must be between {MIN_REQUESTED_MANUAL_PERCENT} and {MAX_MANUAL_PERCENT}"
+                ));
+            }
+            let applied = p.max(MIN_MANUAL_PERCENT);
+            Ok((FanModeRequest::Manual(applied), applied != p))
+        }
+        _ => Err("mode must be \"auto\" or \"manual\"".to_string()),
+    }
+}
+
+/// POST /api/v1/fan: switch live fan control between automatic and manual.
+///
+/// The change applies on the board's next monitor tick and lasts until the
+/// next change or a restart. Safety protections (thermal cutoff, fan
+/// failure, and the over-temperature override in manual mode) stay active.
+pub(crate) async fn post_fan(
+    State(_state): State<SharedState>,
+    headers: HeaderMap,
+    Json(req): Json<FanModeUpdateRequest>,
+) -> Response {
+    use super::fan_control::{self, FanModeRequest};
+
+    if !has_same_origin_header(&headers) {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Same-origin Origin or Referer header required",
+        );
+    }
+
+    let (request, clamped) = match validate_fan_mode(&req) {
+        Ok(v) => v,
+        Err(msg) => return error_response(StatusCode::BAD_REQUEST, msg),
+    };
+
+    fan_control::request(request);
+
+    let (mode, percent, message) = match request {
+        FanModeRequest::Auto => (
+            "auto",
+            None,
+            "Fan control set to automatic (closed-loop thermal control).".to_string(),
+        ),
+        FanModeRequest::Manual(p) => (
+            "manual",
+            Some(p),
+            if clamped {
+                format!(
+                    "Manual fan speed raised to the safe minimum of {p}% (applies within a few seconds)."
+                )
+            } else {
+                format!("Manual fan speed set to {p}% (applies within a few seconds).")
+            },
+        ),
+    };
+    info!(mode, percent = ?percent, "Fan mode changed via web UI.");
+
+    (
+        StatusCode::OK,
+        Json(FanModeUpdateResponse {
+            applied: true,
+            mode: mode.to_string(),
+            percent,
+            clamped,
+            message,
+        }),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod fan_tests {
+    use super::*;
+
+    fn req(mode: &str, percent: Option<u8>) -> FanModeUpdateRequest {
+        FanModeUpdateRequest {
+            mode: mode.into(),
+            percent,
+        }
+    }
+
+    #[test]
+    fn fan_mode_validation() {
+        use crate::api::fan_control::FanModeRequest;
+        assert_eq!(
+            validate_fan_mode(&req("auto", None)).unwrap(),
+            (FanModeRequest::Auto, false)
+        );
+        assert_eq!(
+            validate_fan_mode(&req(" Manual ", Some(75))).unwrap(),
+            (FanModeRequest::Manual(75), false)
+        );
+        assert_eq!(
+            validate_fan_mode(&req("manual", Some(20))).unwrap(),
+            (FanModeRequest::Manual(50), true)
+        );
+        assert_eq!(
+            validate_fan_mode(&req("manual", Some(100))).unwrap(),
+            (FanModeRequest::Manual(100), false)
+        );
+        assert!(validate_fan_mode(&req("manual", Some(9))).is_err());
+        assert!(validate_fan_mode(&req("manual", Some(101))).is_err());
+        assert!(validate_fan_mode(&req("manual", None)).is_err());
+        assert!(validate_fan_mode(&req("auto", Some(50))).is_err());
+        assert!(validate_fan_mode(&req("turbo", None)).is_err());
+    }
+}

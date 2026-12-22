@@ -504,6 +504,7 @@ impl StratumV1Client {
                         .send(ClientEvent::ShareRejected {
                             job_id,
                             reason: "Pool returned false".to_string(),
+                            code: None,
                         })
                         .await
                         .map_err(|_| StratumError::Disconnected)?;
@@ -515,6 +516,10 @@ impl StratumV1Client {
             } => {
                 // Pool rejected with error message
                 // Error format: [error_code, "error message", null]
+                let code = error
+                    .as_array()
+                    .and_then(|arr| arr.first())
+                    .and_then(|v| v.as_i64());
                 let reason = if let Some(arr) = error.as_array() {
                     arr.get(1)
                         .and_then(|v| v.as_str())
@@ -528,6 +533,7 @@ impl StratumV1Client {
                     .send(ClientEvent::ShareRejected {
                         job_id,
                         reason: reason.clone(),
+                        code,
                     })
                     .await
                     .map_err(|_| StratumError::Disconnected)?;
@@ -1349,7 +1355,7 @@ mod tests {
         // Verify ShareRejected event was emitted with reason
         let event = event_rx.try_recv().expect("Expected ShareRejected event");
         match event {
-            ClientEvent::ShareRejected { job_id, reason } => {
+            ClientEvent::ShareRejected { job_id, reason, .. } => {
                 assert_eq!(job_id, "job456");
                 assert_eq!(reason, "Low difficulty share");
             }
@@ -1393,7 +1399,7 @@ mod tests {
         // Verify ShareRejected event was emitted
         let event = event_rx.try_recv().expect("Expected ShareRejected event");
         match event {
-            ClientEvent::ShareRejected { job_id, reason } => {
+            ClientEvent::ShareRejected { job_id, reason, .. } => {
                 assert_eq!(job_id, "job789");
                 assert_eq!(reason, "Pool returned false");
             }

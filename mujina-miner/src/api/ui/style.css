@@ -409,3 +409,54 @@ tbody tr:last-child td {
     grid-template-columns: repeat(9, minmax(14px, 1fr));
   }
 }
+
+.stat-windows {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 13px;
+}
+
+.fan-card.fan-stalled {
+  border-color: var(--red);
+}
+
+.fan-card.fan-stalled .mono {
+  color: var(--red);
+}
+
+.fan-control {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.fan-mode-toggle {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.btn-small {
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+.btn.active {
+  border-color: var(--blue);
+  background: var(--blue-bg);
+}
+
+.fan-manual-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.fan-manual-field input[type="number"] {
+  width: 64px;
+}

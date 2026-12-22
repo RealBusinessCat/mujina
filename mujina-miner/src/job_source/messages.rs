@@ -133,6 +133,9 @@ pub enum SourceEvent {
     /// tip changes (new prevhash) or pool signals clean_jobs.
     ReplaceJob(JobTemplate),
 
+    /// The pool answered a submitted share.
+    ShareResult(ShareResult),
+
     /// Clear all jobs (no replacement).
     ///
     /// All current work is invalid, but source has no new job available yet.
@@ -152,4 +155,74 @@ pub enum SourceCommand {
 
     /// Update the source with expected hashrate (an estimate, not a measurement).
     UpdateHashRate(HashRate),
+}
+
+/// Pool verdict on a submitted share.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShareResult {
+    /// The pool accepted the share.
+    Accepted,
+    /// The pool rejected the share (not stale).
+    Rejected,
+    /// The pool rejected the share as stale or for an unknown/old job.
+    Stale,
+}
+
+/// Classify a Stratum v1 mining.submit rejection.
+///
+/// Stratum error code 21 is "Job not found". Pools also report stale work
+/// with messages such as "stale", "job not found", "invalid job id" or
+/// "job expired". A stale share counts as stale; callers also count it as
+/// rejected.
+pub fn classify_rejection(code: Option<i64>, reason: &str) -> ShareResult {
+    let r = reason.to_ascii_lowercase();
+    let stale = code == Some(21)
+        || r.contains("stale")
+        || r.contains("job not found")
+        || r.contains("invalid job")
+        || r.contains("unknown job")
+        || r.contains("job expired");
+    if stale {
+        ShareResult::Stale
+    } else {
+        ShareResult::Rejected
+    }
+}
+
+#[cfg(test)]
+mod share_result_tests {
+    use super::*;
+
+    #[test]
+    fn classifies_stale_rejections() {
+        assert_eq!(classify_rejection(Some(21), "whatever"), ShareResult::Stale);
+        assert_eq!(
+            classify_rejection(None, "Job not found"),
+            ShareResult::Stale
+        );
+        assert_eq!(
+            classify_rejection(Some(20), "Stale share"),
+            ShareResult::Stale
+        );
+        assert_eq!(
+            classify_rejection(None, "invalid job id"),
+            ShareResult::Stale
+        );
+    }
+
+    #[test]
+    fn classifies_other_rejections() {
+        assert_eq!(
+            classify_rejection(Some(23), "Low difficulty share"),
+            ShareResult::Rejected
+        );
+        assert_eq!(
+            classify_rejection(Some(22), "Duplicate share"),
+            ShareResult::Rejected
+        );
+        assert_eq!(
+            classify_rejection(None, "Pool returned false"),
+            ShareResult::Rejected
+        );
+    }
 }

@@ -60,6 +60,8 @@ pub enum ClientEvent {
         job_id: String,
         /// Rejection reason from pool
         reason: String,
+        /// Stratum error code, when the pool sent one
+        code: Option<i64>,
     },
 
     /// Disconnected from pool

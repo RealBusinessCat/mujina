@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{control::read_env_config_summary, server::SharedState};
 use crate::api_client::types::{
-    AutotunerStatus, BoardTelemetry, ChainChipsTelemetry, Fan, MinerTelemetry,
+    AutotunerStatus, BoardTelemetry, ChainChipsTelemetry, Fan, FanControlStatus, MinerTelemetry,
 };
 
 /// Current schema version for `GET /api/v1/feed`.
@@ -101,10 +101,17 @@ pub struct LiveFeed {
     pub paused: bool,
     pub hashrate_hs: u64,
     pub hashrate_ths: f64,
+    /// Rolling 5 min / 1 h / 24 h hashrate averages (TH/s), null before the
+    /// first sample in that window.
+    pub hashrate_5m_ths: Option<f64>,
+    pub hashrate_1h_ths: Option<f64>,
+    pub hashrate_24h_ths: Option<f64>,
     pub power: PowerSummary,
     pub pool: PoolSummary,
     pub autotuner: Option<AutotunerStatus>,
     pub fans: Vec<Fan>,
+    /// Fan control mode (auto/manual) and applied duty, if the board reports it.
+    pub fan_control: Option<FanControlStatus>,
     pub chains: Vec<ChainFeed>,
     pub config: ConfigSummary,
 }
@@ -223,6 +230,9 @@ pub fn build_live_feed(
         .collect();
 
     let autotuner = telemetry.boards.iter().find_map(|b| b.autotuner.clone());
+    let fan_control = telemetry.boards.iter().find_map(|b| b.fan_control.clone());
+    let windows = super::hashrate_history::global_windows(std::time::Instant::now());
+    let to_ths = |hs: Option<f64>| hs.map(|v| round3(v / 1e12));
 
     let (power, chain_watts) = estimate_power(telemetry, &fans);
     let chains = build_chain_feeds(telemetry, &chain_watts);
@@ -256,6 +266,9 @@ pub fn build_live_feed(
         paused: telemetry.paused,
         hashrate_hs: telemetry.hashrate,
         hashrate_ths,
+        hashrate_5m_ths: to_ths(windows.m5_hs),
+        hashrate_1h_ths: to_ths(windows.h1_hs),
+        hashrate_24h_ths: to_ths(windows.h24_hs),
         power,
         pool: PoolSummary {
             name: pool_name,
@@ -265,13 +278,14 @@ pub fn build_live_feed(
             difficulty: primary_source.and_then(|s| s.difficulty),
             shares: SharesSummary {
                 submitted: telemetry.shares_submitted,
-                accepted: None,
-                rejected: None,
-                stale: None,
+                accepted: Some(telemetry.shares_accepted),
+                rejected: Some(telemetry.shares_rejected),
+                stale: Some(telemetry.shares_stale),
             },
         },
         autotuner,
         fans,
+        fan_control,
         chains,
         config,
     }
@@ -874,6 +888,63 @@ pub fn render_prometheus(feed: &LiveFeed) -> String {
         "mujina_shares_submitted_total {}",
         feed.pool.shares.submitted
     );
+    for (name, help, value) in [
+        (
+            "mujina_shares_accepted_total",
+            "Shares accepted by the pool.",
+            feed.pool.shares.accepted,
+        ),
+        (
+            "mujina_shares_rejected_total",
+            "Shares rejected by the pool (including stale shares).",
+            feed.pool.shares.rejected,
+        ),
+        (
+            "mujina_shares_stale_total",
+            "Shares rejected by the pool as stale or for an unknown job.",
+            feed.pool.shares.stale,
+        ),
+    ] {
+        if let Some(v) = value {
+            let _ = writeln!(out, "# HELP {name} {help}");
+            let _ = writeln!(out, "# TYPE {name} counter");
+            let _ = writeln!(out, "{name} {v}");
+        }
+    }
+
+    for (window, value) in [
+        ("5m", feed.hashrate_5m_ths),
+        ("1h", feed.hashrate_1h_ths),
+        ("24h", feed.hashrate_24h_ths),
+    ] {
+        if let Some(v) = value {
+            let _ = writeln!(
+                out,
+                "# HELP mujina_hashrate_{window}_ths Rolling {window} average hashrate in TH/s."
+            );
+            let _ = writeln!(out, "# TYPE mujina_hashrate_{window}_ths gauge");
+            let _ = writeln!(out, "mujina_hashrate_{window}_ths {v:.3}");
+        }
+    }
+
+    if let Some(fc) = &feed.fan_control {
+        let _ = writeln!(
+            out,
+            "# HELP mujina_fan_manual_mode 1 when fans run at a manual fixed duty, 0 in automatic mode."
+        );
+        let _ = writeln!(out, "# TYPE mujina_fan_manual_mode gauge");
+        let _ = writeln!(
+            out,
+            "mujina_fan_manual_mode {}",
+            u8::from(fc.mode == "manual")
+        );
+        let _ = writeln!(
+            out,
+            "# HELP mujina_fan_pwm_percent Fan PWM duty cycle currently applied, in percent."
+        );
+        let _ = writeln!(out, "# TYPE mujina_fan_pwm_percent gauge");
+        let _ = writeln!(out, "mujina_fan_pwm_percent {}", fc.pwm_percent);
+    }
 
     if !feed.fans.is_empty() {
         let _ = writeln!(out, "# HELP mujina_fan_rpm Measured fan speed in RPM.");

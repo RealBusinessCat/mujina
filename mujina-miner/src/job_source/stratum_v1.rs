@@ -377,10 +377,27 @@ impl StratumV1Source {
                         "Share accepted."
                     );
                 }
+                if let Err(e) = self
+                    .event_tx
+                    .send(SourceEvent::ShareResult(
+                        crate::job_source::messages::ShareResult::Accepted,
+                    ))
+                    .await
+                {
+                    warn!(error = %e, "Failed to report share result");
+                }
             }
 
-            ClientEvent::ShareRejected { job_id, reason } => {
+            ClientEvent::ShareRejected {
+                job_id,
+                reason,
+                code,
+            } => {
                 warn!(job_id = %job_id, reason = %reason, "Share rejected by pool");
+                let result = crate::job_source::messages::classify_rejection(code, &reason);
+                if let Err(e) = self.event_tx.send(SourceEvent::ShareResult(result)).await {
+                    warn!(error = %e, "Failed to report share result");
+                }
             }
 
             ClientEvent::Disconnected => {

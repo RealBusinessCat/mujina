@@ -115,6 +115,25 @@ pub async fn serve(
         }
     });
 
+    // Sample the aggregate hashrate every 10 s into the rolling-average
+    // history, independent of any HTTP client.
+    tokio::spawn({
+        let rx = miner_telemetry_rx.clone();
+        let shutdown = shutdown.clone();
+        async move {
+            let mut interval = tokio::time::interval(Duration::from_secs(10));
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = interval.tick() => {
+                        let hs = rx.borrow().hashrate as f64;
+                        super::hashrate_history::record_global(std::time::Instant::now(), hs);
+                    }
+                }
+            }
+        }
+    });
+
     let app = build_router_with_state(SharedState {
         miner_telemetry_rx,
         board_registry,
@@ -180,6 +199,9 @@ pub(crate) fn build_router_with_state(state: SharedState) -> Router {
         .route("/", routing::get(ui::get_index))
         .route("/ui/style.css", routing::get(ui::get_style))
         .route("/ui/app.js", routing::get(ui::get_script))
+        .route("/favicon.svg", routing::get(ui::get_favicon))
+        .route("/favicon.ico", routing::get(ui::get_favicon))
+        .route("/api/v1/fan", routing::post(control::post_fan))
         .route("/api/v1/feed", routing::get(feed::get_feed))
         .route("/api/v1/config", routing::post(control::post_config))
         .route("/api/v1/reboot", routing::post(control::post_reboot))
@@ -880,12 +902,16 @@ mod tests {
                     },
                 ],
             }),
+            fan_control: None,
         };
 
         let miner = MinerTelemetry {
             uptime_secs: 3600,
             hashrate: 9_157_000_000_000,
             shares_submitted: 42,
+            shares_accepted: 40,
+            shares_rejected: 2,
+            shares_stale: 1,
             paused: false,
             boards: vec![],
             sources: vec![SourceTelemetry {
@@ -1302,5 +1328,148 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert!(shutdown.is_cancelled());
         assert!(hook_called.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    fn fan_post(body: &str, origin: Option<&str>, csrf: bool) -> Request<Body> {
+        let mut b = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/fan")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::HOST, "127.0.0.1:7785");
+        if csrf {
+            b = b.header(CSRF_ACTION_HEADER, "1");
+        }
+        if let Some(o) = origin {
+            b = b.header(header::ORIGIN, o);
+        }
+        b.body(Body::from(body.to_string())).unwrap()
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn fan_mode_endpoint_validates_and_records_requests() {
+        crate::api::fan_control::reset_for_test();
+        let (router, _b, _m) = build_control_router(
+            MinerTelemetry::default(),
+            vec![],
+            PathBuf::from("/tmp/nonexistent-mujina-fan-test.env"),
+            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            Arc::new(|| {}),
+        );
+        let ok_origin = Some("http://127.0.0.1:7785");
+
+        // Missing CSRF header -> 403.
+        let resp = router
+            .clone()
+            .oneshot(fan_post(r#"{"mode":"auto"}"#, ok_origin, false))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Cross-origin -> 403.
+        let resp = router
+            .clone()
+            .oneshot(fan_post(
+                r#"{"mode":"auto"}"#,
+                Some("http://evil.example"),
+                true,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // No Origin/Referer -> 403.
+        let resp = router
+            .clone()
+            .oneshot(fan_post(r#"{"mode":"auto"}"#, None, true))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Invalid bodies -> 400.
+        for body in [
+            r#"{"mode":"manual"}"#,
+            r#"{"mode":"manual","percent":5}"#,
+            r#"{"mode":"manual","percent":101}"#,
+            r#"{"mode":"turbo"}"#,
+            r#"{"mode":"auto","percent":50}"#,
+        ] {
+            let resp = router
+                .clone()
+                .oneshot(fan_post(body, ok_origin, true))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{body}");
+        }
+        // Unknown fields are rejected.
+        let resp = router
+            .clone()
+            .oneshot(fan_post(r#"{"mode":"auto","x":1}"#, ok_origin, true))
+            .await
+            .unwrap();
+        assert!(resp.status().is_client_error());
+        assert_eq!(crate::api::fan_control::latest_seq(), 0);
+
+        // Manual request below the safe floor is clamped to 50 %.
+        let resp = router
+            .clone()
+            .oneshot(fan_post(
+                r#"{"mode":"manual","percent":20}"#,
+                ok_origin,
+                true,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 16)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(v["mode"], "manual");
+        assert_eq!(v["percent"], 50);
+        assert_eq!(v["clamped"], true);
+        let mut seen = 0;
+        assert_eq!(
+            crate::api::fan_control::take_new(&mut seen),
+            Some(crate::api::fan_control::FanModeRequest::Manual(50))
+        );
+
+        // Back to auto.
+        let resp = router
+            .clone()
+            .oneshot(fan_post(r#"{"mode":"auto"}"#, ok_origin, true))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            crate::api::fan_control::take_new(&mut seen),
+            Some(crate::api::fan_control::FanModeRequest::Auto)
+        );
+        crate::api::fan_control::reset_for_test();
+    }
+
+    #[tokio::test]
+    async fn favicon_routes_serve_svg_without_404() {
+        let fixtures = build_test_router(MinerTelemetry::default(), vec![]);
+        for path in ["/favicon.svg", "/favicon.ico"] {
+            let resp = get_response(fixtures.router.clone(), path).await;
+            assert_eq!(resp.status(), StatusCode::OK, "{path}");
+            assert_eq!(
+                resp.headers().get(header::CONTENT_TYPE).unwrap(),
+                "image/svg+xml"
+            );
+            assert_eq!(
+                resp.headers().get(header::CACHE_CONTROL).unwrap(),
+                "public, max-age=86400"
+            );
+            let bytes = axum::body::to_bytes(resp.into_body(), 1 << 16)
+                .await
+                .unwrap();
+            assert!(bytes.starts_with(b"<svg"));
+        }
+        let (status, body) = get(fixtures.router.clone(), "/").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains(r#"<link rel="icon" type="image/svg+xml" href="/favicon.svg">"#));
     }
 }

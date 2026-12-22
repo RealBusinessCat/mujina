@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mujina S9 — Miner Status</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <link rel="stylesheet" href="/ui/style.css">
 </head>
 <body>
@@ -24,6 +25,10 @@
       <div class="stat-card">
         <div class="stat-label">Total Hashrate</div>
         <div id="stat-hashrate" class="stat-value">— TH/s</div>
+        <div class="stat-windows mono" aria-label="Average hashrate 5 minutes / 1 hour / 1 day">
+          <span class="muted small">5m / 1h / 1d</span>
+          <span id="stat-hashrate-windows">— / — / —</span>
+        </div>
       </div>
       <div class="stat-card">
         <div id="stat-power-label" class="stat-label">Est. Power</div>
@@ -89,6 +94,21 @@
       </div>
       <div id="fans-strip" class="fans-strip">
         <span class="muted">No fan telemetry yet.</span>
+      </div>
+      <div class="fan-control" id="fan-control">
+        <span class="muted small">Fan mode:</span>
+        <span id="fan-mode-label" class="mono">—</span>
+        <div class="fan-mode-toggle" role="group" aria-label="Fan mode">
+          <button id="fan-mode-auto" type="button" class="btn btn-small">Auto</button>
+          <button id="fan-mode-manual" type="button" class="btn btn-small">Manual</button>
+        </div>
+        <label class="fan-manual-field" for="fan-manual-range">
+          <input id="fan-manual-range" type="range" min="50" max="100" step="1" value="70">
+          <input id="fan-manual-percent" type="number" min="50" max="100" step="1" value="70" aria-label="Manual fan speed percent">
+          <span class="muted small">%</span>
+        </label>
+        <button id="fan-apply-btn" type="button" class="btn btn-primary btn-small">Apply</button>
+        <span id="fan-control-status" class="action-status" role="status" aria-live="polite"></span>
       </div>
     </section>
 

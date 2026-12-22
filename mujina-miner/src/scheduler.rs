@@ -281,6 +281,9 @@ impl Scheduler {
             uptime_secs: self.stats.start_time.elapsed().as_secs(),
             hashrate: u64::from(self.measured_hashrate()),
             shares_submitted: self.stats.shares_submitted,
+            shares_accepted: self.stats.shares_accepted,
+            shares_rejected: self.stats.shares_rejected,
+            shares_stale: self.stats.shares_stale,
             paused: self.paused,
             boards: vec![],
             sources: self
@@ -978,6 +981,9 @@ impl Scheduler {
                         SourceEvent::ClearJobs => {
                             self.handle_clear_jobs(source_id, &mut share_channels);
                         }
+                        SourceEvent::ShareResult(result) => {
+                            self.stats.record_share_result(result);
+                        }
                     }
                 }
 
@@ -1213,6 +1219,9 @@ impl StartupGate {
 struct MiningStats {
     start_time: std::time::Instant,
     shares_submitted: u64,
+    shares_accepted: u64,
+    shares_rejected: u64,
+    shares_stale: u64,
 }
 
 impl Default for MiningStats {
@@ -1220,11 +1229,26 @@ impl Default for MiningStats {
         Self {
             start_time: std::time::Instant::now(),
             shares_submitted: 0,
+            shares_accepted: 0,
+            shares_rejected: 0,
+            shares_stale: 0,
         }
     }
 }
 
 impl MiningStats {
+    fn record_share_result(&mut self, result: crate::job_source::ShareResult) {
+        use crate::job_source::ShareResult;
+        match result {
+            ShareResult::Accepted => self.shares_accepted += 1,
+            ShareResult::Rejected => self.shares_rejected += 1,
+            ShareResult::Stale => {
+                self.shares_stale += 1;
+                self.shares_rejected += 1;
+            }
+        }
+    }
+
     fn log_summary(&self, hashrate: HashRate) {
         let elapsed = self.start_time.elapsed();
 

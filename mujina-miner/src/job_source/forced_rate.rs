@@ -157,6 +157,7 @@ impl ForcedRateSource {
                             SourceEvent::ReplaceJob(self.modify_job(job))
                         }
                         SourceEvent::ClearJobs => SourceEvent::ClearJobs,
+                        SourceEvent::ShareResult(result) => SourceEvent::ShareResult(result),
                     };
                     self.outer_event_tx.send(modified).await?;
                 }

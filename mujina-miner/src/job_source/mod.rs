@@ -65,7 +65,7 @@ mod version;
 pub use extranonce::{Extranonce, ExtranonceError, ExtranonceIter, ExtranonceRange};
 pub use job::{JobTemplate, Share};
 pub use merkle::{MerkleRootKind, MerkleRootTemplate};
-pub use messages::{SourceCommand, SourceEvent, SourceHandle};
+pub use messages::{ShareResult, SourceCommand, SourceEvent, SourceHandle};
 pub use version::{GeneralPurposeBits, VersionTemplate, VersionTemplateError};
 
 // TODO: Add HeaderTemplate type (Level 2 in the hierarchy)
