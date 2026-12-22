@@ -20,6 +20,7 @@ use crate::{
     job_source::{
         SourceCommand, SourceEvent,
         dummy::DummySource,
+        failover::{FailoverPolicy, FailoverSource, PoolLink},
         forced_rate::{ForcedRateConfig, ForcedRateSource},
         stratum_v1::StratumV1Source,
     },
@@ -121,6 +122,8 @@ impl Daemon {
         // - MUJINA_POOL_URL: Pool address (e.g., stratum+tcp://localhost:3333)
         // - MUJINA_POOL_USER: Worker username (optional, defaults to "mujina-testing")
         // - MUJINA_POOL_PASS: Worker password (optional, defaults to "x")
+        // - MUJINA_FALLBACK_POOL_URL / _USER / _PASS: optional fallback pool,
+        //   used while the primary is down (see job_source::failover)
         let (source_event_tx, source_event_rx) = mpsc::channel::<SourceEvent>(100);
         let (source_cmd_tx, source_cmd_rx) = mpsc::channel(10);
 
@@ -186,6 +189,76 @@ impl Daemon {
                 self.tracker.spawn(async move {
                     if let Err(e) = forced_rate.run().await {
                         error!("Forced rate wrapper error: {}", e);
+                    }
+                });
+            } else if let Some(fallback) = FallbackPool::from_env() {
+                // Primary + fallback behind a failover switch.
+                info!(fallback_url = %fallback.url, "Fallback pool configured.");
+                let (p_event_tx, p_event_rx) = mpsc::channel::<SourceEvent>(100);
+                let (p_cmd_tx, p_cmd_rx) = mpsc::channel::<SourceCommand>(10);
+                let (f_event_tx, f_event_rx) = mpsc::channel::<SourceEvent>(100);
+                let (f_cmd_tx, f_cmd_rx) = mpsc::channel::<SourceCommand>(10);
+
+                let primary = StratumV1Source::new(
+                    stratum_config,
+                    p_cmd_rx,
+                    p_event_tx,
+                    self.shutdown.clone(),
+                    Box::new(TcpConnector::new(pool_url.clone())),
+                );
+                let fallback_source = StratumV1Source::new(
+                    StratumPoolConfig {
+                        url: fallback.url.clone(),
+                        username: fallback.user.clone(),
+                        password: fallback.pass,
+                        user_agent: "mujina-miner/0.1.0-alpha".to_string(),
+                    },
+                    f_cmd_rx,
+                    f_event_tx,
+                    self.shutdown.clone(),
+                    Box::new(TcpConnector::new(fallback.url.clone())),
+                );
+                let name = primary.name();
+                let failover_source = FailoverSource::new(
+                    PoolLink {
+                        event_rx: p_event_rx,
+                        command_tx: p_cmd_tx,
+                    },
+                    PoolLink {
+                        event_rx: f_event_rx,
+                        command_tx: f_cmd_tx,
+                    },
+                    source_event_tx,
+                    source_cmd_rx,
+                    self.shutdown.clone(),
+                    FailoverPolicy::default(),
+                    pool_url.clone(),
+                    fallback.url,
+                    fallback.user,
+                );
+
+                source_reg_tx
+                    .send(SourceRegistration {
+                        name,
+                        url: Some(pool_url),
+                        event_rx: source_event_rx,
+                        command_tx: source_cmd_tx,
+                    })
+                    .await?;
+
+                self.tracker.spawn(async move {
+                    if let Err(e) = primary.run().await {
+                        error!("Primary pool source error: {}", e);
+                    }
+                });
+                self.tracker.spawn(async move {
+                    if let Err(e) = fallback_source.run().await {
+                        error!("Fallback pool source error: {}", e);
+                    }
+                });
+                self.tracker.spawn(async move {
+                    if let Err(e) = failover_source.run().await {
+                        error!("Pool failover error: {}", e);
                     }
                 });
             } else {
@@ -340,5 +413,57 @@ impl Daemon {
 impl Default for Daemon {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Optional fallback pool from `MUJINA_FALLBACK_POOL_*`.
+struct FallbackPool {
+    url: String,
+    user: String,
+    pass: String,
+}
+
+impl FallbackPool {
+    fn from_env() -> Option<Self> {
+        Self::from_vars(|k| env::var(k).ok())
+    }
+
+    /// Build from a variable lookup; None when no fallback URL is set.
+    fn from_vars(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
+        let url = get("MUJINA_FALLBACK_POOL_URL")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())?;
+        let user = get("MUJINA_FALLBACK_POOL_USER")
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .or_else(|| get("MUJINA_POOL_USER"))
+            .unwrap_or_else(|| "mujina-testing".to_string());
+        let pass = get("MUJINA_FALLBACK_POOL_PASS")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "x".to_string());
+        Some(Self { url, user, pass })
+    }
+}
+
+#[cfg(test)]
+mod fallback_pool_tests {
+    use super::FallbackPool;
+
+    #[test]
+    fn fallback_pool_is_optional_and_defaults_sensibly() {
+        assert!(FallbackPool::from_vars(|_| None).is_none());
+        assert!(
+            FallbackPool::from_vars(|k| (k == "MUJINA_FALLBACK_POOL_URL").then(|| " ".into()))
+                .is_none()
+        );
+        let f = FallbackPool::from_vars(|k| match k {
+            "MUJINA_FALLBACK_POOL_URL" => Some("stratum+tcp://backup.example:3333".into()),
+            "MUJINA_POOL_USER" => Some("primary.worker".into()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(f.url, "stratum+tcp://backup.example:3333");
+        assert_eq!(f.user, "primary.worker", "falls back to the primary worker");
+        assert_eq!(f.pass, "x");
     }
 }

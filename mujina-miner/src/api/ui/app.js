@@ -346,6 +346,12 @@
 
     const pool = feed.pool || {};
     el("pool-url").textContent = pool.url || "(dummy / not configured)";
+    el("pool-active").textContent =
+      pool.active === "fallback"
+        ? "Fallback (primary down)"
+        : pool.fallback_url
+          ? "Primary (fallback standing by)"
+          : "Primary";
     el("pool-worker").textContent = pool.worker || "—";
     setMetricText(el("pool-diff"), pool.difficulty == null ? "—" : String(pool.difficulty));
 
@@ -384,6 +390,11 @@
         el("cfg-pool-url").value = feed.config.pool_url || "";
         el("cfg-pool-user").value = feed.config.pool_user || "";
         el("cfg-autotune").value = feed.config.autotune || "off";
+        el("cfg-fallback-url").value = feed.config.fallback_pool_url || "";
+        el("cfg-fallback-user").value = feed.config.fallback_pool_user || "";
+        el("cfg-fallback-pass").placeholder = feed.config.fallback_pool_password_set
+          ? "Password saved (leave blank to keep)"
+          : "x";
         el("cfg-pool-pass").placeholder = feed.config.pool_password_set
           ? "Password saved (leave blank to keep)"
           : "x";
@@ -551,6 +562,10 @@
       pool_user: el("cfg-pool-user").value.trim(),
       pool_pass: el("cfg-pool-pass").value,
       autotune: el("cfg-autotune").value,
+      // Empty URL clears the fallback pool; empty worker reuses the primary's.
+      fallback_pool_url: el("cfg-fallback-url").value.trim(),
+      fallback_pool_user: el("cfg-fallback-user").value.trim(),
+      fallback_pool_pass: el("cfg-fallback-pass").value,
     };
 
     try {
@@ -567,6 +582,7 @@
         setActionStatus(body.error || "Failed to save settings (HTTP " + resp.status + ")", false);
       } else {
         el("cfg-pool-pass").value = "";
+        el("cfg-fallback-pass").value = "";
         setActionStatus(body.message || "Settings saved.", true);
       }
     } catch (_err) {

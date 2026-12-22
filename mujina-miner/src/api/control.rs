@@ -40,6 +40,15 @@ pub struct ConfigUpdateRequest {
     #[serde(default)]
     pub pool_pass: Option<String>,
     pub autotune: String,
+    /// Fallback pool URL: omitted keeps the saved fallback, empty clears it.
+    #[serde(default)]
+    pub fallback_pool_url: Option<String>,
+    /// Fallback worker; empty uses the primary worker.
+    #[serde(default)]
+    pub fallback_pool_user: Option<String>,
+    /// Fallback password; omitted or empty keeps the saved one.
+    #[serde(default)]
+    pub fallback_pool_pass: Option<String>,
 }
 
 /// Response body for `POST /api/v1/config`.
@@ -227,6 +236,22 @@ pub struct ValidatedConfig {
     pub pool_user: String,
     pub pool_pass: Option<String>,
     pub autotune: String,
+    pub fallback: FallbackUpdate,
+}
+
+/// Requested change to the fallback pool settings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FallbackUpdate {
+    /// Leave any saved fallback pool as it is.
+    Unchanged,
+    /// Remove the fallback pool (URL, worker and password).
+    Clear,
+    /// Save this fallback pool; a None password keeps the saved one.
+    Set {
+        url: String,
+        user: String,
+        pass: Option<String>,
+    },
 }
 
 /// Validate all config fields against strict OWASP allowlists.
@@ -250,11 +275,43 @@ pub fn validate_config_update(req: &ConfigUpdateRequest) -> Result<ValidatedConf
         return Err("autotune must be one of: off, auto, force");
     }
 
+    let fallback = match req.fallback_pool_url.as_deref().map(str::trim) {
+        None => FallbackUpdate::Unchanged,
+        Some("") => FallbackUpdate::Clear,
+        Some(url) => {
+            validate_pool_url(url)
+                .map_err(|_| "fallback_pool_url is invalid (stratum+tcp://host:port)")?;
+            if url == pool_url {
+                return Err("fallback_pool_url must differ from pool_url");
+            }
+            let user = match req.fallback_pool_user.as_deref().map(str::trim) {
+                None | Some("") => pool_user.to_string(),
+                Some(u) => {
+                    validate_pool_user(u).map_err(|_| "fallback_pool_user is invalid")?;
+                    u.to_string()
+                }
+            };
+            let pass = match req.fallback_pool_pass.as_deref() {
+                None | Some("") => None,
+                Some(raw) => {
+                    validate_pool_pass(raw).map_err(|_| "fallback_pool_pass is invalid")?;
+                    Some(raw.to_string())
+                }
+            };
+            FallbackUpdate::Set {
+                url: url.to_string(),
+                user,
+                pass,
+            }
+        }
+    };
+
     Ok(ValidatedConfig {
         pool_url: pool_url.to_string(),
         pool_user: pool_user.to_string(),
         pool_pass,
         autotune,
+        fallback,
     })
 }
 
@@ -370,6 +427,9 @@ pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
     let mut pool_user = String::new();
     let mut pool_password_set = false;
     let mut autotune = String::new();
+    let mut fallback_pool_url = String::new();
+    let mut fallback_pool_user = String::new();
+    let mut fallback_pool_password_set = false;
 
     if let Ok(contents) = fs::read_to_string(path) {
         for raw_line in contents.lines() {
@@ -387,6 +447,9 @@ pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
                 "MUJINA_POOL_USER" => pool_user = val.to_string(),
                 "MUJINA_POOL_PASS" => pool_password_set = !val.is_empty(),
                 "MUJINA_S9_AUTOTUNE" => autotune = val.to_string(),
+                "MUJINA_FALLBACK_POOL_URL" => fallback_pool_url = val.to_string(),
+                "MUJINA_FALLBACK_POOL_USER" => fallback_pool_user = val.to_string(),
+                "MUJINA_FALLBACK_POOL_PASS" => fallback_pool_password_set = !val.is_empty(),
                 _ => {}
             }
         }
@@ -414,6 +477,9 @@ pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
         pool_user,
         pool_password_set,
         autotune,
+        fallback_pool_url,
+        fallback_pool_user,
+        fallback_pool_password_set,
         config_path: path.display().to_string(),
     }
 }
@@ -429,7 +495,8 @@ fn strip_quotes(s: &str) -> &str {
 }
 
 /// Atomically update `MUJINA_POOL_URL`, `MUJINA_POOL_USER`, `MUJINA_S9_AUTOTUNE`,
-/// and optionally `MUJINA_POOL_PASS` in `path`, preserving all other keys and comments.
+/// optionally `MUJINA_POOL_PASS`, and the `MUJINA_FALLBACK_POOL_*` keys in `path`,
+/// preserving all other keys and comments.
 pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Result<()> {
     let existing = match fs::read_to_string(path) {
         Ok(s) => s,
@@ -442,6 +509,9 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
     let mut seen_user = false;
     let mut seen_pass = false;
     let mut seen_autotune = false;
+    let mut seen_fb_url = false;
+    let mut seen_fb_user = false;
+    let mut seen_fb_pass = false;
 
     for raw_line in existing.lines() {
         let trimmed = raw_line.trim();
@@ -482,6 +552,36 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
                     }
                     continue;
                 }
+                key @ ("MUJINA_FALLBACK_POOL_URL"
+                | "MUJINA_FALLBACK_POOL_USER"
+                | "MUJINA_FALLBACK_POOL_PASS") => {
+                    let seen = match key {
+                        "MUJINA_FALLBACK_POOL_URL" => &mut seen_fb_url,
+                        "MUJINA_FALLBACK_POOL_USER" => &mut seen_fb_user,
+                        _ => &mut seen_fb_pass,
+                    };
+                    if *seen {
+                        continue;
+                    }
+                    *seen = true;
+                    match &cfg.fallback {
+                        FallbackUpdate::Unchanged => out_lines.push(raw_line.to_string()),
+                        FallbackUpdate::Clear => {}
+                        FallbackUpdate::Set { url, user, pass } => match key {
+                            "MUJINA_FALLBACK_POOL_URL" => {
+                                out_lines.push(format!("{key}={url}"));
+                            }
+                            "MUJINA_FALLBACK_POOL_USER" => {
+                                out_lines.push(format!("{key}={user}"));
+                            }
+                            _ => match pass {
+                                Some(p) => out_lines.push(format!("{key}={p}")),
+                                None => out_lines.push(raw_line.to_string()),
+                            },
+                        },
+                    }
+                    continue;
+                }
                 _ => {}
             }
         }
@@ -499,6 +599,17 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
     }
     if !seen_autotune {
         out_lines.push(format!("MUJINA_S9_AUTOTUNE={}", cfg.autotune));
+    }
+    if let FallbackUpdate::Set { url, user, pass } = &cfg.fallback {
+        if !seen_fb_url {
+            out_lines.push(format!("MUJINA_FALLBACK_POOL_URL={url}"));
+        }
+        if !seen_fb_user {
+            out_lines.push(format!("MUJINA_FALLBACK_POOL_USER={user}"));
+        }
+        if !seen_fb_pass && let Some(p) = pass {
+            out_lines.push(format!("MUJINA_FALLBACK_POOL_PASS={p}"));
+        }
     }
 
     let mut content = out_lines.join("\n");
@@ -692,5 +803,140 @@ mod fan_tests {
         assert!(validate_fan_mode(&req("manual", None)).is_err());
         assert!(validate_fan_mode(&req("auto", Some(50))).is_err());
         assert!(validate_fan_mode(&req("turbo", None)).is_err());
+    }
+}
+
+#[cfg(test)]
+mod fallback_config_tests {
+    use super::*;
+
+    fn req(url: Option<&str>, user: Option<&str>, pass: Option<&str>) -> ConfigUpdateRequest {
+        ConfigUpdateRequest {
+            pool_url: "stratum+tcp://main.example.com:3333".into(),
+            pool_user: "main.worker".into(),
+            pool_pass: None,
+            autotune: "auto".into(),
+            fallback_pool_url: url.map(Into::into),
+            fallback_pool_user: user.map(Into::into),
+            fallback_pool_pass: pass.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn fallback_validation() {
+        assert_eq!(
+            validate_config_update(&req(None, None, None))
+                .unwrap()
+                .fallback,
+            FallbackUpdate::Unchanged
+        );
+        assert_eq!(
+            validate_config_update(&req(Some("  "), None, None))
+                .unwrap()
+                .fallback,
+            FallbackUpdate::Clear
+        );
+        assert_eq!(
+            validate_config_update(&req(
+                Some("stratum+tcp://backup.example.com:3334"),
+                Some(""),
+                None
+            ))
+            .unwrap()
+            .fallback,
+            FallbackUpdate::Set {
+                url: "stratum+tcp://backup.example.com:3334".into(),
+                user: "main.worker".into(),
+                pass: None,
+            }
+        );
+        assert!(validate_config_update(&req(Some("http://evil/x"), None, None)).is_err());
+        assert!(
+            validate_config_update(&req(
+                Some("stratum+tcp://main.example.com:3333"),
+                None,
+                None
+            ))
+            .is_err()
+        );
+        assert!(
+            validate_config_update(&req(
+                Some("stratum+tcp://b.example.com:1"),
+                Some("a b"),
+                None
+            ))
+            .is_err()
+        );
+        assert!(
+            validate_config_update(&req(
+                Some("stratum+tcp://b.example.com:1"),
+                None,
+                Some("x;rm")
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn fallback_is_saved_kept_and_cleared() {
+        let path = std::env::temp_dir().join(format!(
+            "mujina-fallback-test-{}-{}.env",
+            std::process::id(),
+            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::write(
+            &path,
+            "# keep me\nMUJINA_POOL_URL=stratum+tcp://old.example.com:3333\nOTHER=1\n",
+        )
+        .unwrap();
+
+        let set = validate_config_update(&req(
+            Some("stratum+tcp://backup.example.com:3334"),
+            Some("backup.worker"),
+            Some("secret1"),
+        ))
+        .unwrap();
+        update_env_file_atomic(&path, &set).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("MUJINA_FALLBACK_POOL_URL=stratum+tcp://backup.example.com:3334"));
+        assert!(saved.contains("MUJINA_FALLBACK_POOL_USER=backup.worker"));
+        assert!(saved.contains("MUJINA_FALLBACK_POOL_PASS=secret1"));
+        assert!(saved.contains("# keep me") && saved.contains("OTHER=1"));
+        let summary = read_env_config_summary(&path);
+        assert_eq!(summary.fallback_pool_user, "backup.worker");
+        assert!(summary.fallback_pool_password_set);
+
+        // Blank password keeps the saved one; omitted URL leaves it alone.
+        let keep = validate_config_update(&req(
+            Some("stratum+tcp://backup2.example.com:3334"),
+            None,
+            Some(""),
+        ))
+        .unwrap();
+        update_env_file_atomic(&path, &keep).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("MUJINA_FALLBACK_POOL_URL=stratum+tcp://backup2.example.com:3334"));
+        assert!(saved.contains("MUJINA_FALLBACK_POOL_PASS=secret1"));
+        update_env_file_atomic(
+            &path,
+            &validate_config_update(&req(None, None, None)).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("backup2.example.com")
+        );
+
+        // Empty URL clears every fallback key.
+        update_env_file_atomic(
+            &path,
+            &validate_config_update(&req(Some(""), None, None)).unwrap(),
+        )
+        .unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("MUJINA_FALLBACK_POOL"));
+        assert!(saved.contains("OTHER=1"));
+        let _ = fs::remove_file(&path);
     }
 }

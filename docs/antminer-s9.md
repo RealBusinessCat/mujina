@@ -362,6 +362,8 @@ values stop startup with an error instead of being clamped.
 | `MUJINA_S9_TUNE_PROFILE` | `/boot/mujina-tune.conf` | file path (no `..`) | Path where the converged autotuner profile is saved atomically and reloaded in `auto` mode. |
 | `MUJINA_POOL_URL` | unset (dummy jobs) | Stratum v1 URL | Pool to mine for. |
 | `MUJINA_POOL_USER`, `MUJINA_POOL_PASS` | `mujina-testing`, `x` | strings | Pool credentials. |
+| `MUJINA_FALLBACK_POOL_URL` | unset | Stratum v1 URL | Optional fallback pool. Both pools stay connected; mining moves to the fallback after the primary has had no work for 30 s and returns once the primary has been stable for 2 min. Editable in the web UI. |
+| `MUJINA_FALLBACK_POOL_USER`, `MUJINA_FALLBACK_POOL_PASS` | primary worker, `x` | strings | Fallback pool credentials. |
 | `MUJINA_USB_DISABLE` | unset | any value | Skip USB board discovery; set it on the S9. |
 | `MUJINA_API_LISTEN` | `127.0.0.1:7785` | address | REST API listen address. |
 | `RUST_LOG` | `info` | log filter | `debug` adds per-nonce and register details. |

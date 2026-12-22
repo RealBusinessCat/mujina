@@ -151,6 +151,10 @@ pub struct PoolSummary {
     pub connected: bool,
     pub difficulty: Option<f64>,
     pub shares: SharesSummary,
+    /// Which configured pool is mining now: "primary" or "fallback".
+    pub active: String,
+    /// Fallback pool URL when one is configured in the running daemon.
+    pub fallback_url: Option<String>,
 }
 
 /// Share counters for the active pool.
@@ -202,6 +206,10 @@ pub struct ConfigSummary {
     pub pool_user: String,
     pub pool_password_set: bool,
     pub autotune: String,
+    /// Fallback pool URL and worker (empty when none is configured).
+    pub fallback_pool_url: String,
+    pub fallback_pool_user: String,
+    pub fallback_pool_password_set: bool,
     pub config_path: String,
 }
 
@@ -266,16 +274,25 @@ pub fn build_live_feed(
     let chains = build_chain_feeds(telemetry, &chain_watts);
 
     let primary_source = telemetry.sources.first();
-    let pool_url = primary_source
-        .and_then(|s| s.url.clone())
-        .or_else(|| (!config.pool_url.is_empty()).then(|| config.pool_url.clone()));
+    let failover = crate::job_source::failover::status();
+    let fallback_active = failover
+        .as_ref()
+        .is_some_and(|f| f.active == crate::job_source::failover::PoolRole::Fallback);
+    let pool_url = match &failover {
+        Some(f) if fallback_active => Some(f.fallback_url.clone()),
+        _ => primary_source
+            .and_then(|s| s.url.clone())
+            .or_else(|| (!config.pool_url.is_empty()).then(|| config.pool_url.clone())),
+    };
     let pool_name = primary_source
         .map(|s| s.name.clone())
         .unwrap_or_else(|| "none".to_string());
     let pool_connected = primary_source.is_some_and(|s| {
         s.url.is_some() && (s.difficulty.is_some() || telemetry.shares_submitted > 0)
     });
-    let worker = if !config.pool_user.is_empty() {
+    let worker = if let Some(f) = failover.as_ref().filter(|_| fallback_active) {
+        Some(f.fallback_user.clone())
+    } else if !config.pool_user.is_empty() {
         Some(config.pool_user.clone())
     } else {
         std::env::var("MUJINA_POOL_USER")
@@ -310,6 +327,12 @@ pub fn build_live_feed(
                 rejected: Some(telemetry.shares_rejected),
                 stale: Some(telemetry.shares_stale),
             },
+            active: if fallback_active {
+                "fallback".to_string()
+            } else {
+                "primary".to_string()
+            },
+            fallback_url: failover.map(|f| f.fallback_url),
         },
         autotuner,
         fans,

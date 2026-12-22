@@ -53,6 +53,7 @@
 // Submodules
 pub mod dummy;
 mod extranonce;
+pub mod failover;
 pub mod forced_rate;
 pub(crate) mod job;
 mod merkle;

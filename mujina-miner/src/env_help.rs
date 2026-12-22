@@ -105,6 +105,27 @@ const GROUPS: &[EnvGroup] = &[
                 example: None,
             },
             EnvVar {
+                name: "MUJINA_FALLBACK_POOL_URL",
+                summary: "Optional fallback pool. Both pools stay connected; \
+                          mining moves to the fallback after the primary has \
+                          had no work for 30 s and returns once the primary \
+                          has been stable for 2 min.",
+                default: None,
+                example: Some("stratum+tcp://backup.example.com:3333"),
+            },
+            EnvVar {
+                name: "MUJINA_FALLBACK_POOL_USER",
+                summary: "Worker for the fallback pool; defaults to MUJINA_POOL_USER.",
+                default: None,
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_FALLBACK_POOL_PASS",
+                summary: "Worker password for the fallback pool.",
+                default: Some("x"),
+                example: None,
+            },
+            EnvVar {
                 name: "MUJINA_POOL_FORCED_RATE",
                 summary: "Override the share target so the source receives \
                           roughly this many shares per minute regardless of \

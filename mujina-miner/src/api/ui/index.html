@@ -66,6 +66,7 @@
         <span id="pool-status-badge" class="badge badge-muted">—</span>
       </div>
       <div class="strip-grid">
+        <div class="kv"><span class="k">Active Pool</span><span id="pool-active" class="v mono">—</span></div>
         <div class="kv"><span class="k">Pool URL</span><span id="pool-url" class="v mono">—</span></div>
         <div class="kv"><span class="k">Worker</span><span id="pool-worker" class="v mono">—</span></div>
         <div class="kv"><span class="k">Difficulty</span><span id="pool-diff" class="v mono">—</span></div>
@@ -179,6 +180,18 @@
           <label class="field">
             <span>Pool Password</span>
             <input id="cfg-pool-pass" name="pool_pass" type="password" placeholder="Leave blank to keep existing">
+          </label>
+          <label class="field">
+            <span>Fallback Pool URL (optional)</span>
+            <input id="cfg-fallback-url" name="fallback_pool_url" type="text" placeholder="Leave blank for no fallback">
+          </label>
+          <label class="field">
+            <span>Fallback Worker</span>
+            <input id="cfg-fallback-user" name="fallback_pool_user" type="text" placeholder="Same as primary worker">
+          </label>
+          <label class="field">
+            <span>Fallback Password</span>
+            <input id="cfg-fallback-pass" name="fallback_pool_pass" type="password" placeholder="Leave blank to keep existing">
           </label>
           <label class="field">
             <span>Autotune Mode</span>
