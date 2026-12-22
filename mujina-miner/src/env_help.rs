@@ -194,7 +194,7 @@ const GROUPS: &[EnvGroup] = &[
             EnvVar {
                 name: "MUJINA_S9_TARGET_TEMP_C",
                 summary: "Closed-loop fan control target for the hottest chain \
-                          temperature in °C (50-70). Fans never drop below 50% \
+                          temperature in °C (50-72). Fans never drop below 50% \
                           while boards are powered.",
                 default: Some("65"),
                 example: None,
@@ -209,13 +209,13 @@ const GROUPS: &[EnvGroup] = &[
             },
             EnvVar {
                 name: "MUJINA_S9_VOLTAGE_MV",
-                summary: "Hashboard supply voltage in millivolts (8000-9200).",
+                summary: "Hashboard supply voltage in millivolts (7950-9200).",
                 default: Some("8600"),
                 example: None,
             },
             EnvVar {
                 name: "MUJINA_S9_VOLTAGE",
-                summary: "Hashboard supply voltage in volts (8.0-9.2); older \
+                summary: "Hashboard supply voltage in volts (7.95-9.2); older \
                           spelling of MUJINA_S9_VOLTAGE_MV. Set only one.",
                 default: Some("8.6"),
                 example: None,
@@ -230,7 +230,7 @@ const GROUPS: &[EnvGroup] = &[
             },
             EnvVar {
                 name: "MUJINA_S9_CHAIN_VOLTAGES",
-                summary: "Per-chain voltage overrides in volts (8.0-9.2) as \
+                summary: "Per-chain voltage overrides in volts (7.95-9.2) as \
                           comma-separated chain:volts pairs, overriding \
                           MUJINA_S9_VOLTAGE for listed connectors.",
                 default: None,

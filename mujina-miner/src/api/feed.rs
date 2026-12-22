@@ -26,13 +26,16 @@ const BM1387_CORES_PER_CHIP: f64 = 114.0;
 
 /// Calibrated Antminer S9 power model constants.
 ///
-/// Calibrated against wall-metered 3-chain S9i measurements:
-/// 3 chains x 63 chips @ 450/375/450 MHz, 8.20 V, ~40% fan PWM -> ~695 W wall (~76 J/TH).
-const S9_DYNAMIC_W_PER_CHIP_MHZ_V2: f64 = 0.000_105;
-const S9_LEAKAGE_W_PER_CHIP_V2: f64 = 0.003_0;
+/// Calibrated against a wall meter on a 3-chain S9i across 8.10-8.30 V,
+/// 375-500 MHz and 50-100 % fan duty (fit RMS error under 2 W), e.g.
+/// 8.20 V @ 450/375/450 MHz -> ~690 W and 8.10/8.20/8.10 V @ 450/375/500 MHz
+/// with fans at 100 % -> ~715 W wall. Fan power follows the cube of duty
+/// (fan affinity law); the stock fans draw ~18 W together at full speed.
+const S9_DYNAMIC_W_PER_CHIP_MHZ_V2: f64 = 0.000_102_8;
+const S9_LEAKAGE_W_PER_CHIP_V2: f64 = 0.003_8;
 const S9_CONTROLLER_DC_W: f64 = 12.0;
-const S9_FAN_IDLE_DC_W: f64 = 2.0;
-const S9_FAN_MAX_DYNAMIC_DC_W: f64 = 22.0;
+const S9_FAN_IDLE_DC_W: f64 = 0.5;
+const S9_FAN_MAX_DYNAMIC_DC_W: f64 = 7.6;
 const S9_PSU_EFFICIENCY: f64 = 0.90;
 
 /// Thermal fault threshold in degrees C (matches S9 hard cutoff margin).
@@ -630,7 +633,7 @@ fn estimate_fans_dc_watts(fans: &[Fan]) -> f64 {
             if f.rpm == Some(0) && pwm == 0.0 {
                 0.0
             } else {
-                S9_FAN_IDLE_DC_W + S9_FAN_MAX_DYNAMIC_DC_W * pwm.powf(2.5)
+                S9_FAN_IDLE_DC_W + S9_FAN_MAX_DYNAMIC_DC_W * pwm.powi(3)
             }
         })
         .sum()

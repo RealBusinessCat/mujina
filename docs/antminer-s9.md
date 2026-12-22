@@ -340,15 +340,15 @@ values stop startup with an error instead of being clamped.
 |----------|---------|---------|---------|
 | `MUJINA_S9_ENABLE` | unset (off) | `1` | Drive the S9 hashboards. |
 | `MUJINA_S9_CHAINS` | auto-detect J6, J7, J8 | connectors 1-8, comma separated | Limit which connectors are used. Without it, plugged boards are found by their plug-detect pins. |
-| `MUJINA_S9_VOLTAGE_MV` | `8600` | 8000-9200 | Hashboard supply in millivolts. |
-| `MUJINA_S9_VOLTAGE` | `8.6` | 8.0-9.2 | Same in volts; set only one of the two. |
+| `MUJINA_S9_VOLTAGE_MV` | `8600` | 7950-9200 | Hashboard supply in millivolts. |
+| `MUJINA_S9_VOLTAGE` | `8.6` | 7.95-9.2 | Same in volts; set only one of the two. |
 | `MUJINA_S9_FREQ_MHZ` | `250` | 100-650 | BM1387 chip frequency. Raise it only together with voltage and with good cooling. |
-| `MUJINA_S9_CHAIN_VOLTAGES` | unset | `chain:volts,...` (8.0-9.2) | Optional per-chain voltage overrides, e.g. `6:8.15,7:8.30,8:8.15`. |
+| `MUJINA_S9_CHAIN_VOLTAGES` | unset | `chain:volts,...` (7.95-9.2) | Optional per-chain voltage overrides, e.g. `6:8.15,7:8.30,8:8.15`. |
 | `MUJINA_S9_CHAIN_FREQS` | unset | `chain:mhz,...` (100-650) | Optional per-chain frequency overrides, e.g. `6:450,7:425,8:450`. |
 | `MUJINA_S9_CHIP_FREQS` | unset | `chain:chip[-chip]=mhz,...` (chains 6-8, chips 0-62, 100-650 MHz) | Optional per-chip PLL frequency overrides via unicast writes, e.g. `6:0=425,7:5-10=400`. |
 | `MUJINA_S9_MIDSTATES` | `4` | 1, 2, 4 | Midstates per work. 4 enables AsicBoost and needs version rolling (dummy jobs and most pools allow it); use 1 otherwise. |
 | `MUJINA_S9_CHIP_DIFFICULTY` | `64` | power of two | Difficulty at which chips report nonces. Higher means fewer, coarser hashrate samples. |
-| `MUJINA_S9_TARGET_TEMP_C` | `65` | 50-70 | Closed-loop fan target for the hottest board temperature. |
+| `MUJINA_S9_TARGET_TEMP_C` | `70` | 50-72 | Closed-loop fan target for the hottest board temperature. |
 | `MUJINA_S9_FAN_SPEED` | unset (closed loop) | 50-100 | Fixed fan duty in percent; disables closed-loop control. Cutoffs stay active. |
 | `MUJINA_S9_MIN_FANS` | `2` | 1-4 | Fans that must report RPM before boards are powered and while they run. Set to `1` for single-fan conversions. |
 | `MUJINA_S9_PROBE_ONLY` | `0` | `0`, `1` | `1`: only enumerate the chips, hold them for `MUJINA_S9_PROBE_HOLD_SECS`, then power off. A hardware check without hashing. |
@@ -374,26 +374,41 @@ When enabled (`MUJINA_S9_AUTOTUNE=auto` or `force`), the daemon runs a
 two-stage **chain-then-chip** autotuner designed to avoid the shared
 voltage-domain drift seen in chip-first tuners:
 
-1. **Stage 1 — Chain sweep:** Each active chain independently sweeps
-   voltage and broadcast PLL frequency within safe hardware and thermal
-   ceilings (die <= 75 °C, PCB <= 65 °C). After a settling period, each
-   candidate is evaluated over a clean measurement window of diff-64
-   valid nonces, duplicates, and below-target/HW errors. Any duplicate,
-   error, thermal hit, or nonce-rate brownout triggers an immediate
-   backoff so every chain locks at a zero-dupe, zero-error,
-   high-efficiency `(voltage_mv, base_freq_mhz)`.
+1. **Stage 1 — Chain search:** Each active chain first measures its
+   starting point (the configured voltage and frequency) as the baseline
+   to beat. At a fixed chain voltage a BM1387 chain's own share of wall
+   J/TH is close to `V^2`, while fixed overhead (control board, fans, PSU
+   losses) is amortized by more hashrate, so the efficiency valley is the
+   lowest voltage the chain tolerates run at the highest clean frequency
+   there. The search therefore *descends* in 100 mV steps at constant
+   frequency (one 50 MHz fallback per voltage) down to the PIC floor of
+   7.95 V, stopping at the first unclean point, then *ascends* in 25 MHz
+   steps on the two lowest clean voltages while the chain stays clean,
+   the score keeps improving, and the modeled rig wall power stays under
+   1,000 W. It then re-measures the baseline and the two best points and
+   adopts a new point only if it beats the baseline by more than 1 %.
+   Points are rejected on sustained duplicate (>1.5 %) or HW-error
+   (>0.5 %) rates and on thermal ceilings (die <= 75 °C, PCB <= 65 °C),
+   and a starving (browning-out) point is abandoned after 30 s. Because a
+   120 s window carries 2.5-3 % of Poisson counting noise, healthy points
+   are scored at nominal hashrate and only a statistically significant
+   shortfall counts. Efficiency uses a wall-power model
+   `(72 W + 1.142e-4 * chips * V^2 * MHz) / TH` calibrated against a wall
+   meter (fit error under 2 W).
 2. **Stage 2 — Bounded chip trim and lock:** Starting from each chain's
-   locked Stage 1 operating point, the tuner observes per-chip counters
-   over clean windows. Lagging, duping, or erroring outlier chips are
-   trimmed down in 12 MHz PLL steps. When the entire chain is clean and
-   has thermal headroom, strong chips may be nudged up cautiously inside
-   a strict board-level voltage-domain guard: if chain total valid
-   nonces drop by more than 2 % or any sibling chip develops duplicates
-   or errors, the nudge is rolled back immediately and further upward
-   nudges are blocked. Once converged (or after max passes), the profile
-   is written atomically (temp file + `fsync` + `rename`) to
+   Stage 1 point, the tuner accumulates per-chip counters over 300 s
+   windows. Chips lagging the chain median by more than 3 Poisson sigmas,
+   or duping/erroring at a sustained rate, are trimmed down in 12 MHz PLL
+   steps (at most three ordinary steps). Strong, clean chips may be
+   nudged up one step, once, and only in the first two passes on a chain
+   with a duplicate rate under 0.1 %; a nudge that does not hold is rolled
+   back for good. Stage 2 is capped at four passes. A final 300 s window
+   compares the profile with the Stage 1 winner and reverts to it if J/TH
+   is more than 1 % worse or hashrate drops by more than 3 %. The profile
+   is then written atomically (temp file + `fsync` + `rename`) to
    `MUJINA_S9_TUNE_PROFILE` and the autotuner transitions to `locked`,
-   stopping all further hunting for multi-day stability.
+   stopping all further hunting for multi-day stability. A full tune
+   takes about 45-60 minutes.
 
 Saved profile format (`/boot/mujina-tune.conf`):
 
@@ -410,7 +425,7 @@ chain.7.freq_mhz=425
 
 On load, the parser enforces a 16 KiB size cap, rejects control bytes
 and path traversal (`..`), and bounds-checks every chain index (1-8),
-chip index (0-62), voltage (8000-9200 mV), and frequency (100-650 MHz).
+chip index (0-62), voltage (7950-9200 mV), and frequency (100-650 MHz).
 Malformed or incomplete profiles are rejected cleanly with a warning
 and fall back to re-tuning in `auto` mode.
 
@@ -427,8 +442,9 @@ exposed under `autotuner` on `GET /api/v0/boards/antminer-s9` and
 - **Fans first.** Fans run at 70 % before any board is powered, and no
   board is powered unless `MUJINA_S9_MIN_FANS` fans report RPM.
 - **Closed-loop fans.** While hashing, fan duty follows the hottest board
-  temperature with a PI loop toward 65 °C (`MUJINA_S9_TARGET_TEMP_C`),
-  and never drops below 50 % while boards are powered.
+  temperature with a PI loop toward 70 °C (`MUJINA_S9_TARGET_TEMP_C`,
+  50-72 °C), goes to 100 % at 8 °C above the target, and never drops
+  below 50 % while boards are powered.
 - **Thermal cutoff.** Each board's temperature sensor (behind chip 61 or
   62) is read every 2 s. A die at 85 °C or above, a board at 75 °C or
   above, or five failed reads in a row stop every board, turn off their
@@ -441,7 +457,7 @@ exposed under `autotuner` on `GET /api/v0/boards/antminer-s9` and
   hashboards are powered off. If the process dies without cleanup, each
   voltage controller cuts power about 10 s after its last heartbeat.
 - **Fail-safe fans.** On exit the fans are left at 100 %.
-- **Limits.** Voltage is limited to 8.0-9.2 V and frequency to
+- **Limits.** Voltage is limited to 7.95-9.2 V and frequency to
   100-650 MHz. A voltage controller with unknown firmware is left
   unpowered and is never reflashed.
 

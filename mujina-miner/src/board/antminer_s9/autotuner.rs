@@ -9,29 +9,39 @@
 //! oscillation. This module tunes **chains first, then chips**, and locks the
 //! converged profile so 24+ hour runs stay steady:
 //!
-//! 1. **Stage 1 (Chain sweep, baseline first):** Each chain first measures
+//! 1. **Stage 1 (Chain search, baseline first):** Each chain first measures
 //!    its starting operating point (the configured voltage and base
-//!    frequency) over a long, low-noise window and records it as the
-//!    reference to beat. It then measures a bounded coarse grid around that
-//!    point (always including 8.20 V), re-measures the best candidates and
-//!    averages them, and adopts a new point only if it beats the baseline by
-//!    more than measurement noise. Candidates are rejected on duplicate and
-//!    hardware-error *rates* over the whole window, never on a single stray
-//!    event, and measured hashrate is capped against physical nominal so a
-//!    lucky window cannot win. Efficiency is scored with a self-contained S9
-//!    wall-power model `(fixed_overhead + k * V^2 * f) / TH` that includes
-//!    the control board, fans, and PSU losses.
-//! 2. **Stage 2 (Statistical chip trim & final guard):** Starting from each
+//!    frequency) and records it as the reference to beat. The search then
+//!    follows BM1387 physics: at a fixed voltage the chain's own wall J/TH is
+//!    close to `V^2`, and fixed overhead (control board, fans, PSU losses)
+//!    is amortized by more hashrate, so the efficiency valley sits at the
+//!    lowest voltage the chain tolerates, run at the highest clean
+//!    frequency there. Stage 1 therefore *descends* in voltage at constant
+//!    frequency (one frequency fallback per voltage) until the chain stops
+//!    being clean or the PIC floor is reached, then *ascends* in frequency on
+//!    the two lowest clean voltages while the chain stays clean, the score
+//!    keeps improving, and the rig stays under its wall-power cap. Finally it
+//!    re-measures the baseline and the two best points and adopts a new point
+//!    only if it beats the baseline by more than the margin. Points are
+//!    rejected on duplicate and hardware-error *rates*, never on a single
+//!    stray event, and a starving (browning-out) point is abandoned within
+//!    seconds. Because a 120 s window carries 2.5-3 % of Poisson counting
+//!    noise, a healthy point is scored at its nominal hashrate and only a
+//!    statistically significant shortfall counts, so lucky windows cannot
+//!    win. Efficiency uses a self-contained wall-power model
+//!    `(fixed_overhead + k * V^2 * f) / TH` calibrated against a wall meter.
+//! 2. **Stage 2 (Bounded chip trim & final guard):** Starting from each
 //!    chain's Stage 1 point, accumulate per-chip counters over long windows
 //!    (cumulative across passes while a chip is unchanged). A chip is trimmed
 //!    down only when it lags the frequency-normalized chain median by more
 //!    than three Poisson standard deviations, or shows a sustained
 //!    error/duplicate rate, and down-trims are bounded to a few steps unless
-//!    the chip keeps hard-erroring. Strong, clean chips at or above the
-//!    median may be nudged up on their own merit. After trimming, the final
-//!    profile is measured again and compared with the baseline; if it is
-//!    worse on J/TH or loses unreasonable hashrate, the chain reverts to its
-//!    best Stage 1 point (or the baseline). The chosen profile is saved
+//!    the chip keeps hard-erroring. Strong, clean chips may be nudged up one
+//!    step, once, and only in the first passes on a chain with almost no
+//!    duplicates; a nudge that does not hold is rolled back for good. The
+//!    pass count is hard-bounded. The final profile is then measured again
+//!    and compared with the Stage 1 winner; if it is worse on J/TH or loses
+//!    hashrate, the chain reverts to that point. The chosen profile is saved
 //!    atomically and **locked** so the tuner stops hunting.
 
 use std::collections::BTreeMap;
@@ -62,10 +72,13 @@ pub const MAX_PROFILE_BYTES: usize = 16 * 1024;
 /// Maximum accepted profile line count.
 pub const MAX_PROFILE_LINES: usize = 512;
 
-/// Minimum allowed voltage in millivolts (matches `pic::Voltage::MIN_VOLTS`).
-pub const MIN_VOLTAGE_MV: u32 = 8_000;
+/// Minimum allowed voltage in millivolts (matches `pic::Voltage::MIN`).
+///
+/// The PIC voltage DAC is one byte, so 7.95 V (DAC 254) is the lowest chain
+/// voltage it can encode; DAC 255 would be ~7.94 V.
+pub const MIN_VOLTAGE_MV: u32 = 7_950;
 
-/// Maximum allowed voltage in millivolts (matches `pic::Voltage::MAX_VOLTS`).
+/// Maximum allowed voltage in millivolts (matches `pic::Voltage::MAX`).
 pub const MAX_VOLTAGE_MV: u32 = 9_200;
 
 /// Hard die temperature ceiling for autotuning (10 C below the 85 C cutoff).
@@ -74,9 +87,24 @@ pub const MAX_AUTOTUNE_DIE_C: f32 = 75.0;
 /// Hard PCB temperature ceiling for autotuning (10 C below the 75 C cutoff).
 pub const MAX_AUTOTUNE_PCB_C: f32 = 65.0;
 
-/// Rig-wide fixed wall-power overhead in watts (control board, fans, PSU
-/// conversion losses). About 25-30 W per chain on a three-chain S9.
-pub const S9_FIXED_OVERHEAD_W: f64 = 80.0;
+/// Rig-wide fixed wall-power overhead in watts: everything that does not
+/// scale with chain `V^2 * f`.
+///
+/// Calibrated against a wall-power meter on a three-chain S9 across
+/// 8.10-8.30 V and 375-500 MHz (fit RMS error under 2 W): about 66 W for the
+/// control board, chain leakage and PSU idle losses, plus fan power that
+/// follows the cube of fan duty (about 18 W at 100 %, about 6 W at the
+/// ~70 % duty the default 70 C fan target settles at).
+pub const S9_FIXED_OVERHEAD_W: f64 = 72.0;
+
+/// Default rig-wide wall-power cap for any Stage 1 point, in watts.
+pub const S9_MAX_RIG_WALL_W: f64 = 1_000.0;
+
+/// Wall watts per chip per MHz per volt squared of chain dynamic power,
+/// fitted together with [`S9_FIXED_OVERHEAD_W`]. With 114 cores per BM1387
+/// this makes the chain's own contribution to wall J/TH almost exactly
+/// `V^2`, which is why voltage is the dominant efficiency lever.
+pub const S9_DYNAMIC_W_PER_V2_MHZ_PER_CHIP: f64 = 0.000_114_2;
 
 /// Reference voltage always included in the Stage 1 grid, in millivolts.
 pub const REFERENCE_VOLTAGE_MV: u32 = 8_200;
@@ -229,6 +257,12 @@ pub struct AutotunerConfig {
     pub max_down_steps: u32,
     /// Final-guard window measured after Stage 2, before locking.
     pub verify_window: Duration,
+    /// Rig-wide modeled wall-power cap for any Stage 1 point, watts.
+    pub max_rig_wall_w: f64,
+    /// Maximum frequency steps per Stage 1 ascent lane.
+    pub max_ascent_steps: u32,
+    /// Stage 2 passes (from the first) in which chips may be nudged up.
+    pub max_nudge_passes: usize,
 }
 
 impl AutotunerConfig {
@@ -246,21 +280,21 @@ impl AutotunerConfig {
                 policy,
                 mode,
                 profile_path,
-                min_voltage_mv: 8_000,
+                min_voltage_mv: MIN_VOLTAGE_MV,
                 max_voltage_mv: 8_600,
                 voltage_step_mv: 100,
                 min_freq_mhz: 350,
-                max_freq_mhz: 525,
+                max_freq_mhz: 600,
                 stage1_freq_step_mhz: 25,
                 stage2_chip_step_mhz: 12,
                 max_chip_trim_down_mhz: 100,
-                max_chip_nudge_up_mhz: 24,
+                max_chip_nudge_up_mhz: 12,
                 die_ceiling_c,
                 pcb_ceiling_c: MAX_AUTOTUNE_PCB_C,
                 settle_duration: Duration::from_secs(10),
                 stage1_window: Duration::from_secs(120),
                 stage2_window: Duration::from_secs(300),
-                max_stage2_passes: 8,
+                max_stage2_passes: 4,
                 chip_difficulty: chip_difficulty.max(1),
                 min_efficiency_ratio: 0.90,
                 min_valid_nonces_stage1: 10,
@@ -271,10 +305,13 @@ impl AutotunerConfig {
                 fixed_overhead_w: S9_FIXED_OVERHEAD_W,
                 max_duplicate_rate: 0.015,
                 max_hw_error_rate: 0.005,
-                baseline_margin: 0.02,
+                baseline_margin: 0.01,
                 trim_z_score: 3.0,
                 max_down_steps: 3,
-                verify_window: Duration::from_secs(120),
+                verify_window: Duration::from_secs(300),
+                max_rig_wall_w: S9_MAX_RIG_WALL_W,
+                max_ascent_steps: 4,
+                max_nudge_passes: 2,
             },
             AutotuneMode::Balanced => Self {
                 policy,
@@ -284,7 +321,7 @@ impl AutotunerConfig {
                 max_voltage_mv: 8_900,
                 voltage_step_mv: 100,
                 min_freq_mhz: 400,
-                max_freq_mhz: 575,
+                max_freq_mhz: 600,
                 stage1_freq_step_mhz: 25,
                 stage2_chip_step_mhz: 12,
                 max_chip_trim_down_mhz: 100,
@@ -294,7 +331,7 @@ impl AutotunerConfig {
                 settle_duration: Duration::from_secs(10),
                 stage1_window: Duration::from_secs(120),
                 stage2_window: Duration::from_secs(300),
-                max_stage2_passes: 8,
+                max_stage2_passes: 4,
                 chip_difficulty: chip_difficulty.max(1),
                 min_efficiency_ratio: 0.90,
                 min_valid_nonces_stage1: 10,
@@ -305,10 +342,13 @@ impl AutotunerConfig {
                 fixed_overhead_w: S9_FIXED_OVERHEAD_W,
                 max_duplicate_rate: 0.015,
                 max_hw_error_rate: 0.005,
-                baseline_margin: 0.02,
+                baseline_margin: 0.01,
                 trim_z_score: 3.0,
                 max_down_steps: 3,
-                verify_window: Duration::from_secs(120),
+                verify_window: Duration::from_secs(300),
+                max_rig_wall_w: S9_MAX_RIG_WALL_W,
+                max_ascent_steps: 4,
+                max_nudge_passes: 2,
             },
         }
     }
@@ -352,6 +392,18 @@ impl AutotunerConfig {
                 "autotuner die_ceiling_c {} must be in (0, {MAX_AUTOTUNE_DIE_C}]",
                 self.die_ceiling_c
             );
+        }
+        if !self.max_rig_wall_w.is_finite()
+            || self.max_rig_wall_w <= 0.0
+            || self.max_rig_wall_w > S9_MAX_RIG_WALL_W
+        {
+            bail!(
+                "autotuner max_rig_wall_w {} must be in (0, {S9_MAX_RIG_WALL_W}]",
+                self.max_rig_wall_w
+            );
+        }
+        if self.max_stage2_passes == 0 {
+            bail!("autotuner max_stage2_passes must be > 0");
         }
         if !self.pcb_ceiling_c.is_finite()
             || self.pcb_ceiling_c <= 0.0
@@ -696,16 +748,11 @@ impl Autotuner {
             if let Some(cp) = profile.chains.get(&chain) {
                 let mut chip_freqs = [cp.base_freq_mhz; EXPECTED_CHIPS_ON_CHAIN];
                 let mut trimmed_down = [false; EXPECTED_CHIPS_ON_CHAIN];
-                let mut nudged_up = [false; EXPECTED_CHIPS_ON_CHAIN];
                 for (&chip, &freq) in &cp.chip_freqs {
                     let idx = usize::from(chip);
                     if idx < EXPECTED_CHIPS_ON_CHAIN {
                         chip_freqs[idx] = freq;
-                        if freq < cp.base_freq_mhz {
-                            trimmed_down[idx] = true;
-                        } else if freq > cp.base_freq_mhz {
-                            nudged_up[idx] = true;
-                        }
+                        trimmed_down[idx] = freq < cp.base_freq_mhz;
                     }
                 }
                 chains.insert(
@@ -716,7 +763,6 @@ impl Autotuner {
                         cp.base_freq_mhz,
                         chip_freqs,
                         trimmed_down,
-                        nudged_up,
                     ),
                 );
             }
@@ -747,7 +793,7 @@ impl Autotuner {
             let base_f = freq_mhz.clamp(config.min_freq_mhz, config.max_freq_mhz);
             chains.insert(
                 chain,
-                ChainState::new_stage1(&config, chip_count, base_v, base_f, chain_total),
+                ChainState::new_stage1(chip_count, base_v, base_f, chain_total),
             );
         }
         let stage = if chains.is_empty() {
@@ -918,14 +964,42 @@ enum WindowPhase {
     },
 }
 
-/// One measured Stage 1 operating point.
+/// Poisson standard deviations of benefit given to a measured hashrate
+/// before it is compared with nominal for scoring.
+///
+/// A 120 s window on one chain sees only ~1,200-1,600 diff-64 nonces, so
+/// the measured hashrate carries 2.5-3 % (1 sigma) of pure counting noise.
+/// That is as large as the J/TH differences Stage 1 is trying to resolve,
+/// so scoring on raw measured hashrate lets lucky windows win. Instead a
+/// healthy point is scored at its physical nominal hashrate, and only a
+/// shortfall beyond this many sigmas (real silent-core loss) counts.
+const SCORING_NOISE_SIGMAS: f64 = 2.0;
+
+/// Poisson standard deviations below nominal tolerated before a point
+/// counts as unclean (browning out or losing cores).
+const CLEAN_NOISE_SIGMAS: f64 = 3.0;
+
+/// Minimum measured time before a Stage 1 point may be abandoned early.
+const STAGE1_FAST_ABORT_AFTER: Duration = Duration::from_secs(30);
+
+/// Expected chain nonces required before the early-abandon check applies.
+const STAGE1_FAST_ABORT_MIN_EXPECTED: f64 = 200.0;
+
+/// Measured/nominal hashrate ratio below which a point is abandoned early.
+const STAGE1_FAST_ABORT_RATIO: f64 = 0.5;
+
+/// One measured Stage 1 operating point (averaged over its windows).
 #[derive(Debug, Clone, Copy)]
 struct PointStats {
     voltage_mv: u32,
     freq_mhz: u32,
-    /// Sum of (capped) effective TH/s over accepted windows.
+    /// Sum of (capped) measured TH/s over accepted windows.
     ths_sum: f64,
     windows: u32,
+    /// Valid nonces summed over accepted windows; sets the counting noise.
+    nonces: u64,
+    /// Physical nominal chain TH/s at this frequency.
+    nominal_ths: f64,
     rejected: bool,
 }
 
@@ -941,12 +1015,60 @@ impl PointStats {
     fn usable(&self) -> bool {
         !self.rejected && self.windows > 0
     }
+
+    /// Relative one-sigma Poisson noise of the averaged hashrate.
+    fn noise(&self) -> f64 {
+        if self.nonces == 0 {
+            1.0
+        } else {
+            1.0 / (self.nonces as f64).sqrt()
+        }
+    }
+
+    /// Measured over nominal hashrate.
+    fn ratio(&self) -> f64 {
+        if self.nominal_ths > 0.0 {
+            self.avg_ths() / self.nominal_ths
+        } else {
+            0.0
+        }
+    }
+
+    /// Hashrate used for scoring: nominal for a healthy point, the measured
+    /// value (plus a noise allowance) when it is genuinely short.
+    fn scoring_ths(&self) -> f64 {
+        if self.nominal_ths <= 0.0 {
+            return self.avg_ths();
+        }
+        let ratio = (self.ratio() + SCORING_NOISE_SIGMAS * self.noise()).min(1.0);
+        self.nominal_ths * ratio
+    }
+
+    /// Usable and statistically indistinguishable from nominal hashrate.
+    fn clean(&self, config: &AutotunerConfig) -> bool {
+        let floor = (1.0 - CLEAN_NOISE_SIGMAS * self.noise()).max(config.min_efficiency_ratio);
+        self.usable() && self.ratio() >= floor
+    }
 }
 
-/// Stage 1 sweep phase: coarse grid, confirmation re-measures, done.
+/// Stage 1 search phase.
+///
+/// The search exploits BM1387 physics: at a fixed chain voltage, wall J/TH
+/// is roughly `V^2 * c + fixed_overhead / TH`, so it falls monotonically
+/// with frequency for as long as every chip stays clean, and it falls
+/// steeply with voltage. The efficiency valley therefore sits at the lowest
+/// voltage the chain tolerates, run at the highest clean frequency there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage1PhaseKind {
-    Coarse,
+    /// Walk the voltage down from the starting point at constant frequency
+    /// until the chain stops being clean (one frequency fallback allowed per
+    /// voltage) or the floor is reached.
+    Descent,
+    /// At the lowest clean voltages, walk the frequency up while the chain
+    /// stays clean, the score keeps improving, and the rig stays under its
+    /// wall-power cap.
+    Ascent,
+    /// Re-measure the baseline and the best two points, then pick.
     Confirm,
 }
 
@@ -954,12 +1076,20 @@ enum Stage1PhaseKind {
 struct Stage1State {
     baseline_voltage_mv: u32,
     baseline_freq_mhz: u32,
-    queue: Vec<(u32, u32)>,
-    next: usize,
     kind: Stage1PhaseKind,
     current: (u32, u32),
     phase: WindowPhase,
     results: Vec<PointStats>,
+    /// Voltages whose descent frequency fallback has already been tried.
+    fallback_tried: Vec<u32>,
+    /// Ascent lane voltages still to explore, lowest first.
+    lanes: Vec<u32>,
+    /// Previous point on the current ascent lane.
+    lane_prev: Option<(u32, u32)>,
+    /// Frequency steps taken on the current ascent lane.
+    lane_steps: u32,
+    /// Confirmation points still to re-measure.
+    confirm_queue: Vec<(u32, u32)>,
     /// Chosen Stage 1 point after the baseline guard.
     winner: Option<(u32, u32)>,
     done: bool,
@@ -982,7 +1112,8 @@ struct Stage2State {
     down_steps: [u32; EXPECTED_CHIPS_ON_CHAIN],
     /// Chips nudged up and awaiting verification: `(chip_idx, previous_freq_mhz)`.
     pending_nudge_up: Vec<(u8, u32)>,
-    /// Chips that should never be nudged up again.
+    /// Chips that should never be nudged up again (already nudged once,
+    /// whether the nudge held or was rolled back).
     ceiling_reached: [bool; EXPECTED_CHIPS_ON_CHAIN],
     nudge_blocked: bool,
     /// Chain TH/s measured during the final verification window.
@@ -1002,52 +1133,8 @@ struct ChainState {
     stage2: Option<Stage2State>,
 }
 
-/// Build the bounded Stage 1 candidate list, baseline first.
-fn stage1_candidates(config: &AutotunerConfig, base_v: u32, base_f: u32) -> Vec<(u32, u32)> {
-    let mut volts = vec![base_v];
-    for v in [
-        base_v.saturating_sub(config.voltage_step_mv),
-        base_v.saturating_add(config.voltage_step_mv),
-        REFERENCE_VOLTAGE_MV,
-    ] {
-        if v >= config.min_voltage_mv && v <= config.max_voltage_mv && !volts.contains(&v) {
-            volts.push(v);
-        }
-    }
-    volts.sort_unstable();
-
-    let coarse_step = config.stage1_freq_step_mhz.saturating_mul(2).max(1);
-    let mut freqs = vec![base_f];
-    for f in [
-        base_f.saturating_sub(coarse_step),
-        base_f.saturating_add(coarse_step),
-    ] {
-        if f >= config.min_freq_mhz && f <= config.max_freq_mhz && !freqs.contains(&f) {
-            freqs.push(f);
-        }
-    }
-    freqs.sort_unstable();
-
-    let mut out = vec![(base_v, base_f)];
-    for &v in &volts {
-        for &f in &freqs {
-            if (v, f) != (base_v, base_f) {
-                out.push((v, f));
-            }
-        }
-    }
-    out
-}
-
 impl ChainState {
-    fn new_stage1(
-        config: &AutotunerConfig,
-        chip_count: usize,
-        base_v: u32,
-        base_f: u32,
-        chain_total: usize,
-    ) -> Self {
-        let queue = stage1_candidates(config, base_v, base_f);
+    fn new_stage1(chip_count: usize, base_v: u32, base_f: u32, chain_total: usize) -> Self {
         Self {
             chip_count,
             chain_total,
@@ -1058,12 +1145,15 @@ impl ChainState {
             stage1: Stage1State {
                 baseline_voltage_mv: base_v,
                 baseline_freq_mhz: base_f,
-                queue,
-                next: 0,
-                kind: Stage1PhaseKind::Coarse,
+                kind: Stage1PhaseKind::Descent,
                 current: (base_v, base_f),
                 phase: WindowPhase::ApplyPending,
                 results: Vec::new(),
+                fallback_tried: Vec::new(),
+                lanes: Vec::new(),
+                lane_prev: None,
+                lane_steps: 0,
+                confirm_queue: Vec::new(),
                 winner: None,
                 done: false,
             },
@@ -1077,7 +1167,6 @@ impl ChainState {
         base_freq_mhz: u32,
         chip_freqs: [u32; EXPECTED_CHIPS_ON_CHAIN],
         trimmed_down: [bool; EXPECTED_CHIPS_ON_CHAIN],
-        _nudged_up: [bool; EXPECTED_CHIPS_ON_CHAIN],
     ) -> Self {
         Self {
             chip_count,
@@ -1089,12 +1178,15 @@ impl ChainState {
             stage1: Stage1State {
                 baseline_voltage_mv: voltage_mv,
                 baseline_freq_mhz: base_freq_mhz,
-                queue: Vec::new(),
-                next: 0,
                 kind: Stage1PhaseKind::Confirm,
                 current: (voltage_mv, base_freq_mhz),
                 phase: WindowPhase::ApplyPending,
                 results: Vec::new(),
+                fallback_tried: Vec::new(),
+                lanes: Vec::new(),
+                lane_prev: None,
+                lane_steps: 0,
+                confirm_queue: Vec::new(),
                 winner: Some((voltage_mv, base_freq_mhz)),
                 done: true,
             },
@@ -1163,7 +1255,20 @@ fn find_result(results: &[PointStats], point: (u32, u32)) -> Option<&PointStats>
     results.iter().find(|r| (r.voltage_mv, r.freq_mhz) == point)
 }
 
-fn record_window(results: &mut Vec<PointStats>, point: (u32, u32), ths: Option<f64>) {
+/// One finished measurement window: capped TH/s and the valid nonces behind it.
+#[derive(Debug, Clone, Copy)]
+struct WindowSample {
+    ths: f64,
+    nonces: u64,
+}
+
+/// Record a window for `point`; `None` marks the point rejected.
+fn record_window(
+    results: &mut Vec<PointStats>,
+    point: (u32, u32),
+    nominal_ths: f64,
+    sample: Option<WindowSample>,
+) {
     let idx = match results
         .iter()
         .position(|r| (r.voltage_mv, r.freq_mhz) == point)
@@ -1175,72 +1280,209 @@ fn record_window(results: &mut Vec<PointStats>, point: (u32, u32), ths: Option<f
                 freq_mhz: point.1,
                 ths_sum: 0.0,
                 windows: 0,
+                nonces: 0,
+                nominal_ths,
                 rejected: false,
             });
             results.len() - 1
         }
     };
-    match ths {
-        Some(t) => {
-            results[idx].ths_sum += t;
+    match sample {
+        Some(s) => {
+            results[idx].ths_sum += s.ths;
             results[idx].windows += 1;
+            results[idx].nonces = results[idx].nonces.saturating_add(s.nonces);
         }
         None => results[idx].rejected = true,
     }
 }
 
-/// Apply the next Stage 1 candidate, or finish Stage 1 when none remain.
-fn next_stage1_candidate(
+/// Whether running every chain like this one at `(voltage_mv, freq_mhz)`
+/// stays under the configured rig wall-power cap.
+fn within_power_cap(
+    config: &AutotunerConfig,
+    st: &ChainState,
+    voltage_mv: u32,
+    freq_mhz: u32,
+) -> bool {
+    let chains = st.chain_total.max(1) as f64;
+    let rig = modeled_chain_wall_w(
+        config,
+        st.chip_count,
+        st.chain_total,
+        voltage_mv,
+        f64::from(freq_mhz),
+    ) * chains;
+    rig <= config.max_rig_wall_w
+}
+
+/// Queue `point` as the next Stage 1 window.
+fn schedule_stage1(st: &mut ChainState, point: (u32, u32)) {
+    st.stage1.current = point;
+    st.stage1.phase = WindowPhase::ApplyPending;
+}
+
+/// Begin the frequency ascent on the two lowest clean voltages found.
+fn begin_ascent(
     config: &AutotunerConfig,
     chain: u8,
     st: &mut ChainState,
     actions: &mut Vec<TuneAction>,
 ) {
-    let s1 = &mut st.stage1;
-    if s1.next < s1.queue.len() {
-        s1.current = s1.queue[s1.next];
-        s1.next += 1;
-        s1.phase = WindowPhase::ApplyPending;
-        return;
+    let mut volts: Vec<u32> = st
+        .stage1
+        .results
+        .iter()
+        .filter(|r| r.clean(config))
+        .map(|r| r.voltage_mv)
+        .collect();
+    volts.sort_unstable();
+    volts.dedup();
+    volts.truncate(2);
+    st.stage1.kind = Stage1PhaseKind::Ascent;
+    st.stage1.lanes = volts;
+    if !start_next_lane(config, st) {
+        begin_confirm(config, chain, st, actions);
     }
+}
 
-    if s1.kind == Stage1PhaseKind::Coarse {
-        // Confirmation: re-measure the baseline and the best two other
-        // usable candidates, then average, so one lucky window cannot win.
-        let mut ranked: Vec<PointStats> = s1
+/// Schedule the first step of the next ascent lane; false when none is left.
+fn start_next_lane(config: &AutotunerConfig, st: &mut ChainState) -> bool {
+    while !st.stage1.lanes.is_empty() {
+        let v = st.stage1.lanes.remove(0);
+        let Some(f_best) = st
+            .stage1
             .results
             .iter()
-            .copied()
-            .filter(|r| r.usable())
-            .filter(|r| {
-                (r.voltage_mv, r.freq_mhz) != (s1.baseline_voltage_mv, s1.baseline_freq_mhz)
-            })
-            .collect();
-        ranked.sort_by(|a, b| {
-            let sa = point_score(config, st.chip_count, st.chain_total, a);
-            let sb = point_score(config, st.chip_count, st.chain_total, b);
-            sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        let mut confirm = Vec::new();
-        let baseline = (s1.baseline_voltage_mv, s1.baseline_freq_mhz);
-        if find_result(&s1.results, baseline).is_some_and(PointStats::usable) {
-            confirm.push(baseline);
-        }
-        for r in ranked.iter().take(2) {
-            confirm.push((r.voltage_mv, r.freq_mhz));
-        }
-        s1.kind = Stage1PhaseKind::Confirm;
-        s1.queue = confirm;
-        s1.next = 0;
-        if !s1.queue.is_empty() {
-            s1.current = s1.queue[0];
-            s1.next = 1;
-            s1.phase = WindowPhase::ApplyPending;
-            return;
+            .filter(|r| r.voltage_mv == v && r.clean(config))
+            .map(|r| r.freq_mhz)
+            .max()
+        else {
+            continue;
+        };
+        let next_f = f_best.saturating_add(config.stage1_freq_step_mhz);
+        if config.max_ascent_steps > 0
+            && next_f <= config.max_freq_mhz
+            && within_power_cap(config, st, v, next_f)
+            && find_result(&st.stage1.results, (v, next_f)).is_none()
+        {
+            st.stage1.lane_prev = Some((v, f_best));
+            st.stage1.lane_steps = 1;
+            schedule_stage1(st, (v, next_f));
+            return true;
         }
     }
+    false
+}
 
-    finish_stage1(config, chain, st, actions);
+/// Queue the baseline and the two best other clean points for re-measuring.
+fn begin_confirm(
+    config: &AutotunerConfig,
+    chain: u8,
+    st: &mut ChainState,
+    actions: &mut Vec<TuneAction>,
+) {
+    let baseline = (st.stage1.baseline_voltage_mv, st.stage1.baseline_freq_mhz);
+    let mut ranked: Vec<PointStats> = st
+        .stage1
+        .results
+        .iter()
+        .copied()
+        .filter(|r| r.clean(config) && (r.voltage_mv, r.freq_mhz) != baseline)
+        .collect();
+    ranked.sort_by(|a, b| {
+        let sa = point_score(config, st.chip_count, st.chain_total, a);
+        let sb = point_score(config, st.chip_count, st.chain_total, b);
+        sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    let mut queue = Vec::new();
+    if find_result(&st.stage1.results, baseline).is_some_and(PointStats::usable) {
+        queue.push(baseline);
+    }
+    queue.extend(ranked.iter().take(2).map(|r| (r.voltage_mv, r.freq_mhz)));
+    st.stage1.kind = Stage1PhaseKind::Confirm;
+    if queue.is_empty() {
+        finish_stage1(config, chain, st, actions);
+        return;
+    }
+    let first = queue.remove(0);
+    st.stage1.confirm_queue = queue;
+    schedule_stage1(st, first);
+}
+
+/// Decide the next Stage 1 window after the current one finished.
+fn advance_stage1(
+    config: &AutotunerConfig,
+    chain: u8,
+    st: &mut ChainState,
+    actions: &mut Vec<TuneAction>,
+) {
+    let (v, f) = st.stage1.current;
+    let point = find_result(&st.stage1.results, (v, f)).copied();
+    let clean = point.is_some_and(|p| p.clean(config));
+    match st.stage1.kind {
+        Stage1PhaseKind::Descent => {
+            if clean {
+                let next_v = v
+                    .saturating_sub(config.voltage_step_mv)
+                    .max(config.min_voltage_mv);
+                if next_v < v
+                    && within_power_cap(config, st, next_v, f)
+                    && find_result(&st.stage1.results, (next_v, f)).is_none()
+                {
+                    schedule_stage1(st, (next_v, f));
+                    return;
+                }
+            } else {
+                // A lower voltage often needs a slightly lower clock; give
+                // each voltage below the starting point one fallback.
+                let next_f = f.saturating_sub(config.stage1_freq_step_mhz.saturating_mul(2));
+                if v < st.stage1.baseline_voltage_mv
+                    && next_f >= config.min_freq_mhz
+                    && !st.stage1.fallback_tried.contains(&v)
+                {
+                    st.stage1.fallback_tried.push(v);
+                    schedule_stage1(st, (v, next_f));
+                    return;
+                }
+            }
+            begin_ascent(config, chain, st, actions);
+        }
+        Stage1PhaseKind::Ascent => {
+            let prev_score = st
+                .stage1
+                .lane_prev
+                .and_then(|p| find_result(&st.stage1.results, p).copied())
+                .map(|p| point_score(config, st.chip_count, st.chain_total, &p));
+            let improving = clean
+                && point.zip(prev_score).is_none_or(|(p, ps)| {
+                    point_score(config, st.chip_count, st.chain_total, &p) >= ps
+                });
+            let next_f = f.saturating_add(config.stage1_freq_step_mhz);
+            if improving
+                && st.stage1.lane_steps < config.max_ascent_steps
+                && next_f <= config.max_freq_mhz
+                && within_power_cap(config, st, v, next_f)
+                && find_result(&st.stage1.results, (v, next_f)).is_none()
+            {
+                st.stage1.lane_prev = Some((v, f));
+                st.stage1.lane_steps += 1;
+                schedule_stage1(st, (v, next_f));
+                return;
+            }
+            if !start_next_lane(config, st) {
+                begin_confirm(config, chain, st, actions);
+            }
+        }
+        Stage1PhaseKind::Confirm => {
+            if st.stage1.confirm_queue.is_empty() {
+                finish_stage1(config, chain, st, actions);
+            } else {
+                let next = st.stage1.confirm_queue.remove(0);
+                schedule_stage1(st, next);
+            }
+        }
+    }
 }
 
 /// Pick the Stage 1 winner with the baseline guard and apply it.
@@ -1257,7 +1499,7 @@ fn finish_stage1(
         .filter(PointStats::usable);
 
     let mut best: Option<PointStats> = None;
-    for r in s1.results.iter().filter(|r| r.usable()) {
+    for r in s1.results.iter().filter(|r| r.clean(config)) {
         let better = match best {
             None => true,
             Some(b) => {
@@ -1310,18 +1552,32 @@ fn finish_stage1(
         freq_mhz: chosen.1,
     });
     let base_j = baseline.map(|b| point_j_per_th(config, st.chip_count, st.chain_total, &b));
+    let chosen_j = find_result(&st.stage1.results, chosen)
+        .map(|p| point_j_per_th(config, st.chip_count, st.chain_total, p));
     info!(
         chain,
         voltage_mv = chosen.0,
         base_freq_mhz = chosen.1,
+        modeled_j_per_th = %format!("{:.2}", chosen_j.unwrap_or(f64::NAN)),
         baseline_voltage_mv = baseline_pt.0,
         baseline_freq_mhz = baseline_pt.1,
         baseline_j_per_th = %format!("{:.2}", base_j.unwrap_or(f64::NAN)),
+        points_measured = st.stage1.results.len(),
         "Stage 1 locked chain base operating point."
     );
 }
 
-/// Step Stage 1 (baseline-first chain voltage/frequency sweep) for one chain.
+impl Stage1PhaseKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Descent => "descent",
+            Self::Ascent => "ascent",
+            Self::Confirm => "confirm",
+        }
+    }
+}
+
+/// Step Stage 1 (voltage descent, frequency ascent, confirmation) for one chain.
 fn step_stage1(
     config: &AutotunerConfig,
     snap: &ChainSnapshot,
@@ -1331,16 +1587,6 @@ fn step_stage1(
 ) {
     if st.stage1.done || !snap.running || !snap.hashing {
         return;
-    }
-
-    // Make sure the first candidate is scheduled.
-    if st.stage1.next == 0 && matches!(st.stage1.phase, WindowPhase::ApplyPending) {
-        if st.stage1.queue.is_empty() {
-            finish_stage1(config, snap.chain, st, actions);
-            return;
-        }
-        st.stage1.current = st.stage1.queue[0];
-        st.stage1.next = 1;
     }
 
     match &mut st.stage1.phase {
@@ -1380,6 +1626,8 @@ fn step_stage1(
                 chain_delta_totals(&snap.chips, baseline, count);
             let thermal_ok = thermal_within_ceiling(config, snap.die_temp_c, snap.pcb_temp_c);
             let point = st.stage1.current;
+            let nominal_ths = nominal_chain_ths(count, point.1);
+            let window_secs = measured.as_secs_f64().max(1e-6);
 
             // Thermal ceiling is a safety limit: leave this candidate at once.
             if !thermal_ok {
@@ -1389,16 +1637,38 @@ fn step_stage1(
                     freq_mhz = point.1,
                     "Stage 1 candidate over thermal ceiling; skipping it."
                 );
-                record_window(&mut st.stage1.results, point, None);
-                next_stage1_candidate(config, snap.chain, st, actions);
+                record_window(&mut st.stage1.results, point, nominal_ths, None);
+                advance_stage1(config, snap.chain, st, actions);
                 return;
+            }
+
+            // A chain that is browning out shows it within seconds; do not
+            // sit at a starving point for the whole window.
+            if *measured >= STAGE1_FAST_ABORT_AFTER {
+                let expected = nominal_ths * 1e12 * window_secs
+                    / (f64::from(config.chip_difficulty.max(1)) * 2f64.powi(32));
+                let so_far = nonces_to_ths(delta_valid, config.chip_difficulty, window_secs);
+                if expected >= STAGE1_FAST_ABORT_MIN_EXPECTED
+                    && so_far < nominal_ths * STAGE1_FAST_ABORT_RATIO
+                {
+                    warn!(
+                        chain = snap.chain,
+                        voltage_mv = point.0,
+                        freq_mhz = point.1,
+                        measured_ths = %format!("{so_far:.3}"),
+                        nominal_ths = %format!("{nominal_ths:.3}"),
+                        "Stage 1 point is starving (likely brownout); abandoning it early."
+                    );
+                    record_window(&mut st.stage1.results, point, nominal_ths, None);
+                    advance_stage1(config, snap.chain, st, actions);
+                    return;
+                }
             }
 
             if *measured < config.stage1_window {
                 return;
             }
 
-            let window_secs = measured.as_secs_f64().max(1e-6);
             let total = delta_valid + delta_dupes + delta_errors;
             let dupe_rate = if total > 0 {
                 delta_dupes as f64 / total as f64
@@ -1411,7 +1681,6 @@ fn step_stage1(
                 0.0
             };
             let measured_ths = nonces_to_ths(delta_valid, config.chip_difficulty, window_secs);
-            let nominal_ths = nominal_chain_ths(count, point.1);
             // Cap impossible Poisson spikes so they cannot distort scoring.
             let effective_ths = measured_ths.min(nominal_ths * MAX_NOMINAL_RATIO);
             let ratio = if nominal_ths > 0.0 {
@@ -1428,10 +1697,18 @@ fn step_stage1(
             record_window(
                 &mut st.stage1.results,
                 point,
-                if rejected { None } else { Some(effective_ths) },
+                nominal_ths,
+                (!rejected).then_some(WindowSample {
+                    ths: effective_ths,
+                    nonces: delta_valid,
+                }),
             );
+            let modeled_j = find_result(&st.stage1.results, point)
+                .filter(|p| p.usable())
+                .map(|p| point_j_per_th(config, st.chip_count, st.chain_total, p));
             info!(
                 chain = snap.chain,
+                phase = st.stage1.kind.as_str(),
                 voltage_mv = point.0,
                 freq_mhz = point.1,
                 window_s = %format!("{window_secs:.0}"),
@@ -1439,11 +1716,11 @@ fn step_stage1(
                 nominal_ratio = %format!("{ratio:.3}"),
                 duplicate_rate = %format!("{dupe_rate:.4}"),
                 hw_error_rate = %format!("{err_rate:.4}"),
+                modeled_j_per_th = %format!("{:.2}", modeled_j.unwrap_or(f64::NAN)),
                 rejected,
-                confirm = st.stage1.kind == Stage1PhaseKind::Confirm,
                 "Stage 1 window measured."
             );
-            next_stage1_candidate(config, snap.chain, st, actions);
+            advance_stage1(config, snap.chain, st, actions);
         }
     }
 }
@@ -1454,9 +1731,8 @@ const MAX_NOMINAL_RATIO: f64 = 1.05;
 /// Modeled wall power (W) attributable to one chain: its share of the rig's
 /// fixed overhead plus dynamic power proportional to `V^2 * f`.
 ///
-/// The dynamic coefficient is fitted to measured S9 wall power together with
-/// the UI estimator's calibration (~694 W at the 8.20 V, 450/375/450 MHz
-/// baseline on three chains).
+/// Both coefficients are fitted to measured S9 wall power (~690 W at the
+/// 8.20 V, 450/375/450 MHz baseline on three chains).
 fn modeled_chain_wall_w(
     config: &AutotunerConfig,
     chip_count: usize,
@@ -1464,10 +1740,9 @@ fn modeled_chain_wall_w(
     voltage_mv: u32,
     mean_freq_mhz: f64,
 ) -> f64 {
-    const DYNAMIC_W_PER_V2_MHZ_PER_CHIP: f64 = 0.000_113_7;
     let v = f64::from(voltage_mv) / 1000.0;
     let overhead = config.fixed_overhead_w / chain_total.max(1) as f64;
-    overhead + DYNAMIC_W_PER_V2_MHZ_PER_CHIP * chip_count.max(1) as f64 * v * v * mean_freq_mhz
+    overhead + S9_DYNAMIC_W_PER_V2_MHZ_PER_CHIP * chip_count.max(1) as f64 * v * v * mean_freq_mhz
 }
 
 fn point_j_per_th(
@@ -1483,7 +1758,7 @@ fn point_j_per_th(
         r.voltage_mv,
         f64::from(r.freq_mhz),
     );
-    w / r.avg_ths().max(1e-9)
+    w / r.scoring_ths().max(1e-9)
 }
 
 /// Higher score is better.
@@ -1496,7 +1771,7 @@ fn point_score(
     let j = point_j_per_th(config, chip_count, chain_total, r);
     match config.mode {
         AutotuneMode::Efficiency => -j,
-        AutotuneMode::Balanced => r.avg_ths() / j.sqrt(),
+        AutotuneMode::Balanced => r.scoring_ths() / j.sqrt(),
     }
 }
 
@@ -1552,6 +1827,9 @@ fn median_f64(values: &mut [f64]) -> f64 {
 
 /// Minimum expected nonces per chip before a Stage 2 trim decision.
 const STAGE2_MIN_EXPECTED_NONCES: f64 = 40.0;
+
+/// Chain duplicate rate above which Stage 2 nudges no chip up.
+const STAGE2_NUDGE_MAX_CHAIN_DUPE_RATE: f64 = 0.001;
 
 /// Step Stage 2 (statistical per-chip trim, final baseline guard) for one chain.
 fn step_stage2(
@@ -1788,9 +2066,19 @@ fn stage2_decide(
             .pcb_temp_c
             .is_none_or(|p| p <= config.pcb_ceiling_c - 3.0);
     let nudge_blocked = st.stage2.as_ref().expect("stage2 present").nudge_blocked;
+    let pass = st.stage2.as_ref().expect("stage2 present").pass;
+    let chain_attempts: u64 = (0..count).map(|i| valid[i] + dupes[i] + errors[i]).sum();
+    let chain_dupes: u64 = dupes[..count].iter().sum();
+    let chain_dupe_rate = chain_dupes as f64 / chain_attempts.max(1) as f64;
+    // Nudges only amortize fixed overhead (chain J/TH at a fixed voltage is
+    // ~V^2), so they are worth little and must never cost duplicates: allow
+    // them only in the first passes, on a chain that is producing almost no
+    // duplicates, and at most once per chip.
     if thermal_ok
         && thermal_headroom
         && !nudge_blocked
+        && pass < config.max_nudge_passes
+        && chain_dupe_rate <= STAGE2_NUDGE_MAX_CHAIN_DUPE_RATE
         && config.max_chip_nudge_up_mhz > 0
         && config.max_nudge_batch > 0
         && median_norm > 0.0
@@ -1824,11 +2112,10 @@ fn stage2_decide(
                 });
                 changed[i] = true;
                 actions_count += 1;
-                st.stage2
-                    .as_mut()
-                    .expect("stage2 present")
-                    .pending_nudge_up
-                    .push((i as u8, prev));
+                let s2 = st.stage2.as_mut().expect("stage2 present");
+                s2.pending_nudge_up.push((i as u8, prev));
+                // One nudge per chip, ever: held or rolled back, it is done.
+                s2.ceiling_reached[i] = true;
             }
         }
     }
@@ -1869,11 +2156,13 @@ fn stage2_decide(
     }
 }
 
-/// Maximum relative hashrate loss versus baseline accepted at the final guard.
-const FINAL_GUARD_MAX_HASHRATE_LOSS: f64 = 0.08;
+/// Maximum relative hashrate loss versus the Stage 1 winner accepted at the
+/// final guard.
+const FINAL_GUARD_MAX_HASHRATE_LOSS: f64 = 0.03;
 
-/// Final baseline guard: compare the trimmed profile with the baseline and
-/// revert to the best Stage 1 point (or baseline) if it is worse.
+/// Final guard: compare the trimmed profile with the Stage 1 winner (the
+/// best point Stage 1 measured, or the baseline if Stage 1 kept it) and
+/// revert to that point if Stage 2 made the chain worse.
 fn stage2_final_guard(
     config: &AutotunerConfig,
     snap: &ChainSnapshot,
@@ -1888,25 +2177,39 @@ fn stage2_final_guard(
         valid += s2.accum[i].valid_nonces;
         secs = secs.max(s2.accum_secs[i]);
     }
-    let final_ths = nonces_to_ths(valid, config.chip_difficulty, secs.max(1e-6))
-        .min(nominal_chain_ths(count, st.base_freq_mhz) * MAX_NOMINAL_RATIO * 1.2);
+    // Score the final profile the same noise-aware way as Stage 1 points.
+    let mean_freq = st.mean_chip_freq();
+    let nominal = (count as f64) * (NUM_CORES_ON_CHIP as f64) * mean_freq / 1e6;
+    let measured_ths = nonces_to_ths(valid, config.chip_difficulty, secs.max(1e-6))
+        .min(nominal * MAX_NOMINAL_RATIO);
+    let final_stats = PointStats {
+        voltage_mv: st.voltage_mv,
+        freq_mhz: st.base_freq_mhz,
+        ths_sum: measured_ths,
+        windows: 1,
+        nonces: valid,
+        nominal_ths: nominal,
+        rejected: false,
+    };
+    let final_ths = final_stats.scoring_ths();
 
     let baseline_pt = (st.stage1.baseline_voltage_mv, st.stage1.baseline_freq_mhz);
-    let baseline = find_result(&st.stage1.results, baseline_pt)
+    let stage1_pt = st.stage1.winner.unwrap_or(baseline_pt);
+    let reference = find_result(&st.stage1.results, stage1_pt)
+        .or_else(|| find_result(&st.stage1.results, baseline_pt))
         .copied()
         .filter(PointStats::usable);
-    let stage1_pt = st.stage1.winner.unwrap_or(baseline_pt);
 
     let mut revert = false;
     let mut final_j = f64::NAN;
     let mut base_j = f64::NAN;
-    if let Some(base) = baseline
+    if let Some(reference) = reference
         && final_ths > 0.0
     {
-        final_j = profile_j_per_th(config, st, st.voltage_mv, st.mean_chip_freq(), final_ths);
-        base_j = point_j_per_th(config, st.chip_count, st.chain_total, &base);
+        final_j = profile_j_per_th(config, st, st.voltage_mv, mean_freq, final_ths);
+        base_j = point_j_per_th(config, st.chip_count, st.chain_total, &reference);
         let worse_eff = final_j > base_j * (1.0 + config.baseline_margin);
-        let lost_hash = final_ths < base.avg_ths() * (1.0 - FINAL_GUARD_MAX_HASHRATE_LOSS);
+        let lost_hash = final_ths < reference.scoring_ths() * (1.0 - FINAL_GUARD_MAX_HASHRATE_LOSS);
         revert = worse_eff || lost_hash;
     }
 
@@ -1919,10 +2222,10 @@ fn stage2_final_guard(
             chain = snap.chain,
             final_ths = %format!("{final_ths:.3}"),
             final_j_per_th = %format!("{final_j:.2}"),
-            baseline_j_per_th = %format!("{base_j:.2}"),
+            stage1_j_per_th = %format!("{base_j:.2}"),
             revert_voltage_mv = stage1_pt.0,
             revert_freq_mhz = stage1_pt.1,
-            "Stage 2 result worse than baseline; reverting to best Stage 1 point."
+            "Stage 2 result worse than the Stage 1 winner; reverting to it."
         );
         if st.voltage_mv != stage1_pt.0 {
             actions.push(TuneAction::SetChainVoltage {
@@ -2054,7 +2357,8 @@ mod tests {
         cfg.settle_duration = Duration::from_secs(10);
         cfg.stage1_window = Duration::from_secs(120);
         cfg.stage2_window = Duration::from_secs(300);
-        cfg.max_stage2_passes = 6;
+        cfg.max_stage2_passes = 4;
+        cfg.max_ascent_steps = 0;
         cfg
     }
 
@@ -2208,27 +2512,6 @@ mod tests {
     }
 
     #[test]
-    fn stage1_candidates_start_with_baseline_and_include_8200mv() {
-        let cfg = test_config(
-            AutotuneMode::Efficiency,
-            PathBuf::from("/boot/mujina-tune.conf"),
-        );
-        let mut cfg = cfg;
-        cfg.min_voltage_mv = 8_000;
-        cfg.max_voltage_mv = 8_600;
-        cfg.min_freq_mhz = 350;
-        cfg.max_freq_mhz = 525;
-        let c = stage1_candidates(&cfg, 8_300, 450);
-        assert_eq!(c[0], (8_300, 450));
-        assert!(c.contains(&(8_200, 450)));
-        assert!(c.contains(&(8_200, 400)));
-        assert!(c.len() <= 12, "bounded candidate set, got {}", c.len());
-        let c2 = stage1_candidates(&cfg, 8_200, 450);
-        assert_eq!(c2[0], (8_200, 450));
-        assert_eq!(c2.len(), 9);
-    }
-
-    #[test]
     fn power_model_includes_fixed_overhead_and_matches_baseline_wall_power() {
         let cfg = test_config(
             AutotuneMode::Efficiency,
@@ -2251,31 +2534,151 @@ mod tests {
     }
 
     #[test]
-    fn stage1_measures_baseline_first_and_keeps_it_without_real_gain() {
-        let (tmp_dir, profile_path) = tmp_profile("s1-baseline");
+    fn power_model_tracks_wall_meter_and_voltage_dominates() {
+        let cfg = test_config(
+            AutotuneMode::Efficiency,
+            PathBuf::from("/boot/mujina-tune.conf"),
+        );
+        // Measured on the wall meter: 8.10/450, 8.20/375, 8.10/500 MHz with
+        // fans pegged (~84 W of overhead) drew 712-718 W.
+        let rig: f64 = [(8_100, 450.0), (8_200, 375.0), (8_100, 500.0)]
+            .iter()
+            .map(|&(v, f)| modeled_chain_wall_w(&cfg, 63, 3, v, f))
+            .sum();
+        assert!((695.0..=720.0).contains(&rig), "modeled rig wall {rig}");
+        // The chain's own J/TH contribution is ~V^2.
+        let dynamic = modeled_chain_wall_w(&cfg, 63, 1, 8_000, 450.0) - cfg.fixed_overhead_w;
+        let ths = nominal_chain_ths(63, 450);
+        assert!((dynamic / ths - 64.0).abs() < 1.0, "{}", dynamic / ths);
+    }
+
+    #[test]
+    fn stage1_descends_to_floor_then_ascends_on_clean_silicon() {
+        let (tmp_dir, profile_path) = tmp_profile("s1-descent");
         let mut cfg = test_config(AutotuneMode::Efficiency, profile_path);
-        cfg.max_freq_mhz = 525;
+        cfg.max_ascent_steps = 4;
         let mut tuner =
             Autotuner::start_tuning(cfg, &[(6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)]).unwrap();
         let out = run_sim(&mut tuner, 6, 20_000, |_, _, _, _, _| (1.0, 0, 0));
         assert_eq!(
-            out.stage1_points[0],
-            (8_200, 450),
-            "baseline measured first"
+            &out.stage1_points[..3],
+            &[(8_200, 450), (8_100, 450), (8_000, 450)],
+            "baseline first, then a constant-frequency voltage descent"
         );
-        // Uniform clean silicon at equal hashrate: the guard never accepts a
-        // point worse than baseline, and a lower clean voltage may win.
-        assert!(out.voltage_mv <= 8_200);
+        assert!(out.stage1_points.contains(&(8_000, 475)), "ascent at floor");
+        assert_eq!(tuner.stage(), AutotunerStage::Locked);
+        // Lowest voltage at the highest clean frequency wins.
+        assert_eq!(out.voltage_mv, 8_000);
+        assert!(out.chip_freqs.iter().all(|&f| f == 475));
+        // Bounded: descent 3 + ascent 2 + confirm 3 windows.
+        assert!(out.stage1_points.len() <= 9, "{:?}", out.stage1_points);
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn stage1_stops_descent_at_brownout_and_tries_one_fallback() {
+        let (tmp_dir, profile_path) = tmp_profile("s1-brownout");
+        let mut cfg = test_config(AutotuneMode::Efficiency, profile_path);
+        cfg.max_ascent_steps = 4;
+        let mut tuner =
+            Autotuner::start_tuning(cfg, &[(6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)]).unwrap();
+        // Below 8.1 V this chain starves regardless of frequency.
+        let out = run_sim(&mut tuner, 6, 20_000, |v, _, _, _, _| {
+            if v < 8_100 { (0.3, 0, 0) } else { (1.0, 0, 0) }
+        });
         let st = &tuner.chains[&6];
-        let base = find_result(&st.stage1.results, (8_200, 450)).unwrap();
-        let win = find_result(&st.stage1.results, (out.voltage_mv, out.chip_freqs[0])).unwrap();
+        let brown = find_result(&st.stage1.results, (8_000, 450)).expect("8.0 V probed");
+        assert!(!brown.usable(), "brownout must be rejected");
+        let fallback = find_result(&st.stage1.results, (8_000, 400)).expect("fallback probed");
+        assert!(!fallback.usable());
         assert!(
-            point_j_per_th(&tuner.config, 63, 1, win)
-                <= point_j_per_th(&tuner.config, 63, 1, base) * (1.0 - 0.02)
-                || (out.voltage_mv, out.chip_freqs[0]) == (8_200, 450)
+            !out.stage1_points
+                .iter()
+                .any(|&(v, f)| v == 8_000 && f < 400),
+            "only one fallback per voltage"
         );
         assert_eq!(tuner.stage(), AutotunerStage::Locked);
+        assert_eq!(out.voltage_mv, 8_100);
+        assert_eq!(out.chip_freqs[0], 475);
         let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn production_efficiency_tune_is_time_bounded() {
+        let (tmp_dir, profile_path) = tmp_profile("s-duration");
+        let cfg = AutotunerConfig::for_mode(
+            AutotunePolicy::Force,
+            AutotuneMode::Efficiency,
+            profile_path,
+            crate::board::antminer_s9::thermal::DEFAULT_TARGET_C,
+            64,
+        );
+        let mut tuner =
+            Autotuner::start_tuning(cfg, &[(6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)]).unwrap();
+        // Clean down to the PIC floor, but above 500 MHz one chip duplicates.
+        let ticks = std::cell::Cell::new(0usize);
+        let out = run_sim(&mut tuner, 6, 50_000, |_, f, _, idx, _| {
+            if idx == 0 {
+                ticks.set(ticks.get() + 1);
+            }
+            if f > 500 && idx == 9 {
+                (1.0, 2, 0)
+            } else {
+                (1.0, 0, 0)
+            }
+        });
+        let minutes = ticks.get() as f64 * 2.0 / 60.0;
+        eprintln!(
+            "simulated tune: {minutes:.1} min, stage1 points {:?}, final {} mV / {:?}",
+            out.stage1_points,
+            out.voltage_mv,
+            &out.chip_freqs[..4]
+        );
+        assert_eq!(tuner.stage(), AutotunerStage::Locked);
+        assert_eq!(out.voltage_mv, MIN_VOLTAGE_MV);
+        assert!(minutes < 75.0, "tune took {minutes:.1} min");
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn stage1_respects_rig_power_cap() {
+        let (tmp_dir, profile_path) = tmp_profile("s1-cap");
+        let mut cfg = test_config(AutotuneMode::Efficiency, profile_path);
+        cfg.max_ascent_steps = 4;
+        // One chain: 8.0 V / 450 MHz models ~279 W, 475 MHz ~291 W.
+        cfg.max_rig_wall_w = 285.0;
+        let mut tuner =
+            Autotuner::start_tuning(cfg, &[(6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)]).unwrap();
+        let out = run_sim(&mut tuner, 6, 20_000, |_, _, _, _, _| (1.0, 0, 0));
+        assert!(!out.stage1_points.iter().any(|&(_, f)| f > 450));
+        assert_eq!((out.voltage_mv, out.chip_freqs[0]), (8_000, 450));
+        let _ = fs::remove_dir_all(&tmp_dir);
+    }
+
+    #[test]
+    fn stage1_scoring_ignores_poisson_luck() {
+        let cfg = test_config(
+            AutotuneMode::Efficiency,
+            PathBuf::from("/boot/mujina-tune.conf"),
+        );
+        let nominal = nominal_chain_ths(63, 450);
+        let mk = |ratio: f64| PointStats {
+            voltage_mv: 8_100,
+            freq_mhz: 450,
+            ths_sum: nominal * ratio,
+            windows: 1,
+            nonces: 1_400,
+            nominal_ths: nominal,
+            rejected: false,
+        };
+        // A lucky +4 % window scores no better than an unlucky -3 % one.
+        let lucky = point_j_per_th(&cfg, 63, 1, &mk(1.04));
+        let unlucky = point_j_per_th(&cfg, 63, 1, &mk(0.97));
+        assert!((lucky - unlucky).abs() < 1e-9);
+        assert!(mk(0.97).clean(&cfg));
+        // A real 15 % shortfall is unclean and scored worse.
+        assert!(!mk(0.85).clean(&cfg));
+        assert!(point_j_per_th(&cfg, 63, 1, &mk(0.85)) > unlucky);
     }
 
     #[test]
@@ -2286,15 +2689,11 @@ mod tests {
         let mut tuner =
             Autotuner::start_tuning(cfg, &[(6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)]).unwrap();
         let stray = std::cell::Cell::new(false);
-        let out = run_sim(&mut tuner, 6, 20_000, |v, f, _, _, _| {
+        run_sim(&mut tuner, 6, 20_000, |v, f, _, _, _| {
             // One stray duplicate at 8.1 V / 450 MHz.
             if v == 8_100 && f == 450 && !stray.get() {
                 stray.set(true);
                 return (1.0, 1, 0);
-            }
-            // 8.1 V browns out at 400 MHz (simulated silicon quirk).
-            if v == 8_100 && f == 400 {
-                return (0.5, 0, 0);
             }
             (1.0, 0, 0)
         });
@@ -2304,10 +2703,7 @@ mod tests {
             p.usable(),
             "single stray duplicate must not reject a window"
         );
-        let brown = find_result(&st.stage1.results, (8_100, 400)).expect("8.1 V/400 measured");
-        assert!(!brown.usable(), "brownout (nonce drop) must be rejected");
         assert_eq!(tuner.stage(), AutotunerStage::Locked);
-        let _ = out;
         let _ = fs::remove_dir_all(&tmp_dir);
     }
 
@@ -2318,8 +2714,8 @@ mod tests {
         let mut tuner =
             Autotuner::start_tuning(cfg, &[(6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)]).unwrap();
         let counter = std::cell::Cell::new(0u32);
-        run_sim(&mut tuner, 6, 20_000, |v, f, _, idx, _| {
-            if v == 8_100 && f == 500 - 50 && idx == 3 {
+        let out = run_sim(&mut tuner, 6, 20_000, |v, f, _, idx, _| {
+            if v == 8_100 && f == 450 && idx == 3 {
                 // ~ duplicates on one chip every other tick: well above 1.5%.
                 let c = counter.get();
                 counter.set(c + 1);
@@ -2330,6 +2726,8 @@ mod tests {
         let st = &tuner.chains[&6];
         let p = find_result(&st.stage1.results, (8_100, 450)).expect("measured");
         assert!(!p.usable(), "sustained duplicate rate must reject");
+        assert!(out.stage1_points.contains(&(8_100, 400)), "fallback tried");
+        assert_ne!((out.voltage_mv, out.chip_freqs[0]), (8_100, 450));
         let _ = fs::remove_dir_all(&tmp_dir);
     }
 
@@ -2397,7 +2795,9 @@ mod tests {
     fn stage2_strong_chips_trim_up_even_when_other_chips_are_trimmed() {
         let (tmp_dir, profile_path) = tmp_profile("s2-up");
         let mut cfg = test_config(AutotuneMode::Efficiency, profile_path);
-        cfg.max_chip_nudge_up_mhz = 12;
+        // Two steps of headroom: a chip must still be nudged only once.
+        cfg.max_chip_nudge_up_mhz = 24;
+        cfg.max_freq_mhz = 500;
         cfg.max_nudge_batch = 4;
         let mut tuner =
             Autotuner::start_tuning(cfg, &[(8, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)]).unwrap();
@@ -2415,6 +2815,8 @@ mod tests {
         assert_eq!(out.chip_freqs[2], 462, "strong chip nudged up");
         assert_eq!(out.chip_freqs[5], 462, "strong chip nudged up");
         assert_eq!(out.chip_freqs[0], 450);
+        let s2 = tuner.chains[&8].stage2.as_ref().unwrap();
+        assert!(s2.pass <= 4, "bounded passes: {}", s2.pass);
         let _ = fs::remove_dir_all(&tmp_dir);
     }
 
@@ -2441,7 +2843,9 @@ mod tests {
             (1.0, 0, 0)
         });
         assert_eq!(tuner.stage(), AutotunerStage::Locked);
-        assert_eq!(out.voltage_mv, 8_200);
+        // Reverted to the Stage 1 winner, every chip back at its base clock.
+        let winner = tuner.chains[&7].stage1.winner.unwrap();
+        assert_eq!((out.voltage_mv, out.chip_freqs[0]), winner);
         assert!(out.chip_freqs.iter().all(|&f| f == 450));
         let loaded = TuneProfile::load(&profile_path).unwrap();
         assert_eq!(loaded.chains[&7].base_freq_mhz, 450);

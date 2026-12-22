@@ -164,7 +164,10 @@ pub struct Voltage(f32);
 
 impl Voltage {
     /// Lowest voltage this driver will request.
-    pub const MIN: Voltage = Voltage(8.0);
+    ///
+    /// The DAC is a single byte, so the encodable floor is DAC 255
+    /// (~7.94 V); 7.95 V (DAC 254) is the lowest round value inside it.
+    pub const MIN: Voltage = Voltage(7.95);
     /// Highest voltage this driver will request.
     pub const MAX: Voltage = Voltage(9.2);
 
@@ -425,8 +428,11 @@ pub(crate) mod tests {
     #[test]
     fn voltage_limits() {
         assert!(Voltage::new(8.0).is_ok());
+        assert_eq!(Voltage::new(7.95).unwrap().to_pic().unwrap(), 254);
+        assert!(Voltage::new(7.9).is_err());
+        assert!(Voltage(7.9).to_pic().is_err(), "below the DAC floor");
         assert!(Voltage::new(9.2).is_ok());
-        assert!(Voltage::new(7.99).is_err());
+        assert!(Voltage::new(7.94).is_err());
         assert!(Voltage::new(9.21).is_err());
         assert!(Voltage::new(f32::NAN).is_err());
     }

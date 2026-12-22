@@ -47,7 +47,7 @@
 //!   the PIC heartbeat going and disables the DC-DC converter on shutdown,
 //!   on error, and on drop. SIGINT/SIGTERM during bring-up aborts it.
 //! - Dropping the fan controller leaves the fans at 100 %.
-//! - Voltages are limited to 8.0-9.2 V, frequencies to 100-650 MHz, and the
+//! - Voltages are limited to 7.95-9.2 V, frequencies to 100-650 MHz, and the
 //!   PIC firmware version must match the one the protocol was verified
 //!   against; the PIC is never reflashed.
 
@@ -450,8 +450,8 @@ impl S9Config {
                     None => thermal::DEFAULT_TARGET_C,
                 };
                 // Keep a clear margin below the 75 °C PCB cutoff.
-                if !target_c.is_finite() || !(50.0..=70.0).contains(&target_c) {
-                    bail!("{}: {target_c} °C outside 50-70 °C", env::TARGET_TEMP_C);
+                if !target_c.is_finite() || !(50.0..=72.0).contains(&target_c) {
+                    bail!("{}: {target_c} °C outside 50-72 °C", env::TARGET_TEMP_C);
                 }
                 FanMode::Auto { target_c }
             }

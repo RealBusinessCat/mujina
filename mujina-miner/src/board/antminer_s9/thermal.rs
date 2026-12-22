@@ -174,9 +174,14 @@ pub struct FanCurve {
     pub full_speed_margin_c: f32,
 }
 
-/// Default die target. The die cutoff is 85 C; 65 C leaves margin for
-/// ambient swings and is a comfortable spot for BM1387s.
-pub const DEFAULT_TARGET_C: f32 = 65.0;
+/// Default die target.
+///
+/// The die cutoff is 85 C and the loop forces full speed at 78 C, so 70 C
+/// keeps a 15 C margin to the cutoff. A lower target (the former 65 C) sits
+/// below what a three-chain S9 reaches even with the fans pegged, which
+/// saturates the integrator at 100 % duty and burns ~12-14 W of fan power
+/// for no thermal benefit.
+pub const DEFAULT_TARGET_C: f32 = 70.0;
 
 impl FanCurve {
     pub fn new(target_c: f32, min_pwm: u8) -> Self {
@@ -184,11 +189,11 @@ impl FanCurve {
             target_c,
             min_pwm,
             max_pwm: 100,
-            // Same gains and offset as Braiins' S9 fan PID.
+            // Gains and base duty suited to the S9's stock 12 cm fans.
             base_pwm: 70.0,
             kp: 5.0,
             ki: 0.3,
-            full_speed_margin_c: 10.0,
+            full_speed_margin_c: 8.0,
         }
     }
 }
