@@ -10,6 +10,20 @@
 
   const el = (id) => document.getElementById(id);
 
+  function formatDifficulty(d) {
+    if (typeof d !== "number" || !Number.isFinite(d) || d <= 0) {
+      return "—";
+    }
+    const units = [[1e15, "P"], [1e12, "T"], [1e9, "G"], [1e6, "M"], [1e3, "K"]];
+    for (const [scale, suffix] of units) {
+      if (d >= scale) {
+        const v = d / scale;
+        return (v >= 100 ? v.toFixed(0) : v.toFixed(2)) + " " + suffix;
+      }
+    }
+    return d >= 100 ? d.toFixed(0) : d.toFixed(1);
+  }
+
   function formatUptime(secs) {
     if (typeof secs !== "number" || !Number.isFinite(secs) || secs < 0) {
       return "—";
@@ -224,6 +238,15 @@
       feed.power && typeof feed.power.efficiency_j_per_th === "number"
         ? feed.power.efficiency_j_per_th.toFixed(1) + " J/TH"
         : "— J/TH";
+    el("stat-eff-best").textContent =
+      feed.power && typeof feed.power.best_efficiency_j_per_th === "number"
+        ? feed.power.best_efficiency_j_per_th.toFixed(1) + " J/TH"
+        : "— J/TH";
+
+    el("record-best-share-session").textContent = formatDifficulty(feed.best_share_difficulty_session);
+    el("record-best-share-all").textContent = formatDifficulty(feed.best_share_difficulty_all_time);
+    el("record-blocks-found").textContent =
+      typeof feed.blocks_found === "number" ? String(feed.blocks_found) : "0";
 
     el("power-note").textContent = feed.power && feed.power.note ? feed.power.note : "";
     el("stat-uptime").textContent = formatUptime(feed.uptime_secs);

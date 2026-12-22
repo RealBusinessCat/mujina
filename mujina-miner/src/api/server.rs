@@ -103,6 +103,7 @@ pub async fn serve(
     scheduler_cmd_tx: mpsc::Sender<SchedulerCommand>,
 ) -> Result<()> {
     let board_registry = Arc::new(Mutex::new(BoardRegistry::new()));
+    super::records::configure_from_config(&config.config_path);
 
     // Drain board registrations into the registry as they arrive.
     // Exits when the sender is dropped (backplane shutdown).
@@ -119,6 +120,7 @@ pub async fn serve(
     // history, independent of any HTTP client.
     tokio::spawn({
         let rx = miner_telemetry_rx.clone();
+        let sampler_registry = board_registry.clone();
         let shutdown = shutdown.clone();
         async move {
             let mut interval = tokio::time::interval(Duration::from_secs(10));
@@ -128,6 +130,7 @@ pub async fn serve(
                     _ = interval.tick() => {
                         let hs = rx.borrow().hashrate as f64;
                         super::hashrate_history::record_global(std::time::Instant::now(), hs);
+                        super::records::observe_current(&rx, &sampler_registry);
                     }
                 }
             }
@@ -1467,6 +1470,10 @@ mod tests {
                 .await
                 .unwrap();
             assert!(bytes.starts_with(b"<svg"));
+            let svg = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(svg.contains(r##"fill="#F7931A""##), "{path}");
+            assert!(svg.contains(r##"viewBox="0 0 64 64""##), "{path}");
+            assert!(!svg.contains("<text"), "{path} must use path geometry");
         }
         let (status, body) = get(fixtures.router.clone(), "/").await;
         assert_eq!(status, StatusCode::OK);

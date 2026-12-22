@@ -114,6 +114,12 @@ pub struct LiveFeed {
     pub fan_control: Option<FanControlStatus>,
     pub chains: Vec<ChainFeed>,
     pub config: ConfigSummary,
+    /// Highest submitted share difficulty since this daemon started.
+    pub best_share_difficulty_session: Option<f64>,
+    /// Highest submitted share difficulty ever recorded (persisted).
+    pub best_share_difficulty_all_time: Option<f64>,
+    /// Total valid Bitcoin blocks found (share hash met the network target).
+    pub blocks_found: u64,
 }
 
 /// Power draw and efficiency summary (measured or calibrated estimate).
@@ -122,6 +128,9 @@ pub struct PowerSummary {
     pub estimated: bool,
     pub wall_watts: f64,
     pub efficiency_j_per_th: Option<f64>,
+    /// Lowest valid steady estimated efficiency recorded so far (J/TH),
+    /// persisted across reboots when the state file is writable.
+    pub best_efficiency_j_per_th: Option<f64>,
     pub note: String,
 }
 
@@ -234,7 +243,15 @@ pub fn build_live_feed(
     let windows = super::hashrate_history::global_windows(std::time::Instant::now());
     let to_ths = |hs: Option<f64>| hs.map(|v| round3(v / 1e12));
 
-    let (power, chain_watts) = estimate_power(telemetry, &fans);
+    let (mut power, chain_watts) = estimate_power(telemetry, &fans);
+    super::records::configure_from_config(config_path);
+    super::records::observe_efficiency_global(
+        power.wall_watts,
+        telemetry.hashrate as f64 / 1e12,
+        to_ths(windows.m5_hs),
+    );
+    let records = super::records::global_snapshot();
+    power.best_efficiency_j_per_th = records.best_efficiency_j_per_th;
     let chains = build_chain_feeds(telemetry, &chain_watts);
 
     let primary_source = telemetry.sources.first();
@@ -288,6 +305,9 @@ pub fn build_live_feed(
         fan_control,
         chains,
         config,
+        best_share_difficulty_session: records.best_share_difficulty_session,
+        best_share_difficulty_all_time: records.best_share_difficulty_all_time,
+        blocks_found: records.blocks_found,
     }
 }
 
@@ -518,6 +538,7 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
                 estimated: false,
                 wall_watts: round1(measured_watts),
                 efficiency_j_per_th: eff,
+                best_efficiency_j_per_th: None,
                 note: "Measured from board power telemetry".to_string(),
             },
             Vec::new(),
@@ -560,6 +581,7 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
             estimated: true,
             wall_watts,
             efficiency_j_per_th,
+            best_efficiency_j_per_th: None,
             note: "Estimated from chain voltage, chip frequency, active chip count, and fan PWM (Antminer S9 has no PSU current sensor)".to_string(),
         },
         chain_dc_watts,

@@ -10,6 +10,7 @@ pub mod control;
 pub mod fan_control;
 pub mod feed;
 pub mod hashrate_history;
+pub mod records;
 mod registry;
 mod server;
 mod ui;

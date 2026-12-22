@@ -460,3 +460,95 @@ tbody tr:last-child td {
 .fan-manual-field input[type="number"] {
   width: 64px;
 }
+
+.split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: stretch;
+}
+
+.split-grid > .panel {
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .split-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.records-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.record-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.record-value {
+  font-size: 16px;
+  font-weight: 700;
+}
+
+/* Compact fan controls inside the half-width Cooling card. */
+.split-grid .fan-card {
+  min-width: 0;
+  padding: 6px 10px;
+}
+
+.split-grid .fan-control {
+  margin-top: 10px;
+  padding-top: 8px;
+  gap: 6px 8px;
+}
+
+.split-grid .fan-control .btn-small {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.split-grid .fan-manual-field input[type="range"] {
+  width: 90px;
+}
+
+.split-grid .fan-manual-field input[type="number"] {
+  width: 52px;
+  padding: 2px 4px;
+}
+
+/* Keep the fan RPM readouts and the compact fan-mode controls on one line. */
+.split-grid .fans-strip {
+  display: inline-flex;
+  gap: 8px;
+}
+
+.split-grid .fan-card {
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.split-grid .panel[aria-label="Cooling"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  gap: 8px 10px;
+}
+
+.split-grid .panel[aria-label="Cooling"] .panel-header {
+  flex: 1 0 100%;
+  margin-bottom: 0;
+}
+
+.split-grid .panel[aria-label="Cooling"] .fan-control {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}

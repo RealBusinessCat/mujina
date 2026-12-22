@@ -644,6 +644,14 @@ impl Scheduler {
         if task_entry.template.share_target.is_met_by(hash) {
             self.stats.shares_submitted += 1;
 
+            // Best-share and block records for the status UI. A share is a
+            // valid block when its hash also meets the network target.
+            let is_block = Target::from_compact(task_entry.template.bits).is_met_by(hash);
+            crate::api::records::record_share_global(share_difficulty.as_f64(), is_block);
+            if is_block {
+                info!(hash = %hash, difficulty = %share_difficulty, "Block found!");
+            }
+
             // Submit share to originating source
             if let Some(source) = self.sources.get(task_entry.source_id) {
                 let source_share = SourceShare::from((share, task_entry.template.id.clone()));

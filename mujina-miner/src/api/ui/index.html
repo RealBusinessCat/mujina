@@ -37,6 +37,10 @@
       <div class="stat-card">
         <div id="stat-eff-label" class="stat-label">Est. Efficiency</div>
         <div id="stat-eff" class="stat-value">— J/TH</div>
+        <div class="stat-windows mono" aria-label="Best ever efficiency">
+          <span class="muted small">Best ever</span>
+          <span id="stat-eff-best">— J/TH</span>
+        </div>
       </div>
       <div class="stat-card">
         <div class="stat-label">Uptime</div>
@@ -88,6 +92,7 @@
       </div>
     </section>
 
+    <div class="split-grid">
     <section class="panel" aria-label="Cooling">
       <div class="panel-header">
         <h2>Cooling</h2>
@@ -111,6 +116,27 @@
         <span id="fan-control-status" class="action-status" role="status" aria-live="polite"></span>
       </div>
     </section>
+
+    <section class="panel" aria-label="Best Share and Blocks">
+      <div class="panel-header">
+        <h2>Best Share &amp; Blocks</h2>
+      </div>
+      <div class="records-list">
+        <div class="record-row">
+          <span class="muted small">Best share (session)</span>
+          <span id="record-best-share-session" class="mono record-value">—</span>
+        </div>
+        <div class="record-row">
+          <span class="muted small">Best share (all time)</span>
+          <span id="record-best-share-all" class="mono record-value">—</span>
+        </div>
+        <div class="record-row">
+          <span class="muted small">Total blocks found</span>
+          <span id="record-blocks-found" class="mono record-value">0</span>
+        </div>
+      </div>
+    </section>
+    </div>
 
     <section class="panel" aria-label="Chip Health Grid">
       <div class="panel-header">
