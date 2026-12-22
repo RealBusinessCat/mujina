@@ -294,6 +294,34 @@ tbody tr:last-child td {
 .chip-lagging { background: #9e6a03; }
 .chip-error { background: #da3633; }
 
+/* One soft pulse when a chip's state or counters change between polls. */
+.chip-pulse {
+  animation: chip-pulse 900ms ease-out 1;
+}
+
+@keyframes chip-pulse {
+  0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.45); filter: brightness(1.18); }
+  100% { box-shadow: 0 0 0 4px rgba(255, 255, 255, 0); filter: brightness(1); }
+}
+
+/* Brief bulge when a numeric readout changes on a live poll. */
+.metric-pop {
+  animation: metric-pop 220ms ease-out 1;
+}
+
+@keyframes metric-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip-pulse,
+  .metric-pop {
+    animation: none;
+  }
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));

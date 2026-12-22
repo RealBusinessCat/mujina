@@ -1,9 +1,13 @@
-//! Rolling hashrate averages (5 min, 1 h, 24 h) kept in the daemon.
+//! Rolling hashrate and efficiency averages (5 min, 1 h, 24 h) kept in the
+//! daemon.
 //!
 //! Samples are folded into fixed one-minute buckets held in a bounded ring
 //! of 1,440 buckets (24 h). Each bucket stores the sum of the hashrate
 //! samples that fell in that minute and their count, so memory stays tiny
-//! and constant no matter how long the miner runs. The history lives in
+//! and constant no matter how long the miner runs. Samples that come with a
+//! wall-power reading also add to a power sum and a powered-hashrate sum, so
+//! each window's efficiency is the power-weighted ratio
+//! sum(watts) / sum(TH/s), which a few low-hashrate samples cannot skew. The history lives in
 //! the daemon, so it survives browser reloads and keeps filling even when
 //! no browser is open.
 
@@ -22,6 +26,11 @@ struct Bucket {
     minute: u64,
     sum_hs: f64,
     count: u32,
+    /// Sum of wall watts over samples that carried a power reading.
+    sum_watts: f64,
+    /// Sum of hashrate (H/s) over the same powered samples.
+    sum_powered_hs: f64,
+    powered: u32,
 }
 
 /// Bounded ring of one-minute hashrate buckets.
@@ -37,7 +46,20 @@ pub struct HashrateWindows {
     pub m5_hs: Option<f64>,
     pub h1_hs: Option<f64>,
     pub h24_hs: Option<f64>,
+    /// Rolling power-weighted efficiency in J/TH; None until the window
+    /// holds enough powered samples.
+    pub m5_j_per_th: Option<f64>,
+    pub h1_j_per_th: Option<f64>,
+    pub h24_j_per_th: Option<f64>,
 }
+
+/// Powered samples a window needs before it reports an efficiency (one
+/// minute of 10 s samples).
+pub const MIN_POWERED_SAMPLES: u64 = 6;
+
+/// Hashrate below which a sample adds nothing to the efficiency averages
+/// (boot ramp, paused or faulted rig), in H/s.
+pub const MIN_POWERED_HS: f64 = 0.5e12;
 
 impl HashrateHistory {
     pub fn new() -> Self {
@@ -51,17 +73,35 @@ impl HashrateHistory {
 
     /// Record a hashrate sample (H/s) taken at now.
     pub fn record(&mut self, now: Instant, hashrate_hs: f64) {
+        self.record_with_power(now, hashrate_hs, None);
+    }
+
+    /// Record a hashrate sample (H/s) with an optional wall-power reading (W).
+    pub fn record_with_power(&mut self, now: Instant, hashrate_hs: f64, wall_watts: Option<f64>) {
         let minute = self.minute_of(now);
+        let powered = wall_watts.filter(|w| {
+            w.is_finite() && *w > 0.0 && hashrate_hs.is_finite() && hashrate_hs >= MIN_POWERED_HS
+        });
+        let (w, phs, n) = match powered {
+            Some(w) => (w, hashrate_hs, 1),
+            None => (0.0, 0.0, 0),
+        };
         match self.buckets.back_mut() {
             Some(b) if b.minute == minute => {
                 b.sum_hs += hashrate_hs;
                 b.count += 1;
+                b.sum_watts += w;
+                b.sum_powered_hs += phs;
+                b.powered += n;
             }
             _ => {
                 self.buckets.push_back(Bucket {
                     minute,
                     sum_hs: hashrate_hs,
                     count: 1,
+                    sum_watts: w,
+                    sum_powered_hs: phs,
+                    powered: n,
                 });
                 while self.buckets.len() > MAX_BUCKETS {
                     self.buckets.pop_front();
@@ -73,10 +113,24 @@ impl HashrateHistory {
     /// Average of all samples in buckets covering the last minutes
     /// minutes (including the current, partial minute).
     fn average(&self, now: Instant, minutes: u64) -> Option<f64> {
-        let start = self.start?;
+        self.window(now, minutes).0
+    }
+
+    /// Power-weighted efficiency (J/TH) over the last minutes minutes.
+    fn efficiency(&self, now: Instant, minutes: u64) -> Option<f64> {
+        self.window(now, minutes).1
+    }
+
+    /// Hashrate average and efficiency over buckets covering the last
+    /// minutes minutes (including the current, partial minute).
+    fn window(&self, now: Instant, minutes: u64) -> (Option<f64>, Option<f64>) {
+        let Some(start) = self.start else {
+            return (None, None);
+        };
         let current = (now.saturating_duration_since(start).as_secs()) / BUCKET.as_secs();
         let oldest = current.saturating_sub(minutes.saturating_sub(1));
         let (mut sum, mut count) = (0.0f64, 0u64);
+        let (mut watts, mut powered_hs, mut powered) = (0.0f64, 0.0f64, 0u64);
         for b in self.buckets.iter().rev() {
             if b.minute < oldest {
                 break;
@@ -84,9 +138,16 @@ impl HashrateHistory {
             if b.minute <= current {
                 sum += b.sum_hs;
                 count += u64::from(b.count);
+                watts += b.sum_watts;
+                powered_hs += b.sum_powered_hs;
+                powered += u64::from(b.powered);
             }
         }
-        (count > 0).then(|| sum / count as f64)
+        let avg = (count > 0).then(|| sum / count as f64);
+        let eff = (powered >= MIN_POWERED_SAMPLES && powered_hs > 0.0)
+            .then(|| watts / (powered_hs / 1e12))
+            .filter(|e| e.is_finite() && *e > 0.0);
+        (avg, eff)
     }
 
     /// Rolling 5 min, 1 h and 24 h averages at now.
@@ -95,6 +156,9 @@ impl HashrateHistory {
             m5_hs: self.average(now, 5),
             h1_hs: self.average(now, 60),
             h24_hs: self.average(now, 24 * 60),
+            m5_j_per_th: self.efficiency(now, 5),
+            h1_j_per_th: self.efficiency(now, 60),
+            h24_j_per_th: self.efficiency(now, 24 * 60),
         }
     }
 
@@ -108,9 +172,15 @@ static HISTORY: Mutex<Option<HashrateHistory>> = Mutex::new(None);
 
 /// Record a sample into the process-wide history.
 pub fn record_global(now: Instant, hashrate_hs: f64) {
+    record_global_with_power(now, hashrate_hs, None);
+}
+
+/// Record a sample with an optional wall-power reading into the
+/// process-wide history.
+pub fn record_global_with_power(now: Instant, hashrate_hs: f64, wall_watts: Option<f64>) {
     let mut g = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     g.get_or_insert_with(HashrateHistory::new)
-        .record(now, hashrate_hs);
+        .record_with_power(now, hashrate_hs, wall_watts);
 }
 
 /// Read the process-wide rolling averages.
@@ -173,6 +243,35 @@ mod tests {
         let expected = (100.0 + 1539.0) / 2.0;
         let w = h.windows(now);
         assert!((w.h24_hs.unwrap() - expected).abs() < 1e-9);
+    }
+
+    #[test]
+    fn efficiency_is_power_weighted_and_needs_enough_samples() {
+        let t0 = Instant::now();
+        let mut h = HashrateHistory::new();
+        // Five powered samples: not enough for an efficiency yet.
+        for i in 0..5 {
+            h.record_with_power(t0 + Duration::from_secs(i * 10), 10e12, Some(700.0));
+        }
+        let now = t0 + Duration::from_secs(50);
+        assert_eq!(h.windows(now).m5_j_per_th, None);
+        assert!(h.windows(now).m5_hs.is_some());
+        // Sixth sample at a different operating point: 6 samples, power
+        // weighted: (5 * 700 + 760) / (5 * 10 + 10) = 71.0 J/TH.
+        h.record_with_power(t0 + Duration::from_secs(55), 10e12, Some(760.0));
+        let w = h.windows(t0 + Duration::from_secs(56));
+        assert!((w.m5_j_per_th.unwrap() - 71.0).abs() < 1e-9);
+        assert_eq!(w.m5_j_per_th, w.h24_j_per_th);
+        // Boot-ramp samples (low hashrate) and missing power are ignored.
+        h.record_with_power(t0 + Duration::from_secs(57), 0.1e12, Some(300.0));
+        h.record_with_power(t0 + Duration::from_secs(58), 10e12, None);
+        h.record_with_power(t0 + Duration::from_secs(59), 10e12, Some(f64::NAN));
+        let w = h.windows(t0 + Duration::from_secs(59));
+        assert!((w.m5_j_per_th.unwrap() - 71.0).abs() < 1e-9);
+        // Long after, short windows forget it while 24 h still has it.
+        let later = t0 + Duration::from_secs(2 * 3600);
+        assert_eq!(h.windows(later).m5_j_per_th, None);
+        assert!(h.windows(later).h24_j_per_th.is_some());
     }
 
     #[test]

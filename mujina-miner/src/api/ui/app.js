@@ -24,6 +24,28 @@
     return d >= 100 ? d.toFixed(0) : d.toFixed(1);
   }
 
+  // Boot time anchored on first sight: uptime_secs and the poll time each
+  // carry up to a second of jitter, so keep the first estimate unless the
+  // new one moves by more than a few seconds (a reboot or clock change).
+  let bootAnchorMs = null;
+  const BOOT_ANCHOR_SLACK_MS = 5000;
+  function formatBootTime(secs) {
+    if (typeof secs !== "number" || !Number.isFinite(secs) || secs < 0) {
+      bootAnchorMs = null;
+      return "—";
+    }
+    const estimate = Date.now() - secs * 1000;
+    if (bootAnchorMs === null || Math.abs(estimate - bootAnchorMs) > BOOT_ANCHOR_SLACK_MS) {
+      bootAnchorMs = estimate;
+    }
+    return new Date(bootAnchorMs).toLocaleString(undefined, {
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  }
+
   function formatUptime(secs) {
     if (typeof secs !== "number" || !Number.isFinite(secs) || secs < 0) {
       return "—";
@@ -66,6 +88,47 @@
     node.className = "badge " + stateClass;
   }
 
+  // Numeric readouts pop briefly when a live poll changes them. The first
+  // render only hydrates, so the page does not pop as a whole on load.
+  let metricsHydrated = false;
+  const lastMetricText = new Map();
+
+  function popMetric(node) {
+    if (window.getComputedStyle(node).display === "inline") {
+      node.style.display = "inline-block";
+    }
+    node.classList.remove("metric-pop");
+    // Force a reflow so the animation restarts on back-to-back changes.
+    void node.offsetWidth;
+    node.classList.add("metric-pop");
+  }
+
+  function setMetricText(node, text) {
+    if (!node || node.textContent === text) {
+      return;
+    }
+    node.textContent = text;
+    if (metricsHydrated) {
+      popMetric(node);
+    }
+  }
+
+  // For readouts that are rebuilt on every poll: pop when the text under
+  // key differs from the previous poll.
+  function trackRebuiltMetric(node, key, text) {
+    const prev = lastMetricText.get(key);
+    lastMetricText.set(key, text);
+    if (metricsHydrated && prev !== undefined && prev !== text) {
+      popMetric(node);
+    }
+  }
+
+  function metricCell(key, text) {
+    const td = makeCell(text, "mono");
+    trackRebuiltMetric(td, key, text);
+    return td;
+  }
+
   function renderChains(chains) {
     const tbody = el("chains-tbody");
     tbody.replaceChildren();
@@ -97,17 +160,20 @@
       statusTd.appendChild(badge);
       tr.appendChild(statusTd);
 
-      tr.appendChild(makeCell(Number(ch.voltage_v).toFixed(2) + " V", "mono"));
-      tr.appendChild(makeCell(ch.base_freq_mhz + " MHz", "mono"));
-      tr.appendChild(makeCell(Number(ch.hashrate_ths).toFixed(2) + " TH/s", "mono"));
-      tr.appendChild(makeCell(Number(ch.estimated_watts).toFixed(0) + " W", "mono"));
+      tr.appendChild(metricCell("chain" + ch.chain + ":v", Number(ch.voltage_v).toFixed(2) + " V"));
+      tr.appendChild(metricCell("chain" + ch.chain + ":f", ch.base_freq_mhz + " MHz"));
+      tr.appendChild(metricCell("chain" + ch.chain + ":ths", Number(ch.hashrate_ths).toFixed(2) + " TH/s"));
+      tr.appendChild(metricCell("chain" + ch.chain + ":w", Number(ch.estimated_watts).toFixed(0) + " W"));
 
       const pcb = ch.pcb_temp_c == null ? "—" : Number(ch.pcb_temp_c).toFixed(1) + "°C";
       const die = ch.die_temp_c == null ? "—" : Number(ch.die_temp_c).toFixed(1) + "°C";
-      tr.appendChild(makeCell(pcb + " / " + die, "mono"));
+      tr.appendChild(metricCell("chain" + ch.chain + ":temp", pcb + " / " + die));
 
       tr.appendChild(
-        makeCell(ch.valid_nonces + " / " + ch.duplicates + " / " + ch.hw_errors, "mono")
+        metricCell(
+          "chain" + ch.chain + ":nonces",
+          ch.valid_nonces + " / " + ch.duplicates + " / " + ch.hw_errors
+        )
       );
 
       const trimText =
@@ -144,11 +210,20 @@
       const rpm = fan.rpm == null ? "—" : fan.rpm === 0 ? "0 RPM (stopped)" : fan.rpm + " RPM";
       const pct = fan.percent == null ? "—" : fan.percent + "% PWM";
       val.textContent = rpm + " (" + pct + ")";
+      trackRebuiltMetric(val, "fan:" + fan.name, val.textContent);
 
       card.appendChild(title);
       card.appendChild(val);
       strip.appendChild(card);
     }
+  }
+
+  // Last seen state of each chip, keyed "chain:chip", so a cell pulses
+  // once when its health, clock or counters changed since the last poll.
+  const chipSeen = new Map();
+
+  function chipSignature(chip, health) {
+    return [health, chip.freq_mhz, chip.valid_nonces, chip.duplicates, chip.hw_errors].join("|");
   }
 
   function renderChipGrids(chains) {
@@ -185,6 +260,13 @@
             ? chip.health
             : "clean";
         cell.className = "chip-cell chip-" + health;
+        const key = ch.chain + ":" + chip.chip;
+        const sig = chipSignature(chip, health);
+        const prev = chipSeen.get(key);
+        if (prev !== undefined && prev !== sig) {
+          cell.classList.add("chip-pulse");
+        }
+        chipSeen.set(key, sig);
         cell.textContent = String(chip.chip);
         cell.title =
           "Chain J" +
@@ -224,45 +306,55 @@
     setBadge(el("state-badge"), feed.state_label || st, "badge-" + st);
     el("state-reason").textContent = feed.state_reason || "";
 
-    el("stat-hashrate").textContent = Number(feed.hashrate_ths || 0).toFixed(2) + " TH/s";
+    setMetricText(el("stat-hashrate"), Number(feed.hashrate_ths || 0).toFixed(2) + " TH/s");
 
     const isEst = feed.power && feed.power.estimated;
     el("stat-power-label").textContent = isEst ? "Est. Power" : "Power";
-    el("stat-power").textContent =
+    setMetricText(el("stat-power"),
       feed.power && typeof feed.power.wall_watts === "number"
         ? feed.power.wall_watts.toFixed(0) + " W"
-        : "— W";
+        : "— W");
 
     el("stat-eff-label").textContent = isEst ? "Est. Efficiency" : "Efficiency";
-    el("stat-eff").textContent =
+    setMetricText(el("stat-eff"),
       feed.power && typeof feed.power.efficiency_j_per_th === "number"
         ? feed.power.efficiency_j_per_th.toFixed(1) + " J/TH"
-        : "— J/TH";
-    el("stat-eff-best").textContent =
+        : "— J/TH");
+    const fmtEff = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(1) : "—");
+    setMetricText(el("stat-eff-windows"), feed.power
+      ? fmtEff(feed.power.efficiency_5m_j_per_th) +
+        " / " +
+        fmtEff(feed.power.efficiency_1h_j_per_th) +
+        " / " +
+        fmtEff(feed.power.efficiency_24h_j_per_th) +
+        " J/TH"
+      : "— / — / — J/TH");
+    setMetricText(el("stat-eff-best"),
       feed.power && typeof feed.power.best_efficiency_j_per_th === "number"
         ? feed.power.best_efficiency_j_per_th.toFixed(1) + " J/TH"
-        : "— J/TH";
+        : "— J/TH");
 
-    el("record-best-share-session").textContent = formatDifficulty(feed.best_share_difficulty_session);
-    el("record-best-share-all").textContent = formatDifficulty(feed.best_share_difficulty_all_time);
-    el("record-blocks-found").textContent =
-      typeof feed.blocks_found === "number" ? String(feed.blocks_found) : "0";
+    setMetricText(el("record-best-share-session"), formatDifficulty(feed.best_share_difficulty_session));
+    setMetricText(el("record-best-share-all"), formatDifficulty(feed.best_share_difficulty_all_time));
+    setMetricText(el("record-blocks-found"),
+      typeof feed.blocks_found === "number" ? String(feed.blocks_found) : "0");
 
     el("power-note").textContent = feed.power && feed.power.note ? feed.power.note : "";
-    el("stat-uptime").textContent = formatUptime(feed.uptime_secs);
+    setMetricText(el("stat-uptime"), formatUptime(feed.uptime_secs));
+    setMetricText(el("stat-booted"), formatBootTime(feed.uptime_secs));
     el("stat-autotuner").textContent = formatAutotunerStage(feed.autotuner);
 
     const pool = feed.pool || {};
     el("pool-url").textContent = pool.url || "(dummy / not configured)";
     el("pool-worker").textContent = pool.worker || "—";
-    el("pool-diff").textContent = pool.difficulty == null ? "—" : String(pool.difficulty);
+    setMetricText(el("pool-diff"), pool.difficulty == null ? "—" : String(pool.difficulty));
 
     const shares = pool.shares || {};
     const sub = shares.submitted == null ? "0" : String(shares.submitted);
     const acc = shares.accepted == null ? "—" : String(shares.accepted);
     const rej = shares.rejected == null ? "—" : String(shares.rejected);
     const stale = shares.stale == null ? "—" : String(shares.stale);
-    el("pool-shares").textContent = sub + " / " + acc + " / " + rej + " / " + stale;
+    setMetricText(el("pool-shares"), sub + " / " + acc + " / " + rej + " / " + stale);
 
     if (pool.connected) {
       setBadge(el("pool-status-badge"), "Connected", "badge-running");
@@ -277,13 +369,13 @@
     renderFanControl(feed.fan_control);
 
     const fmtWindow = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(2) : "—");
-    el("stat-hashrate-windows").textContent =
+    setMetricText(el("stat-hashrate-windows"),
       fmtWindow(feed.hashrate_5m_ths) +
       " / " +
       fmtWindow(feed.hashrate_1h_ths) +
       " / " +
       fmtWindow(feed.hashrate_24h_ths) +
-      " TH/s";
+      " TH/s");
     renderChipGrids(feed.chains || []);
 
     if (feed.config) {
@@ -300,6 +392,7 @@
     }
 
     el("last-updated").textContent = "Updated: " + new Date().toLocaleTimeString();
+    metricsHydrated = true;
   }
 
   async function refresh() {

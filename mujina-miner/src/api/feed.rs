@@ -134,6 +134,11 @@ pub struct PowerSummary {
     /// Lowest valid steady estimated efficiency recorded so far (J/TH),
     /// persisted across reboots when the state file is writable.
     pub best_efficiency_j_per_th: Option<f64>,
+    /// Rolling power-weighted 5 min / 1 h / 24 h efficiency (J/TH), null
+    /// until that window holds enough powered samples.
+    pub efficiency_5m_j_per_th: Option<f64>,
+    pub efficiency_1h_j_per_th: Option<f64>,
+    pub efficiency_24h_j_per_th: Option<f64>,
     pub note: String,
 }
 
@@ -255,6 +260,9 @@ pub fn build_live_feed(
     );
     let records = super::records::global_snapshot();
     power.best_efficiency_j_per_th = records.best_efficiency_j_per_th;
+    power.efficiency_5m_j_per_th = windows.m5_j_per_th.map(round1);
+    power.efficiency_1h_j_per_th = windows.h1_j_per_th.map(round1);
+    power.efficiency_24h_j_per_th = windows.h24_j_per_th.map(round1);
     let chains = build_chain_feeds(telemetry, &chain_watts);
 
     let primary_source = telemetry.sources.first();
@@ -542,6 +550,9 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
                 wall_watts: round1(measured_watts),
                 efficiency_j_per_th: eff,
                 best_efficiency_j_per_th: None,
+                efficiency_5m_j_per_th: None,
+                efficiency_1h_j_per_th: None,
+                efficiency_24h_j_per_th: None,
                 note: "Measured from board power telemetry".to_string(),
             },
             Vec::new(),
@@ -585,6 +596,9 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
             wall_watts,
             efficiency_j_per_th,
             best_efficiency_j_per_th: None,
+            efficiency_5m_j_per_th: None,
+            efficiency_1h_j_per_th: None,
+            efficiency_24h_j_per_th: None,
             note: "Estimated from chain voltage, chip frequency, active chip count, and fan PWM (Antminer S9 has no PSU current sensor)".to_string(),
         },
         chain_dc_watts,

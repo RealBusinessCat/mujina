@@ -116,8 +116,8 @@ pub async fn serve(
         }
     });
 
-    // Sample the aggregate hashrate every 10 s into the rolling-average
-    // history, independent of any HTTP client.
+    // Sample the aggregate hashrate and wall power every 10 s into the
+    // rolling-average history, independent of any HTTP client.
     tokio::spawn({
         let rx = miner_telemetry_rx.clone();
         let sampler_registry = board_registry.clone();
@@ -129,8 +129,12 @@ pub async fn serve(
                     _ = shutdown.cancelled() => break,
                     _ = interval.tick() => {
                         let hs = rx.borrow().hashrate as f64;
-                        super::hashrate_history::record_global(std::time::Instant::now(), hs);
-                        super::records::observe_current(&rx, &sampler_registry);
+                        let watts = super::records::observe_current(&rx, &sampler_registry);
+                        super::hashrate_history::record_global_with_power(
+                            std::time::Instant::now(),
+                            hs,
+                            watts,
+                        );
                     }
                 }
             }

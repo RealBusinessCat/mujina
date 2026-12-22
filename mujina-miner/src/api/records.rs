@@ -245,13 +245,14 @@ pub fn global_snapshot() -> RecordsSnapshot {
     with_records(|r| r.snapshot())
 }
 
-/// Sample current telemetry (with board snapshots) and consider its
-/// efficiency for the best-ever record. Called periodically by the API
+/// Sample current telemetry (with board snapshots), consider its
+/// efficiency for the best-ever record, and return the wall watts it used
+/// (None when nothing is drawing power). Called periodically by the API
 /// server so records keep updating even when no browser is open.
 pub fn observe_current(
     rx: &tokio::sync::watch::Receiver<crate::api_client::types::MinerTelemetry>,
     registry: &Mutex<super::registry::BoardRegistry>,
-) {
+) -> Option<f64> {
     let mut telemetry = rx.borrow().clone();
     telemetry.boards = registry.lock().unwrap_or_else(|e| e.into_inner()).boards();
     let fans: Vec<_> = telemetry
@@ -264,6 +265,7 @@ pub fn observe_current(
         .m5_hs
         .map(|v| v / 1e12);
     observe_efficiency_global(power.wall_watts, telemetry.hashrate as f64 / 1e12, m5);
+    (power.wall_watts.is_finite() && power.wall_watts > 0.0).then_some(power.wall_watts)
 }
 
 #[cfg(test)]
