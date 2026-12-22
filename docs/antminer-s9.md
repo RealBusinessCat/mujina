@@ -20,6 +20,7 @@ in software before it is reported as a share.
 - [Quick test from /tmp (non-destructive)](#quick-test-from-tmp-non-destructive)
 - [Persistent install](#persistent-install)
 - [SD card MAC address](#sd-card-mac-address)
+- [Permanent NAND installation](#permanent-nand-installation)
 - [Configuration reference](#configuration-reference)
 - [Safety behavior](#safety-behavior)
 - [Building from source](#building-from-source)
@@ -238,6 +239,97 @@ and routers expect each MAC to identify one device, so duplicates cause
 dropped or misdirected traffic, flapping connections and unstable DHCP
 leases on both miners. Only copy a MAC back onto a card for the same
 miner, and never reuse a saved MAC file for a different miner.
+
+## Permanent NAND installation
+
+Once you have verified Mujina from a microSD card, you can install it
+permanently onto the Antminer S9's onboard 256 MiB NAND flash with
+[`contrib/antminer-s9/install-nand.sh`](../contrib/antminer-s9/install-nand.sh)
+so the miner boots Mujina without a microSD card inserted.
+
+### Prerequisites
+
+- **Boot from microSD** with jumper **JP4** (next to the microSD slot)
+  in the SD position. `install-nand.sh` refuses to run if the miner is
+  booted from NAND.
+- **NAND-enabled kernel & `mtd-utils`**: the SD-only test image
+  disables the NAND controller (`&nfc0 { status = "disabled"; }`) so
+  testing never touches NAND. Before flashing NAND, boot an SD image
+  built with `&nfc0 { status = "okay"; }` in the device tree and
+  `mtd-utils` (`flash_erase`, `nandwrite`, `nanddump`) installed,
+  and verify `cat /proc/mtd` lists your board's partitions.
+- **Stage payloads and `SHA256SUMS`**: place the NAND payload files
+  (`boot.bin`, `u-boot.img`, `system.bit.gz`, `fit.itb`,
+  `rootfs.ubi`, or your custom set) and their `SHA256SUMS` manifest
+  in `/boot/nand` (or pass `--payload-dir <dir>`).
+
+### Steps
+
+1. Copy `install-nand.sh` to the miner (or bundle it into the SD image
+   rootfs as `/usr/sbin/mujina-install-nand`) and run a dry run first:
+
+   ```sh
+   scp contrib/antminer-s9/install-nand.sh root@<miner>:/usr/sbin/mujina-install-nand
+   ssh root@<miner>
+   chmod 755 /usr/sbin/mujina-install-nand
+   mujina-install-nand --payload-dir /boot/nand --dry-run
+   ```
+
+   `--dry-run` checks hardware compatibility, confirms microSD boot,
+   parses `/proc/mtd`, checks every payload size against its target
+   partition, and verifies every SHA-256 checksum without writing
+   backups or touching NAND.
+
+2. Run the live install (choose a `--backup-dir` on a partition with
+   enough free space for the existing NAND dumps):
+
+   ```sh
+   mujina-install-nand --payload-dir /boot/nand --backup-dir /mnt/backup/nand-orig
+   ```
+
+   Review the printed table and type `YES` to proceed (or pass
+   `--yes` for non-interactive runs). Before erasing any NAND block,
+   the script dumps the existing target partitions with `nanddump`,
+   saves `/proc/mtd`, preserves `/boot/mac-address.txt` and
+   `/boot/mujina.env` if present, and writes a `SHA256SUMS` manifest
+   into the backup directory. After each `flash_erase` +
+   `nandwrite -p`, it reads the partition back with `nanddump` and
+   verifies the SHA-256 hash.
+
+3. Switch back to NAND boot:
+
+   1. Power off cleanly (`poweroff`, wait for the LEDs to stop, then
+      unplug the PSU).
+   2. Move jumper **JP4** back to the NAND position.
+   3. Remove the microSD card and power the miner on.
+
+### Backup and recovery
+
+Keep your `nand-backup-*` directory (and its `SHA256SUMS`) on your
+computer. To restore the original NAND firmware at any time:
+
+1. Move jumper **JP4** to the SD position, insert the NAND-capable
+   microSD card, and boot the miner.
+2. Copy the backup directory onto the miner (for example `/tmp/nand-orig`)
+   and create a partition map file listing each `<mtd-name>:<dump-file>`
+   pair from `proc-mtd.txt`, e.g.:
+
+   ```text
+   boot:mtd0-boot.bin
+   uboot:mtd1-uboot.bin
+   fpga:mtd2-fpga.bin
+   kernel:mtd3-kernel.bin
+   rootfs:mtd4-rootfs.bin
+   ```
+
+3. Re-flash the original dumps using the backup's own `SHA256SUMS`:
+
+   ```sh
+   mujina-install-nand --payload-dir /tmp/nand-orig --map /tmp/rollback.map --skip-backup
+   ```
+
+4. Power off, move **JP4** back to NAND, remove the microSD card, and
+   power on.
 
 ## Configuration reference
 

@@ -1,0 +1,618 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# install-nand.sh: permanent microSD-to-NAND installer for Mujina on the
+# Antminer S9 (Zynq-7010 control board).
+#
+# Run this script ON THE MINER after booting from a NAND-capable Mujina
+# microSD image (jumper JP4 in the SD position). It never runs on a live
+# NAND rootfs.
+#
+# Safety sequence (all checks run before any NAND block is erased):
+#   1. Verify Antminer S9 / Zynq-7010 hardware and microSD boot source.
+#   2. Verify required mtd-utils (flash_erase, nandwrite, nanddump) and
+#      sha256sum are installed.
+#   3. Parse /proc/mtd dynamically and verify every target partition exists
+#      and is large enough for its payload.
+#   4. Verify SHA-256 checksums of every payload file against SHA256SUMS.
+#   5. Back up existing NAND partitions (plus /boot/mac-address.txt and
+#      /boot/mujina.env if present) with free-space check and SHA256SUMS.
+#   6. Erase and flash each partition (flash_erase + nandwrite -p), then
+#      read back and verify SHA-256 unless --no-verify is passed.
+
+set -eu
+umask 022
+LC_ALL=C
+export LC_ALL
+
+PROG=install-nand.sh
+
+# System paths (MUJINA_NAND_* overrides exist strictly for off-rig tests).
+PROC_MTD=${MUJINA_NAND_PROC_MTD:-/proc/mtd}
+PROC_CMDLINE=${MUJINA_NAND_PROC_CMDLINE:-/proc/cmdline}
+PROC_MOUNTS=${MUJINA_NAND_PROC_MOUNTS:-/proc/mounts}
+DT_COMPAT=${MUJINA_NAND_DT_COMPAT:-/proc/device-tree/compatible}
+DEV_DIR=${MUJINA_NAND_DEV_DIR:-/dev}
+
+# Defaults.
+PAYLOAD_DIR=/boot/nand
+CHECKSUMS_FILE=""
+MAP_FILE=""
+BOOT_DIR=/boot
+BACKUP_DIR=""
+DRY_RUN=0
+ASSUME_YES=0
+SKIP_BACKUP=0
+NO_VERIFY=0
+
+# Default Mujina S9 NAND partition-to-payload mapping (matching the OpenWrt
+# Antminer S9 build recipe payloads). Override with --map <file> if your
+# board DTB uses different partition names or payload filenames.
+DEFAULT_MAP='boot:boot.bin
+uboot:u-boot.img
+fpga:system.bit.gz
+kernel:fit.itb
+rootfs:rootfs.ubi'
+
+TMPDIR_WORK=""
+
+cleanup() {
+	if [ -n "$TMPDIR_WORK" ] && [ -d "$TMPDIR_WORK" ]; then
+		rm -rf "$TMPDIR_WORK"
+	fi
+}
+trap cleanup EXIT INT TERM
+
+usage() {
+	cat <<EOF
+Usage:
+  $PROG [options]
+
+Permanent microSD-to-NAND installer for Mujina on the Antminer S9.
+Must be run on the miner while booted from microSD (JP4 in SD position).
+
+Options:
+  --payload-dir <dir>   Directory with NAND payloads and SHA256SUMS
+                        (default: /boot/nand).
+  --checksums <file>    SHA-256 manifest file
+                        (default: <payload-dir>/SHA256SUMS).
+  --map <file>          Partition map ('<mtd-name>:<filename>' per line;
+                        '#' comments and blank lines allowed). Default map:
+                          boot:boot.bin
+                          uboot:u-boot.img
+                          fpga:system.bit.gz
+                          kernel:fit.itb
+                          rootfs:rootfs.ubi
+  --boot-dir <dir>      Mounted SD BOOT partition for default backups and
+                        preserving mac-address.txt / mujina.env
+                        (default: /boot).
+  --backup-dir <dir>    Directory for pre-flash NAND backups
+                        (default: <boot-dir>/nand-backup-<YYYYMMDD-HHMMSS>).
+  --skip-backup         Skip pre-flash nanddump backup (not recommended).
+  --no-verify           Skip post-write nanddump readback verification.
+  --dry-run             Run all checks and print the exact flash plan
+                        without writing backups or modifying NAND.
+  --yes                 Skip the interactive 'YES' confirmation prompt.
+  -h, --help            Show this help message.
+EOF
+}
+
+die() {
+	printf '%s: error: %s\n' "$PROG" "$*" >&2
+	exit 1
+}
+
+warn() {
+	printf '%s: warning: %s\n' "$PROG" "$*" >&2
+}
+
+info() {
+	printf '%s: %s\n' "$PROG" "$*"
+}
+
+# Reject empty paths, leading '-' (option injection), and control characters.
+check_safe_path() {
+	label=$1
+	val=$2
+	[ -n "$val" ] || die "$label must not be empty"
+	case "$val" in
+		-*) die "$label must not start with '-': $val" ;;
+	esac
+	# Reject ASCII control chars (including newline, CR, tab, ESC).
+	cleaned=$(printf '%s' "$val" | tr -d '\001-\037\177')
+	if [ "$cleaned" != "$val" ]; then
+		die "$label contains control characters"
+	fi
+}
+
+check_regular_file() {
+	label=$1
+	path=$2
+	check_safe_path "$label" "$path"
+	if [ -L "$path" ]; then
+		die "$label is a symlink (refusing to follow): $path"
+	fi
+	if [ ! -f "$path" ] || [ ! -r "$path" ]; then
+		die "$label does not exist or is not a readable regular file: $path"
+	fi
+}
+
+check_safe_dir() {
+	label=$1
+	path=$2
+	check_safe_path "$label" "$path"
+	if [ -L "$path" ]; then
+		die "$label is a symlink (refusing to follow): $path"
+	fi
+	if [ ! -d "$path" ]; then
+		die "$label is not a directory: $path"
+	fi
+}
+
+validate_part_name() {
+	name=$1
+	case "$name" in
+		""|*[!A-Za-z0-9._-]*)
+			die "invalid MTD partition name: $name"
+			;;
+	esac
+}
+
+validate_filename() {
+	fname=$1
+	case "$fname" in
+		""|.|..|*/*|*[!A-Za-z0-9._-]*)
+			die "invalid payload filename (must be a safe basename): $fname"
+			;;
+	esac
+}
+
+validate_sha256_hex() {
+	h=$1
+	if ! printf '%s\n' "$h" | grep -qE '^[0-9a-f]{64}$'; then
+		return 1
+	fi
+	return 0
+}
+
+file_size_bytes() {
+	wc -c < "$1" | tr -d ' \t\r\n'
+}
+
+sha256_of_file() {
+	sha256sum "$1" | awk '{print tolower($1)}'
+}
+
+# Parse CLI arguments.
+parse_args() {
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--payload-dir)
+				[ $# -ge 2 ] || die "--payload-dir requires an argument"
+				PAYLOAD_DIR=$2; shift 2 ;;
+			--checksums)
+				[ $# -ge 2 ] || die "--checksums requires an argument"
+				CHECKSUMS_FILE=$2; shift 2 ;;
+			--map)
+				[ $# -ge 2 ] || die "--map requires an argument"
+				MAP_FILE=$2; shift 2 ;;
+			--boot-dir)
+				[ $# -ge 2 ] || die "--boot-dir requires an argument"
+				BOOT_DIR=$2; shift 2 ;;
+			--backup-dir)
+				[ $# -ge 2 ] || die "--backup-dir requires an argument"
+				BACKUP_DIR=$2; shift 2 ;;
+			--skip-backup)
+				SKIP_BACKUP=1; shift ;;
+			--no-verify)
+				NO_VERIFY=1; shift ;;
+			--dry-run)
+				DRY_RUN=1; shift ;;
+			--yes)
+				ASSUME_YES=1; shift ;;
+			-h|--help)
+				usage; exit 0 ;;
+			*)
+				die "unknown argument: $1 (see --help)" ;;
+		esac
+	done
+
+	check_safe_path "payload directory" "$PAYLOAD_DIR"
+	check_safe_path "boot directory" "$BOOT_DIR"
+	check_safe_path "PROC_MTD" "$PROC_MTD"
+	check_safe_path "PROC_CMDLINE" "$PROC_CMDLINE"
+	check_safe_path "PROC_MOUNTS" "$PROC_MOUNTS"
+	check_safe_path "DT_COMPAT" "$DT_COMPAT"
+	check_safe_path "DEV_DIR" "$DEV_DIR"
+
+	if [ -z "$CHECKSUMS_FILE" ]; then
+		CHECKSUMS_FILE="$PAYLOAD_DIR/SHA256SUMS"
+	fi
+	check_safe_path "checksums file" "$CHECKSUMS_FILE"
+
+	if [ -n "$MAP_FILE" ]; then
+		check_safe_path "partition map file" "$MAP_FILE"
+	fi
+
+	if [ -z "$BACKUP_DIR" ]; then
+		ts=$(date +%Y%m%d-%H%M%S)
+		BACKUP_DIR="$BOOT_DIR/nand-backup-$ts"
+	fi
+	check_safe_path "backup directory" "$BACKUP_DIR"
+}
+
+# Step 1: Verify Antminer S9 / Zynq-7010 hardware and microSD boot source.
+check_hardware_and_boot_source() {
+	if [ ! -r "$DT_COMPAT" ]; then
+		die "cannot read device-tree compatible string ($DT_COMPAT); refusing to run on unknown hardware"
+	fi
+	compat_list=$(tr '\0' '\n' < "$DT_COMPAT")
+	if ! printf '%s\n' "$compat_list" | grep -qE '^(bitmain,antminer-s9|xlnx,zynq-7000)$'; then
+		die "unsupported hardware (expected bitmain,antminer-s9 or xlnx,zynq-7000 in $DT_COMPAT)"
+	fi
+
+	if [ ! -r "$PROC_CMDLINE" ]; then
+		die "cannot read kernel command line ($PROC_CMDLINE)"
+	fi
+	cmdline=$(cat "$PROC_CMDLINE")
+
+	# Reject explicit NAND root bootargs.
+	case " $cmdline " in
+		*" root=ubi"*|*" root=/dev/mtdblock"*)
+			die "kernel command line indicates NAND rootfs; boot from microSD (JP4 in SD position) before running $PROG"
+			;;
+	esac
+
+	# Require microSD rootfs in kernel command line.
+	if ! printf ' %s \n' "$cmdline" | grep -qE ' root=/dev/mmcblk0p[0-9]+ '; then
+		die "system does not appear to be booted from microSD (expected root=/dev/mmcblk0pN in $PROC_CMDLINE)"
+	fi
+
+	# Double-check /proc/mounts to ensure '/' is not mounted on NAND / UBIFS.
+	if [ ! -r "$PROC_MOUNTS" ]; then
+		die "cannot read mount table ($PROC_MOUNTS)"
+	fi
+	root_mount=$(awk '$2 == "/" { print $1 " " $3 }' "$PROC_MOUNTS")
+	if [ -z "$root_mount" ]; then
+		die "could not determine root filesystem mount from $PROC_MOUNTS"
+	fi
+	if printf '%s\n' "$root_mount" | grep -qE '(^/dev/mtdblock|^ubi[0-9]| ubifs$| jffs2$)'; then
+		die "root filesystem '/' is mounted on NAND ($root_mount); refusing to overwrite live NAND"
+	fi
+}
+
+# Step 2: Verify required mtd-utils and checksum tools exist.
+check_required_tools() {
+	missing=""
+	for cmd in sha256sum flash_erase nandwrite; do
+		if ! command -v "$cmd" >/dev/null 2>&1; then
+			missing="$missing $cmd"
+		fi
+	done
+	if [ "$SKIP_BACKUP" -eq 0 ] || [ "$NO_VERIFY" -eq 0 ]; then
+		if ! command -v nanddump >/dev/null 2>&1; then
+			missing="$missing nanddump"
+		fi
+	fi
+	if [ -n "$missing" ]; then
+		die "missing required tool(s):$missing (install mtd-utils / nand-utils)"
+	fi
+}
+
+# Step 3: Parse /proc/mtd dynamically into $TMPDIR_WORK/mtd.tsv.
+# Format: <dev>\t<size_dec>\t<erasesize_dec>\t<name>
+parse_proc_mtd() {
+	if [ ! -r "$PROC_MTD" ]; then
+		die "cannot read $PROC_MTD (is NAND enabled in the kernel device tree?)"
+	fi
+
+	mtd_tsv="$TMPDIR_WORK/mtd.tsv"
+	: > "$mtd_tsv"
+	count=0
+
+	while IFS= read -r line; do
+		case "$line" in
+			""|dev:*) continue ;;
+		esac
+		if ! printf '%s\n' "$line" | grep -qE '^mtd[0-9]+: [0-9a-fA-F]+ [0-9a-fA-F]+ "[^"]+"$'; then
+			die "malformed line in $PROC_MTD: $line"
+		fi
+		dev=$(printf '%s\n' "$line" | awk -F: '{print $1}')
+		rest=$(printf '%s\n' "$line" | sed 's/^mtd[0-9]*: //')
+		size_hex=$(printf '%s\n' "$rest" | awk '{print $1}')
+		erase_hex=$(printf '%s\n' "$rest" | awk '{print $2}')
+		name=$(printf '%s\n' "$rest" | sed -n 's/^[^"]*"\([^"]*\)"$/\1/p')
+
+		validate_part_name "$name"
+		size_dec=$((0x$size_hex))
+		erase_dec=$((0x$erase_hex))
+		if [ "$size_dec" -le 0 ] || [ "$erase_dec" -le 0 ]; then
+			die "invalid zero size/erasesize for $dev ($name) in $PROC_MTD"
+		fi
+
+		# Reject duplicate partition names to avoid flashing the wrong MTD.
+		if awk -F '\t' -v n="$name" '$4 == n { found=1 } END { exit !found }' "$mtd_tsv"; then
+			die "duplicate MTD partition name '$name' in $PROC_MTD"
+		fi
+
+		printf '%s\t%s\t%s\t%s\n' "$dev" "$size_dec" "$erase_dec" "$name" >> "$mtd_tsv"
+		count=$((count + 1))
+	done < "$PROC_MTD"
+
+	if [ "$count" -eq 0 ]; then
+		die "no MTD partitions found in $PROC_MTD (the SD-only Mujina image disables &nfc0; boot a NAND-enabled SD image first)"
+	fi
+}
+
+# Load SHA256SUMS into $TMPDIR_WORK/checksums.tsv (<filename>\t<sha256>).
+load_checksums() {
+	check_regular_file "checksums file" "$CHECKSUMS_FILE"
+	sums_tsv="$TMPDIR_WORK/checksums.tsv"
+	: > "$sums_tsv"
+
+	while IFS= read -r raw; do
+		# Strip optional trailing CR.
+		line=$(printf '%s' "$raw" | tr -d '\r')
+		case "$line" in
+			""|\#*) continue ;;
+		esac
+		if ! printf '%s\n' "$line" | grep -qE '^[0-9a-fA-F]{64} [ \*][^[:space:]]+$'; then
+			die "malformed entry in $CHECKSUMS_FILE: $line"
+		fi
+		hash=$(printf '%s\n' "$line" | awk '{print tolower($1)}')
+		fname=$(printf '%s\n' "$line" | sed -E 's/^[0-9a-fA-F]{64} [ \*]//')
+		# Normalize optional leading './' in sha256sum output.
+		fname=${fname#./}
+		validate_filename "$fname"
+		validate_sha256_hex "$hash" || die "invalid SHA-256 hash in $CHECKSUMS_FILE"
+
+		if awk -F '\t' -v f="$fname" '$1 == f { found=1 } END { exit !found }' "$sums_tsv"; then
+			die "duplicate checksum entry for '$fname' in $CHECKSUMS_FILE"
+		fi
+		printf '%s\t%s\n' "$fname" "$hash" >> "$sums_tsv"
+	done < "$CHECKSUMS_FILE"
+}
+
+# Step 4: Build & validate the flash plan ($TMPDIR_WORK/plan.tsv).
+# Format: <mtd_dev>\t<part_name>\t<part_size>\t<erasesize>\t<filename>\t<payload_path>\t<payload_size>\t<sha256>
+build_and_verify_plan() {
+	check_safe_dir "payload directory" "$PAYLOAD_DIR"
+	load_checksums
+
+	map_src="$TMPDIR_WORK/map.txt"
+	if [ -n "$MAP_FILE" ]; then
+		check_regular_file "partition map file" "$MAP_FILE"
+		cp "$MAP_FILE" "$map_src"
+	else
+		printf '%s\n' "$DEFAULT_MAP" > "$map_src"
+	fi
+
+	plan_tsv="$TMPDIR_WORK/plan.tsv"
+	: > "$plan_tsv"
+	plan_count=0
+
+	while IFS= read -r raw; do
+		line=$(printf '%s' "$raw" | tr -d '\r')
+		case "$line" in
+			""|\#*) continue ;;
+		esac
+		if ! printf '%s\n' "$line" | grep -qE '^[A-Za-z0-9._-]+:[A-Za-z0-9._-]+$'; then
+			die "malformed partition map entry (expected '<mtd-name>:<filename>'): $line"
+		fi
+		part_name=${line%%:*}
+		fname=${line#*:}
+		validate_part_name "$part_name"
+		validate_filename "$fname"
+
+		# Reject duplicate target partitions in the map.
+		if awk -F '\t' -v p="$part_name" '$2 == p { found=1 } END { exit !found }' "$plan_tsv"; then
+			die "duplicate target partition '$part_name' in partition map"
+		fi
+
+		# Find partition in parsed /proc/mtd.
+		mtd_row=$(awk -F '\t' -v p="$part_name" '$4 == p { print $1 "\t" $2 "\t" $3; exit }' "$TMPDIR_WORK/mtd.tsv")
+		if [ -z "$mtd_row" ]; then
+			avail=$(awk -F '\t' '{ printf "%s ", $4 }' "$TMPDIR_WORK/mtd.tsv")
+			die "expected MTD partition '$part_name' not found in $PROC_MTD (available: ${avail% })"
+		fi
+		mtd_dev=$(printf '%s\n' "$mtd_row" | awk -F '\t' '{print $1}')
+		part_size=$(printf '%s\n' "$mtd_row" | awk -F '\t' '{print $2}')
+		erase_size=$(printf '%s\n' "$mtd_row" | awk -F '\t' '{print $3}')
+
+		dev_path="$DEV_DIR/$mtd_dev"
+		if [ "$DEV_DIR" = "/dev" ]; then
+			[ -c "$dev_path" ] || die "MTD character device missing: $dev_path"
+		else
+			[ -e "$dev_path" ] || die "MTD device node missing: $dev_path"
+		fi
+
+		payload_path="$PAYLOAD_DIR/$fname"
+		check_regular_file "payload '$fname'" "$payload_path"
+
+		payload_size=$(file_size_bytes "$payload_path")
+		if [ "$payload_size" -le 0 ]; then
+			die "payload '$fname' is empty (0 bytes)"
+		fi
+		if [ "$payload_size" -gt "$part_size" ]; then
+			die "payload '$fname' ($payload_size bytes) exceeds partition '$part_name' ($mtd_dev, $part_size bytes)"
+		fi
+
+		expected_sha=$(awk -F '\t' -v f="$fname" '$1 == f { print $2; exit }' "$TMPDIR_WORK/checksums.tsv")
+		if [ -z "$expected_sha" ]; then
+			die "no SHA-256 checksum found for '$fname' in $CHECKSUMS_FILE"
+		fi
+
+		actual_sha=$(sha256_of_file "$payload_path")
+		if [ "$actual_sha" != "$expected_sha" ]; then
+			die "SHA-256 mismatch for '$fname': expected $expected_sha, got $actual_sha"
+		fi
+
+		printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+			"$mtd_dev" "$part_name" "$part_size" "$erase_size" \
+			"$fname" "$payload_path" "$payload_size" "$expected_sha" >> "$plan_tsv"
+		plan_count=$((plan_count + 1))
+	done < "$map_src"
+
+	if [ "$plan_count" -eq 0 ]; then
+		die "partition map produced zero partitions to flash"
+	fi
+}
+
+print_plan() {
+	info "Hardware & microSD boot verified."
+	info "All payload SHA-256 checksums verified."
+	if [ "$SKIP_BACKUP" -eq 1 ]; then
+		info "Pre-flash NAND backup: SKIPPED (--skip-backup)"
+	else
+		info "Pre-flash NAND backup: $BACKUP_DIR"
+	fi
+	if [ "$NO_VERIFY" -eq 1 ]; then
+		info "Post-write readback verify: SKIPPED (--no-verify)"
+	else
+		info "Post-write readback verify: ENABLED"
+	fi
+	printf '\nPlanned NAND writes:\n'
+	printf '  %-6s %-12s %10s  %-20s %10s  %s\n' "DEV" "PARTITION" "PART_BYTES" "PAYLOAD" "FILE_BYTES" "SHA256"
+	while IFS="$(printf '\t')" read -r mtd_dev part_name part_size erase_size fname payload_path payload_size expected_sha; do
+		printf '  %-6s %-12s %10s  %-20s %10s  %s\n' \
+			"$mtd_dev" "$part_name" "$part_size" "$fname" "$payload_size" "$expected_sha"
+	done < "$TMPDIR_WORK/plan.tsv"
+	printf '\n'
+}
+
+confirm_flash() {
+	if [ "$ASSUME_YES" -eq 1 ]; then
+		return 0
+	fi
+	printf 'WARNING: This will erase and overwrite the Antminer S9 NAND partitions listed above.\n'
+	printf 'Type YES to continue, or anything else to abort: '
+	if ! IFS= read -r answer; then
+		die "aborted (no interactive confirmation; pass --yes for non-interactive runs)"
+	fi
+	if [ "$answer" != "YES" ]; then
+		die "aborted by user"
+	fi
+}
+
+# Step 5: Pre-flash NAND backup with free-space check and SHA256SUMS manifest.
+backup_nand() {
+	if [ "$SKIP_BACKUP" -eq 1 ]; then
+		warn "skipping pre-flash NAND backup (--skip-backup)"
+		return 0
+	fi
+
+	# Calculate total bytes needed (sum of target partition sizes + 1 MiB margin).
+	total_bytes=1048576
+	while IFS="$(printf '\t')" read -r mtd_dev part_name part_size _rest; do
+		total_bytes=$((total_bytes + part_size))
+	done < "$TMPDIR_WORK/plan.tsv"
+
+	if [ -L "$BACKUP_DIR" ]; then
+		die "backup directory is a symlink: $BACKUP_DIR"
+	fi
+	if [ -e "$BACKUP_DIR" ]; then
+		die "backup directory already exists (refusing to overwrite): $BACKUP_DIR"
+	fi
+
+	parent_dir=$(dirname "$BACKUP_DIR")
+	check_safe_dir "backup parent directory" "$parent_dir"
+	[ -w "$parent_dir" ] || die "backup parent directory is not writable: $parent_dir"
+
+	avail_kb=$(df -Pk "$parent_dir" | awk 'NR==2 { print $4 }')
+	case "$avail_kb" in
+		""|*[!0-9]*) die "could not determine free disk space on $parent_dir" ;;
+	esac
+	avail_bytes=$((avail_kb * 1024))
+	if [ "$avail_bytes" -lt "$total_bytes" ]; then
+		die "insufficient free space in $parent_dir for NAND backup (need $total_bytes bytes, have $avail_bytes bytes; pass --backup-dir on a larger volume or --skip-backup)"
+	fi
+
+	mkdir -m 0755 "$BACKUP_DIR" || die "failed to create backup directory: $BACKUP_DIR"
+
+	info "backing up target NAND partitions to $BACKUP_DIR ..."
+	while IFS="$(printf '\t')" read -r mtd_dev part_name _rest; do
+		out_bin="$BACKUP_DIR/${mtd_dev}-${part_name}.bin"
+		info "  nanddump $DEV_DIR/$mtd_dev -> $out_bin"
+		nanddump -f "$out_bin" "$DEV_DIR/$mtd_dev" || die "nanddump failed for $mtd_dev ($part_name)"
+	done < "$TMPDIR_WORK/plan.tsv"
+
+	cp "$PROC_MTD" "$BACKUP_DIR/proc-mtd.txt"
+
+	# Preserve existing SD card MAC and miner config if present as regular files.
+	if [ -d "$BOOT_DIR" ] && [ ! -L "$BOOT_DIR" ]; then
+		for cfg in mac-address.txt mujina.env; do
+			cfg_path="$BOOT_DIR/$cfg"
+			if [ -f "$cfg_path" ] && [ ! -L "$cfg_path" ]; then
+				cp "$cfg_path" "$BACKUP_DIR/$cfg"
+				info "  preserved $cfg_path -> $BACKUP_DIR/$cfg"
+			fi
+		done
+	fi
+
+	# Write SHA256SUMS manifest inside the backup directory.
+	(
+		cd "$BACKUP_DIR"
+		: > SHA256SUMS
+		for f in *.bin proc-mtd.txt mac-address.txt mujina.env; do
+			[ -f "$f" ] || continue
+			sha256sum "$f" >> SHA256SUMS
+		done
+	)
+	info "backup complete; manifest written to $BACKUP_DIR/SHA256SUMS"
+}
+
+# Step 6: Erase, flash, and optionally verify each partition.
+flash_nand() {
+	while IFS="$(printf '\t')" read -r mtd_dev part_name part_size erase_size fname payload_path payload_size expected_sha; do
+		dev_path="$DEV_DIR/$mtd_dev"
+		info "erasing $dev_path ($part_name) ..."
+		flash_erase -q "$dev_path" 0 0 || die "flash_erase failed on $dev_path ($part_name)"
+
+		info "writing $fname ($payload_size bytes) -> $dev_path ($part_name) ..."
+		nandwrite -p -q "$dev_path" "$payload_path" || die "nandwrite failed on $dev_path ($part_name)"
+
+		if [ "$NO_VERIFY" -eq 0 ]; then
+			info "verifying readback of $dev_path ($part_name) ..."
+			verify_bin="$TMPDIR_WORK/verify-${mtd_dev}.bin"
+			nanddump -l "$payload_size" -f "$verify_bin" "$dev_path" \
+				|| die "nanddump readback failed on $dev_path ($part_name)"
+			actual_sha=$(head -c "$payload_size" "$verify_bin" | sha256sum | awk '{print tolower($1)}')
+			rm -f "$verify_bin"
+			if [ "$actual_sha" != "$expected_sha" ]; then
+				die "POST-WRITE VERIFICATION FAILED on $dev_path ($part_name): expected $expected_sha, got $actual_sha (backup is in $BACKUP_DIR)"
+			fi
+			info "  verified $dev_path ($part_name): OK"
+		fi
+	done < "$TMPDIR_WORK/plan.tsv"
+}
+
+main() {
+	parse_args "$@"
+	TMPDIR_WORK=$(mktemp -d)
+	check_hardware_and_boot_source
+	check_required_tools
+	parse_proc_mtd
+	build_and_verify_plan
+	print_plan
+
+	if [ "$DRY_RUN" -eq 1 ]; then
+		info "DRY RUN: no backups were written and no NAND blocks were erased or flashed."
+		exit 0
+	fi
+
+	confirm_flash
+	backup_nand
+	flash_nand
+	sync
+
+	info "NAND installation complete!"
+	info "Next steps:"
+	info "  1. Power off the Antminer S9 cleanly (poweroff, wait for LEDs to stop, unplug PSU)."
+	info "  2. Move jumper JP4 (next to the microSD slot) back to the NAND position."
+	info "  3. Remove the microSD card and power the miner back on."
+	if [ "$SKIP_BACKUP" -eq 0 ]; then
+		info "Your pre-flash NAND backup is saved at: $BACKUP_DIR"
+	fi
+}
+
+main "$@"

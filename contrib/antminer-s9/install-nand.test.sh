@@ -1,0 +1,356 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Tests for install-nand.sh. Run: sh install-nand.test.sh [path/to/install-nand.sh]
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+INST=${1:-$HERE/install-nand.sh}
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+
+pass=0
+fail=0
+
+ok() { pass=$((pass + 1)); }
+bad() { fail=$((fail + 1)); printf 'FAIL: %s\n' "$*"; }
+
+# Create mock mtd-utils in $T/bin that operate on regular files under $T/dev.
+mkdir -p "$T/bin"
+
+cat > "$T/bin/flash_erase" <<'EOF'
+#!/bin/sh
+set -eu
+log="${MOCK_LOG:?}"
+printf 'flash_erase %s\n' "$*" >> "$log"
+# Expect: flash_erase [-q] <dev> 0 0
+if [ "$1" = "-q" ]; then shift; fi
+dev=$1
+: > "$dev"
+EOF
+
+cat > "$T/bin/nandwrite" <<'EOF'
+#!/bin/sh
+set -eu
+log="${MOCK_LOG:?}"
+printf 'nandwrite %s\n' "$*" >> "$log"
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-p|-q) shift ;;
+		*) break ;;
+	esac
+done
+dev=$1
+src=$2
+cp "$src" "$dev"
+EOF
+
+cat > "$T/bin/nanddump" <<'EOF'
+#!/bin/sh
+set -eu
+log="${MOCK_LOG:?}"
+printf 'nanddump %s\n' "$*" >> "$log"
+length=""
+out=""
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-l) length=$2; shift 2 ;;
+		-f) out=$2; shift 2 ;;
+		-q|--omitoob) shift ;;
+		*) break ;;
+	esac
+done
+dev=$1
+if [ -n "${MOCK_CORRUPT_READBACK:-}" ] && [ -n "$length" ]; then
+	printf 'CORRUPTED_DATA' > "$out"
+	exit 0
+fi
+if [ -n "$length" ]; then
+	head -c "$length" "$dev" > "$out"
+else
+	cp "$dev" "$out"
+fi
+EOF
+
+chmod +x "$T/bin/flash_erase" "$T/bin/nandwrite" "$T/bin/nanddump"
+
+# Helper to build a fresh mock S9 SD-booted environment in $T/env_<name>.
+setup_env() {
+	envdir="$T/env_$1"
+	rm -rf "$envdir"
+	mkdir -p "$envdir/proc" "$envdir/dev" "$envdir/boot/nand" "$envdir/orig"
+
+	# Zynq-7010 / Antminer S9 compatible string with NUL separators.
+	printf 'bitmain,antminer-s9\0xlnx,zynq-7000\0' > "$envdir/proc/compatible"
+	printf 'console=ttyPS0,115200n8 root=/dev/mmcblk0p2 rootwait mem=512M mujina.fpga=ok\n' > "$envdir/proc/cmdline"
+	cat > "$envdir/proc/mounts" <<'EOF'
+/dev/root / squashfs ro,relatime 0 0
+/dev/mmcblk0p2 /overlay ext4 rw,noatime 0 0
+/dev/mmcblk0p1 /boot vfat rw,noatime 0 0
+EOF
+
+	cat > "$envdir/proc/mtd" <<'EOF'
+dev:    size   erasesize  name
+mtd0: 00100000 00020000 "boot"
+mtd1: 00200000 00020000 "uboot"
+mtd2: 00100000 00020000 "fpga"
+mtd3: 00800000 00020000 "kernel"
+mtd4: 01000000 00020000 "rootfs"
+EOF
+
+	# Seed original NAND contents.
+	printf 'ORIG_BOOT_BIN_DATA_000' > "$envdir/dev/mtd0"
+	printf 'ORIG_UBOOT_IMG_DATA_111' > "$envdir/dev/mtd1"
+	printf 'ORIG_FPGA_BIT_DATA_222' > "$envdir/dev/mtd2"
+	printf 'ORIG_KERNEL_FIT_DATA_333' > "$envdir/dev/mtd3"
+	printf 'ORIG_ROOTFS_UBI_DATA_444' > "$envdir/dev/mtd4"
+	cp "$envdir/dev"/mtd* "$envdir/orig/"
+
+	# Seed SD /boot config files.
+	printf '02:00:00:00:00:42\n' > "$envdir/boot/mac-address.txt"
+	printf 'MUJINA_POOL_URL=stratum+tcp://pool.example.com:3333\n' > "$envdir/boot/mujina.env"
+
+	# Seed new payloads & SHA256SUMS.
+	printf 'NEW_BOOT_BIN_PAYLOAD_v2' > "$envdir/boot/nand/boot.bin"
+	printf 'NEW_UBOOT_IMG_PAYLOAD_v2' > "$envdir/boot/nand/u-boot.img"
+	printf 'NEW_FPGA_BIT_PAYLOAD_v2' > "$envdir/boot/nand/system.bit.gz"
+	printf 'NEW_KERNEL_FIT_PAYLOAD_v2' > "$envdir/boot/nand/fit.itb"
+	printf 'NEW_ROOTFS_UBI_PAYLOAD_v2' > "$envdir/boot/nand/rootfs.ubi"
+	(
+		cd "$envdir/boot/nand"
+		sha256sum boot.bin u-boot.img system.bit.gz fit.itb rootfs.ubi > SHA256SUMS
+	)
+
+	: > "$envdir/mock.log"
+	printf '%s\n' "$envdir"
+}
+
+run_inst() {
+	envdir=$1
+	shift
+	PATH="$T/bin:$PATH" \
+	MOCK_LOG="$envdir/mock.log" \
+	MUJINA_NAND_PROC_MTD="$envdir/proc/mtd" \
+	MUJINA_NAND_PROC_CMDLINE="$envdir/proc/cmdline" \
+	MUJINA_NAND_PROC_MOUNTS="$envdir/proc/mounts" \
+	MUJINA_NAND_DT_COMPAT="$envdir/proc/compatible" \
+	MUJINA_NAND_DEV_DIR="$envdir/dev" \
+	sh "$INST" --payload-dir "$envdir/boot/nand" --boot-dir "$envdir/boot" "$@"
+}
+
+# 1. Happy path: backup + erase + write + readback verify + manifest
+E=$(setup_env happy)
+if run_inst "$E" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then ok; else bad "happy path failed: $(cat "$E/err")"; fi
+[ -f "$E/boot/bak/SHA256SUMS" ] && ok || bad "backup SHA256SUMS missing"
+(cd "$E/boot/bak" && sha256sum -c SHA256SUMS >/dev/null 2>&1) && ok || bad "backup SHA256SUMS check failed"
+cmp -s "$E/boot/bak/mtd0-boot.bin" "$E/orig/mtd0" && ok || bad "backup mtd0 mismatch"
+cmp -s "$E/boot/bak/mtd4-rootfs.bin" "$E/orig/mtd4" && ok || bad "backup mtd4 mismatch"
+cmp -s "$E/boot/bak/mac-address.txt" "$E/boot/mac-address.txt" && ok || bad "mac-address.txt not preserved"
+cmp -s "$E/boot/bak/mujina.env" "$E/boot/mujina.env" && ok || bad "mujina.env not preserved"
+cmp -s "$E/boot/bak/proc-mtd.txt" "$E/proc/mtd" && ok || bad "proc-mtd.txt not preserved"
+cmp -s "$E/dev/mtd0" "$E/boot/nand/boot.bin" && ok || bad "mtd0 not flashed"
+cmp -s "$E/dev/mtd1" "$E/boot/nand/u-boot.img" && ok || bad "mtd1 not flashed"
+cmp -s "$E/dev/mtd2" "$E/boot/nand/system.bit.gz" && ok || bad "mtd2 not flashed"
+cmp -s "$E/dev/mtd3" "$E/boot/nand/fit.itb" && ok || bad "mtd3 not flashed"
+cmp -s "$E/dev/mtd4" "$E/boot/nand/rootfs.ubi" && ok || bad "mtd4 not flashed"
+[ "$(grep -c '^flash_erase ' "$E/mock.log")" -eq 5 ] && ok || bad "expected 5 flash_erase calls"
+[ "$(grep -c '^nandwrite ' "$E/mock.log")" -eq 5 ] && ok || bad "expected 5 nandwrite calls"
+
+# 2. Rollback from backup using --map + backup's own SHA256SUMS
+cat > "$E/rollback.map" <<'EOF'
+# Restore original NAND from backup
+boot:mtd0-boot.bin
+uboot:mtd1-uboot.bin
+fpga:mtd2-fpga.bin
+kernel:mtd3-kernel.bin
+rootfs:mtd4-rootfs.bin
+EOF
+if PATH="$T/bin:$PATH" \
+	MOCK_LOG="$E/mock.log" \
+	MUJINA_NAND_PROC_MTD="$E/proc/mtd" \
+	MUJINA_NAND_PROC_CMDLINE="$E/proc/cmdline" \
+	MUJINA_NAND_PROC_MOUNTS="$E/proc/mounts" \
+	MUJINA_NAND_DT_COMPAT="$E/proc/compatible" \
+	MUJINA_NAND_DEV_DIR="$E/dev" \
+	sh "$INST" --payload-dir "$E/boot/bak" --map "$E/rollback.map" --skip-backup --yes >"$E/rb.out" 2>"$E/rb.err"; then ok; else bad "rollback failed: $(cat "$E/rb.err")"; fi
+cmp -s "$E/dev/mtd0" "$E/orig/mtd0" && cmp -s "$E/dev/mtd4" "$E/orig/mtd4" && ok || bad "rollback content mismatch"
+
+# 3. --dry-run: zero destructive writes, no backup dir created
+E=$(setup_env dryrun)
+if run_inst "$E" --backup-dir "$E/boot/bak" --dry-run >"$E/out" 2>"$E/err"; then ok; else bad "dry-run failed: $(cat "$E/err")"; fi
+[ ! -e "$E/boot/bak" ] && ok || bad "dry-run created backup dir"
+[ ! -s "$E/mock.log" ] && ok || bad "dry-run invoked mtd tools: $(cat "$E/mock.log")"
+cmp -s "$E/dev/mtd0" "$E/orig/mtd0" && ok || bad "dry-run modified mtd0"
+
+# 4. Checksum mismatch abort (zero writes)
+E=$(setup_env badsum)
+printf 'TAMPERED' >> "$E/boot/nand/fit.itb"
+if run_inst "$E" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then bad "bad checksum accepted"; else
+	grep -q 'SHA-256 mismatch' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "bad checksum wrong err/writes: $(cat "$E/err")"
+fi
+
+# 5. Missing checksum entry abort
+E=$(setup_env missingsum)
+grep -v 'rootfs.ubi' "$E/boot/nand/SHA256SUMS" > "$E/boot/nand/SHA256SUMS.new"
+mv "$E/boot/nand/SHA256SUMS.new" "$E/boot/nand/SHA256SUMS"
+if run_inst "$E" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then bad "missing checksum accepted"; else
+	grep -q 'no SHA-256 checksum found' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "missing checksum wrong err"
+fi
+
+# 6. Oversized payload abort
+E=$(setup_env oversize)
+# Shrink mtd0 in /proc/mtd to 8 bytes (0x8) so boot.bin (23 bytes) exceeds it.
+sed 's/^mtd0: 00100000/mtd0: 00000008/' "$E/proc/mtd" > "$E/proc/mtd.new"
+mv "$E/proc/mtd.new" "$E/proc/mtd"
+if run_inst "$E" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then bad "oversized payload accepted"; else
+	grep -q 'exceeds partition' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "oversized wrong err: $(cat "$E/err")"
+fi
+
+# 7. Empty payload abort
+E=$(setup_env emptyfile)
+: > "$E/boot/nand/boot.bin"
+(cd "$E/boot/nand" && sha256sum boot.bin u-boot.img system.bit.gz fit.itb rootfs.ubi > SHA256SUMS)
+if run_inst "$E" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then bad "empty payload accepted"; else
+	grep -q 'empty' "$E/err" && ok || bad "empty payload wrong err: $(cat "$E/err")"
+fi
+
+# 8. Missing mtd-utils abort
+E=$(setup_env notools)
+if PATH="/usr/bin:/bin" \
+	MOCK_LOG="$E/mock.log" \
+	MUJINA_NAND_PROC_MTD="$E/proc/mtd" \
+	MUJINA_NAND_PROC_CMDLINE="$E/proc/cmdline" \
+	MUJINA_NAND_PROC_MOUNTS="$E/proc/mounts" \
+	MUJINA_NAND_DT_COMPAT="$E/proc/compatible" \
+	MUJINA_NAND_DEV_DIR="$E/dev" \
+	sh "$INST" --payload-dir "$E/boot/nand" --boot-dir "$E/boot" --dry-run >"$E/out" 2>"$E/err"; then
+	# Only fail if mtd-utils aren't actually installed on the host.
+	if command -v flash_erase >/dev/null 2>&1 && command -v nandwrite >/dev/null 2>&1 && command -v nanddump >/dev/null 2>&1; then
+		ok
+	else
+		bad "missing mtd-utils should have aborted"
+	fi
+else
+	grep -q 'missing required tool' "$E/err" && ok || bad "missing tools wrong err: $(cat "$E/err")"
+fi
+
+# 9. Empty / unexpected / duplicate / malformed /proc/mtd
+E=$(setup_env emptymtd)
+printf 'dev:    size   erasesize  name\n' > "$E/proc/mtd"
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then bad "empty /proc/mtd accepted"; else
+	grep -q 'no MTD partitions found' "$E/err" && ok || bad "empty mtd wrong err: $(cat "$E/err")"
+fi
+
+E=$(setup_env wrongmtd)
+sed 's/"rootfs"/"minerfs"/' "$E/proc/mtd" > "$E/proc/mtd.new"
+mv "$E/proc/mtd.new" "$E/proc/mtd"
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then bad "missing partition accepted"; else
+	grep -q "not found in" "$E/err" && ok || bad "missing part wrong err: $(cat "$E/err")"
+fi
+
+E=$(setup_env dupmtd)
+printf 'mtd5: 00100000 00020000 "boot"\n' >> "$E/proc/mtd"
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then bad "duplicate mtd accepted"; else
+	grep -q 'duplicate MTD partition' "$E/err" && ok || bad "dup mtd wrong err: $(cat "$E/err")"
+fi
+
+E=$(setup_env badmtd)
+printf 'mtd5: NOTHEX 00020000 "extra"\n' >> "$E/proc/mtd"
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then bad "malformed mtd accepted"; else
+	grep -q 'malformed line' "$E/err" && ok || bad "bad mtd wrong err: $(cat "$E/err")"
+fi
+
+# 10. Non-SD boot and unsupported hardware aborts
+E=$(setup_env nandboot1)
+printf 'console=ttyPS0,115200 root=ubi0:rootfs ubi.mtd=4 rootfstype=ubifs rw\n' > "$E/proc/cmdline"
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then bad "ubi cmdline accepted"; else
+	grep -q 'NAND rootfs' "$E/err" && ok || bad "ubi cmdline wrong err: $(cat "$E/err")"
+fi
+
+E=$(setup_env nandboot2)
+printf 'console=ttyPS0,115200 root=/dev/mtdblock2 rw\n' > "$E/proc/cmdline"
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then bad "mtdblock cmdline accepted"; else
+	grep -q 'NAND rootfs' "$E/err" && ok || bad "mtdblock cmdline wrong err: $(cat "$E/err")"
+fi
+
+E=$(setup_env nandmount)
+printf 'ubi0:rootfs / ubifs rw,relatime 0 0\n' > "$E/proc/mounts"
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then bad "ubifs root mount accepted"; else
+	grep -q 'mounted on NAND' "$E/err" && ok || bad "ubifs mount wrong err: $(cat "$E/err")"
+fi
+
+E=$(setup_env wronghw)
+printf 'raspberrypi,4-model-b\0brcm,bcm2711\0' > "$E/proc/compatible"
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then bad "wrong hardware accepted"; else
+	grep -q 'unsupported hardware' "$E/err" && ok || bad "wrong hw err: $(cat "$E/err")"
+fi
+
+# 11. Interactive confirmation prompt
+E=$(setup_env confirm_no)
+if printf 'no\n' | run_inst "$E" --backup-dir "$E/boot/bak" >"$E/out" 2>"$E/err"; then bad "confirm 'no' accepted"; else
+	grep -q 'aborted by user' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "confirm no wrong err"
+fi
+
+E=$(setup_env confirm_yes)
+if printf 'YES\n' | run_inst "$E" --backup-dir "$E/boot/bak" >"$E/out" 2>"$E/err"; then ok; else bad "confirm 'YES' failed: $(cat "$E/err")"; fi
+
+# 12. Post-write readback verification failure aborts and points to backup
+E=$(setup_env badverify)
+if MOCK_CORRUPT_READBACK=1 run_inst "$E" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then bad "corrupt readback accepted"; else
+	grep -q 'POST-WRITE VERIFICATION FAILED' "$E/err" && ok || bad "corrupt readback wrong err: $(cat "$E/err")"
+fi
+
+# 13. --skip-backup and --no-verify flags
+E=$(setup_env skipflags)
+if run_inst "$E" --backup-dir "$E/boot/bak" --skip-backup --no-verify --yes >"$E/out" 2>"$E/err"; then ok; else bad "skipflags failed: $(cat "$E/err")"; fi
+[ ! -e "$E/boot/bak" ] && ok || bad "--skip-backup still created backup dir"
+[ "$(grep -c '^nanddump ' "$E/mock.log")" -eq 0 ] && ok || bad "--skip-backup --no-verify still called nanddump"
+
+# 14. Security / OWASP input validation
+E=$(setup_env symlink_payload)
+rm "$E/boot/nand/boot.bin"
+ln -s "$E/orig/mtd0" "$E/boot/nand/boot.bin"
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then bad "symlink payload accepted"; else
+	grep -q 'symlink' "$E/err" && ok || bad "symlink payload wrong err: $(cat "$E/err")"
+fi
+
+E=$(setup_env traversal_map)
+printf 'boot:../evil.bin\n' > "$E/bad.map"
+if run_inst "$E" --map "$E/bad.map" --dry-run >"$E/out" 2>"$E/err"; then bad "traversal map accepted"; else
+	grep -q 'malformed partition map' "$E/err" && ok || bad "traversal map wrong err: $(cat "$E/err")"
+fi
+
+E=$(setup_env dash_arg)
+if run_inst "$E" --backup-dir "-rf" --dry-run >"$E/out" 2>"$E/err"; then bad "leading dash path accepted"; else
+	grep -q "must not start with '-'" "$E/err" && ok || bad "dash path wrong err: $(cat "$E/err")"
+fi
+
+E=$(setup_env existing_bak)
+mkdir -p "$E/boot/bak"
+if run_inst "$E" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then bad "existing backup dir overwritten"; else
+	grep -q 'already exists' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "existing bak wrong err: $(cat "$E/err")"
+fi
+
+# 15. Insufficient free space for backup abort
+E=$(setup_env nospace)
+mkdir -p "$E/tinybin"
+cat > "$E/tinybin/df" <<'EOF'
+#!/bin/sh
+printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\n'
+printf '/dev/mmcblk0p1 65536 65535 1 100%% /boot\n'
+EOF
+chmod +x "$E/tinybin/df"
+if PATH="$E/tinybin:$T/bin:$PATH" \
+	MOCK_LOG="$E/mock.log" \
+	MUJINA_NAND_PROC_MTD="$E/proc/mtd" \
+	MUJINA_NAND_PROC_CMDLINE="$E/proc/cmdline" \
+	MUJINA_NAND_PROC_MOUNTS="$E/proc/mounts" \
+	MUJINA_NAND_DT_COMPAT="$E/proc/compatible" \
+	MUJINA_NAND_DEV_DIR="$E/dev" \
+	sh "$INST" --payload-dir "$E/boot/nand" --boot-dir "$E/boot" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then
+	bad "insufficient free space accepted"
+else
+	grep -q 'insufficient free space' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "nospace wrong err: $(cat "$E/err")"
+fi
+
+printf '%d passed, %d failed\n' "$pass" "$fail"
+[ "$fail" -eq 0 ]

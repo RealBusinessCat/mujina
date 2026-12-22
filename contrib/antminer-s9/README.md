@@ -6,6 +6,9 @@
 | `mujina-minerd.env.example` | Example configuration, installed as `/etc/mujina-minerd.env`. |
 | `pin-mac.sh` | Deployer tool (run on your computer) that keeps an SD card's Ethernet MAC address when the card is re-flashed. |
 | `pin-mac.test.sh` | Tests for `pin-mac.sh`: `sh contrib/antminer-s9/pin-mac.test.sh`. |
+| `install-nand.sh` | Permanent microSD-to-NAND installer (run on the miner while booted from microSD). |
+| `install-nand.test.sh` | Off-rig mock test suite for `install-nand.sh`: `sh contrib/antminer-s9/install-nand.test.sh`. |
 
-See [docs/antminer-s9.md](../../docs/antminer-s9.md) for installation and
-for [keeping a MAC address across re-flashes](../../docs/antminer-s9.md#sd-card-mac-address).
+See [docs/antminer-s9.md](../../docs/antminer-s9.md) for installation,
+[keeping a MAC address across re-flashes](../../docs/antminer-s9.md#sd-card-mac-address),
+and [permanent NAND installation](../../docs/antminer-s9.md#permanent-nand-installation).
