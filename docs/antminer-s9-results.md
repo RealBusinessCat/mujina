@@ -24,12 +24,15 @@ three 63-chip hashboards. Other units will differ.
   about **694-699 W**, with die temperatures around **65 °C** on the
   warmest chain. Braiins OS+ on the same machine measured about
   **77 J/TH** at about 699 W.
-- **Stability.** Through checkpoint 7 (about 21 h) of the 24-hour SD
-  soak: **0 duplicate nonces**, **0 hardware errors**, 0 WARN/ERROR log
-  lines, 0 work FIFO stalls, 0 pool disconnects, 0 pool reject lines,
-  and a single miner process with no restarts. The final 24-hour
-  checkpoint is still pending (see
-  [24-hour soak test](#24-hour-soak-test)).
+- **Stability.** Over the completed 24-hour SD soak (23 h 58 m of
+  uptime): **0 duplicate nonces**, **0 hardware errors**, 0 ERROR log
+  lines, 0 work FIFO stalls, 0 pool reject lines, and a single miner
+  process with no restarts. The only pool event was one brief pool
+  timeout at 11:48 AM ET on 2026-12-22: the miner reconnected in the
+  same second, a share was accepted about 10 seconds later, and all
+  three chains kept hashing throughout. The 24-hour realized hashrate
+  was **9.149 TH/s** at **694.1 W** average wall power, or
+  **75.9 J/TH** (see [24-hour soak test](#24-hour-soak-test)).
 
 ## Measurement methodology
 
@@ -65,6 +68,7 @@ Same Antminer S9i, wall-metered.
 | Mujina, pre-soak benchmark | 450 / 375 / 450 MHz, 8.20 V | 698.7 | 9.197 (nonce rate) | 76.0 |
 | Mujina, soak start (T=0) | 450 / 375 / 450 MHz, 8.20 V | 698.1 | 9.198 (nonce rate) | 75.9 |
 | Mujina, soak checkpoint 7 (~21 h) | 450 / 375 / 450 MHz, 8.20 V | 694.2 | 9.161 (nonce rate since checkpoint 6) | 75.8 |
+| Mujina, 24-hour soak (final) | 450 / 375 / 450 MHz, 8.20 V | 694.1 (24 h average) | 9.149 (nonce rate over 24 h) | 75.9 |
 
 Before the work FIFO fix, about 12% of the nonces the chips reported
 were duplicates caused by work starvation in the FPGA work FIFO, and the
@@ -109,7 +113,8 @@ Why chain-level tuning beat per-chip tuning on this unit:
 
 Cold boot from the SD image on 2026-12-21 at about 12:27 PM ET, at
 450 / 375 / 450 MHz (J6 / J7 / J8) and 8.20 V. Read-only checkpoints
-about every 3 hours. The same miner process ran throughout.
+about every 3 hours, with the final checkpoint at 12:24-12:26 PM ET on
+2026-12-22. The same miner process ran throughout.
 
 | Checkpoint | Elapsed | Nonce-rate TH/s (checkpoint window) | Nonce-rate TH/s (since previous checkpoint) | Wall W | J/TH (since previous checkpoint) | Duplicates | hw_errors | below_target (cumulative) | Stale (cumulative) | Die °C J6 / J7 / J8 |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
@@ -121,7 +126,7 @@ about every 3 hours. The same miner process ran throughout.
 | 5 | ~15 h 0 m | 9.299 | 9.151 | 693.4 | 75.8 | 0 | 0 | 32 | 47 | 64.75 / 55.81 / 64.69 |
 | 6 | ~17 h 57 m | 9.179 | 9.142 | 693.0 | 75.8 | 0 | 0 | 37 | 67 | 65.13 / 56.25 / 64.56 |
 | 7 | ~21 h 0 m | 9.046 | 9.161 | 694.2 | 75.8 | 0 | 0 | 42 | 82 | 65.25 / 56.25 / 63.56 |
-| 8 (final) | ~24 h | [PENDING FINAL 24H CHECKPOINT] | [PENDING FINAL 24H CHECKPOINT] | [PENDING FINAL 24H CHECKPOINT] | [PENDING FINAL 24H CHECKPOINT] | [PENDING FINAL 24H CHECKPOINT] | [PENDING FINAL 24H CHECKPOINT] | [PENDING FINAL 24H CHECKPOINT] | [PENDING FINAL 24H CHECKPOINT] | [PENDING FINAL 24H CHECKPOINT] |
+| 8 (final) | ~23 h 58 m | 8.999 | 9.176 | 693.9 | 75.6 | 0 | 0 | 48 | 93 | 64.75 / 55.31 / 63.56 |
 
 Notes:
 
@@ -135,24 +140,56 @@ Notes:
   the warmest chain stayed around 64-66 °C.
 - Checkpoint 2 recorded efficiency only for its short checkpoint window
   (73.0 J/TH at 9.498 TH/s) and for the API average (76.6 J/TH).
+- Checkpoint 8's efficiency is for the window since checkpoint 7
+  (693.9 W / 9.176 TH/s).
+
+### Final 24-hour results
+
+Final checkpoint on 2026-12-22 at 12:24-12:26 PM ET, about 23 h 58 m
+after the cold boot. The same miner process (PID unchanged) ran for the
+whole soak, and all three chains (189/189 chips) were hashing at the end.
+All 8,627 board-status samples since boot showed 3 running chains and no
+fault.
+
+| Metric | 24-hour result |
+|---|---|
+| Uptime | 23 h 58 m |
+| Realized nonce-rate hashrate (24 h) | **9.149 TH/s** (J6 3.229 / J7 2.694 / J8 3.226) |
+| API hashrate (average at final checkpoint) | **9.184 TH/s** |
+| Lowest ~5-minute window since stable hashing | 8.814 TH/s |
+| Average wall power (24 h, time-weighted) | **694.1 W** (never above 750 W after warmup) |
+| Efficiency (wall, 24 h nonce rate) | **75.9 J/TH**, versus ~77 J/TH for Braiins OS+ |
+| Duplicates | **0** (all 189 chips) |
+| hw_errors | **0** |
+| below_target (cumulative) | 48 (J6 18 / J7 11 / J8 19) |
+| Stale (cumulative) | 93 | [PENDING AUTOTUNED 24H SOAK] |
+| Pool rejects | **0** |
+| Shares submitted | 22,473 |
+| Hottest die since boot | 69.75 °C (during warmup) |
+| Final die temperatures J6 / J7 / J8 | 64.75 / 55.31 / 63.56 °C |
+| Fans | 2,640 / 2,520 RPM at 84% PWM |
+| Restarts | 0 | [PENDING AUTOTUNED 24H SOAK] |
+| Pool events | 1 brief pool timeout at 11:48 AM ET; reconnected in the same second, first share accepted about 10 s later, no chain interruption |
 
 ## Untuned vs. Autotuned (24-hour comparison)
 
-The untuned column is the fixed-setting soak above
-(450 / 375 / 450 MHz, 8.20 V). The autotuned column is reserved for a
-planned 24-hour run on the same hardware with a two-stage autotuner that
-tunes chains first and then chips. That autotuner is not implemented
-yet.
+The untuned column is the completed 24-hour fixed-setting soak above
+(450 / 375 / 450 MHz, 8.20 V). The autotuned column is pending a planned
+24-hour autotuned soak of the two-stage autotuner (chains first, then
+chips) on NAND-installed firmware on the same hardware; every autotuned
+value is marked pending until that soak is complete.
 
 | Metric (24 h) | Untuned baseline | Autotuned (chain, then chip) |
 |---|---|---|
-| Settings | 450 / 375 / 450 MHz, 8.20 V | [PENDING AUTOTUNED 24H SOAK] |
-| Nonce-rate TH/s (long-run average) | 9.146 (stable hashing to checkpoint 7); [PENDING FINAL 24H CHECKPOINT] | [PENDING AUTOTUNED 24H SOAK] |
-| Wall W | 693.0-698.1 across checkpoints; [PENDING FINAL 24H CHECKPOINT] | [PENDING AUTOTUNED 24H SOAK] |
-| J/TH (wall, nonce rate) | 75.8-75.9; [PENDING FINAL 24H CHECKPOINT] | [PENDING AUTOTUNED 24H SOAK] |
-| Duplicates | 0; [PENDING FINAL 24H CHECKPOINT] | [PENDING AUTOTUNED 24H SOAK] |
-| hw_errors | 0; [PENDING FINAL 24H CHECKPOINT] | [PENDING AUTOTUNED 24H SOAK] |
-| below_target (cumulative) | 42 at checkpoint 7; [PENDING FINAL 24H CHECKPOINT] | [PENDING AUTOTUNED 24H SOAK] |
-| Pool rejects | 0 reject lines; [PENDING FINAL 24H CHECKPOINT] | [PENDING AUTOTUNED 24H SOAK] |
-| Warmest die after warmup | ~64-66 °C; [PENDING FINAL 24H CHECKPOINT] | [PENDING AUTOTUNED 24H SOAK] |
-| Restarts | 0; [PENDING FINAL 24H CHECKPOINT] | [PENDING AUTOTUNED 24H SOAK] |
+| Settings | 450 / 375 / 450 MHz, 8.20 V | [PENDING AUTOTUNED 24H SOAK] (planned on NAND) |
+| Nonce-rate TH/s (24 h realized) | 9.149 (API average 9.184) | [PENDING AUTOTUNED 24H SOAK] |
+| Wall W | 694.1 (24 h average) | [PENDING AUTOTUNED 24H SOAK] |
+| J/TH (wall, nonce rate) | 75.9 (Braiins OS+ ~77) | [PENDING AUTOTUNED 24H SOAK] |
+| Duplicates | 0 | [PENDING AUTOTUNED 24H SOAK] |
+| hw_errors | 0 | [PENDING AUTOTUNED 24H SOAK] |
+| below_target (cumulative) | 48 | [PENDING AUTOTUNED 24H SOAK] |
+| Stale (cumulative) | 93 | [PENDING AUTOTUNED 24H SOAK] |
+| Pool rejects | 0 | [PENDING AUTOTUNED 24H SOAK] |
+| Hottest die since boot | 69.75 °C (during warmup); ~64-66 °C after warmup | [PENDING AUTOTUNED 24H SOAK] |
+| Restarts | 0 | [PENDING AUTOTUNED 24H SOAK] |
+| Pool events | 1 brief pool timeout, reconnected in the same second, no chain interruption | [PENDING AUTOTUNED 24H SOAK] |
