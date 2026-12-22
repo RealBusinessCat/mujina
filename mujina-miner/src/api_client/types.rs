@@ -38,6 +38,41 @@ pub struct BoardTelemetry {
     #[serde(skip)]
     #[schema(ignore)]
     pub chip_telemetry: Vec<ChainChipsTelemetry>,
+    /// Optional autotuner status snapshot (populated on boards with an active autotuner).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autotuner: Option<AutotunerStatus>,
+}
+
+/// Board-level autotuner status exposed on board telemetry.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct AutotunerStatus {
+    /// Configured startup policy ("off", "auto", "force").
+    pub mode: String,
+    /// Optimization objective ("efficiency", "balanced").
+    pub profile_mode: String,
+    /// Current lifecycle stage ("disabled", "stage1_chain_sweep", "stage2_chip_trim", "locked").
+    pub stage: String,
+    /// Path to the persisted autotuner profile, if autotuning is enabled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_path: Option<String>,
+    /// True if startup loaded and locked an existing saved profile.
+    pub profile_loaded: bool,
+    /// True if the autotuner converged and saved a profile during this run.
+    pub profile_saved: bool,
+    /// Per-chain autotuner state.
+    pub chains: Vec<AutotunerChainStatus>,
+}
+
+/// Per-chain autotuner status.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, ToSchema)]
+pub struct AutotunerChainStatus {
+    pub chain: u8,
+    pub stage: String,
+    pub voltage_v: f32,
+    pub base_freq_mhz: u32,
+    pub trimmed_down_chips: usize,
+    pub nudged_up_chips: usize,
+    pub locked: bool,
 }
 
 /// Per-chain chip telemetry snapshot.

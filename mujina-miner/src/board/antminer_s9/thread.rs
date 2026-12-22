@@ -36,6 +36,7 @@ use parking_lot::Mutex;
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, error, info, warn};
 
+use super::pic::Voltage;
 use super::sensor::Temperature;
 use super::thermal::{ThermalGuard, ThermalLimits, ThermalVerdict};
 use super::work::{NonceCheck, WorkGenerator, WorkRegistry, check_nonce_with_lookup};
@@ -104,6 +105,22 @@ pub trait ChainHardware: Send + 'static {
     fn read_temperature(&mut self) -> Result<Temperature>;
     /// Responses the FPGA dropped for bad CRC (since bring-up).
     fn crc_errors(&mut self) -> u32;
+    /// Update the chain's PIC DC-DC voltage while running.
+    fn set_voltage(&mut self, voltage: Voltage) -> Result<()> {
+        let _ = voltage;
+        Ok(())
+    }
+    /// Broadcast a new base PLL frequency (Hz) to all chips on the chain and
+    /// return the actual locked PLL frequency in Hz.
+    fn set_chain_freq(&mut self, pll_hz: u32) -> Result<u32> {
+        Ok(pll_hz)
+    }
+    /// Set a single chip's PLL frequency (Hz) via unicast write and update
+    /// FPGA work pacing for `max_chain_pll_hz`. Returns actual chip Hz.
+    fn set_chip_freq(&mut self, chip: u8, pll_hz: u32, max_chain_pll_hz: u32) -> Result<u32> {
+        let _ = (chip, max_chain_pll_hz);
+        Ok(pll_hz)
+    }
     /// Stop work, turn the DC-DC converter off and hold the chips in
     /// reset. Must be idempotent.
     fn power_off(&mut self);
@@ -181,11 +198,42 @@ impl Default for ChainTelemetry {
 /// a fault: the board forces the fans to full speed.
 pub type FaultHook = Box<dyn Fn(u8, &str) + Send>;
 
+/// Live tuning command sent from the board monitor's autotuner to a running
+/// chain hash loop.
+#[derive(Debug, Clone, Copy)]
+pub enum TuneCommand {
+    SetVoltage(Voltage),
+    SetChainFreq {
+        pll_hz: u32,
+    },
+    SetChipFreq {
+        chip: u8,
+        pll_hz: u32,
+        max_chain_pll_hz: u32,
+    },
+}
+
+/// Cloneable handle for dispatching live tuning commands to a chain hash loop.
+#[derive(Clone)]
+pub struct ChainTuneHandle {
+    commands: std_mpsc::Sender<Command>,
+}
+
+impl ChainTuneHandle {
+    /// Send a live tuning command to the chain's hash loop.
+    pub fn send(&self, cmd: TuneCommand) -> Result<()> {
+        self.commands
+            .send(Command::Tune(cmd))
+            .map_err(|_| anyhow!("hash loop has stopped"))
+    }
+}
+
 enum Command {
     Configure,
     Update(HashTask, oneshot::Sender<Result<Option<HashTask>>>),
     Replace(HashTask, oneshot::Sender<Result<Option<HashTask>>>),
     Idle(oneshot::Sender<Result<Option<HashTask>>>),
+    Tune(TuneCommand),
 }
 
 /// Scheduler-facing handle of one S9 chain.
@@ -248,6 +296,13 @@ impl S9HashThread {
             },
             join,
         ))
+    }
+
+    /// Return a handle that can send live voltage/frequency updates to this chain.
+    pub fn tune_handle(&self) -> ChainTuneHandle {
+        ChainTuneHandle {
+            commands: self.commands.clone(),
+        }
     }
 
     async fn request(
@@ -477,6 +532,66 @@ impl<H: ChainHardware> HashLoop<H> {
                 self.set_active(false);
                 debug!(chain = self.params.chain, "Going idle.");
                 let _ = reply.send(Ok(self.current.take()));
+            }
+            Command::Tune(tune) => self.handle_tune(tune),
+        }
+    }
+
+    fn handle_tune(&mut self, tune: TuneCommand) {
+        let chain = self.params.chain;
+        match tune {
+            TuneCommand::SetVoltage(voltage) => {
+                if let Err(e) = self.hw.set_voltage(voltage) {
+                    warn!(
+                        chain,
+                        error = format!("{e:#}"),
+                        "Live voltage update failed."
+                    );
+                } else {
+                    info!(
+                        chain,
+                        voltage_v = %format!("{:.2}", voltage.volts()),
+                        "Autotuner updated chain voltage."
+                    );
+                }
+            }
+            TuneCommand::SetChainFreq { pll_hz } => match self.hw.set_chain_freq(pll_hz) {
+                Ok(actual_hz) => {
+                    self.params.pll_hz = actual_hz;
+                    info!(
+                        chain,
+                        mhz = %format!("{:.2}", f64::from(actual_hz) / 1e6),
+                        "Autotuner updated chain base frequency."
+                    );
+                }
+                Err(e) => {
+                    warn!(
+                        chain,
+                        error = format!("{e:#}"),
+                        "Live chain frequency update failed."
+                    );
+                }
+            },
+            TuneCommand::SetChipFreq {
+                chip,
+                pll_hz,
+                max_chain_pll_hz,
+            } => {
+                if let Err(e) = self.hw.set_chip_freq(chip, pll_hz, max_chain_pll_hz) {
+                    warn!(
+                        chain,
+                        chip,
+                        error = format!("{e:#}"),
+                        "Live per-chip frequency update failed."
+                    );
+                } else {
+                    debug!(
+                        chain,
+                        chip,
+                        mhz = pll_hz / 1_000_000,
+                        "Autotuner updated chip frequency."
+                    );
+                }
             }
         }
     }

@@ -357,6 +357,9 @@ values stop startup with an error instead of being clamped.
 | `MUJINA_S9_I2C_BUS` | `/dev/i2c-0` | path | I2C bus of the hashboard voltage controllers. |
 | `MUJINA_S9_ALLOW_PARTIAL_CHAIN` | `0` | `0`, `1` | Allow hashing chains with fewer than 63 BM1387 chips (repair boards). By default non-63-chip boards are refused. |
 | `MUJINA_S9_DUMP_PIC_CAL` | `0` | `0`, `1` | Read and log factory calibration from PIC flash at startup (strictly read-only; never writes or erases). |
+| `MUJINA_S9_AUTOTUNE` | `off` | `off`, `auto`, `force` | Two-stage chain-then-chip autotuner. `off` preserves manual tuning; `auto` loads a valid saved profile or tunes and saves; `force` always re-tunes and overwrites the saved profile. |
+| `MUJINA_S9_AUTOTUNE_MODE` | `efficiency` | `efficiency`, `balanced` | Optimization objective when autotuning: `efficiency` minimizes J/TH proxy within conservative voltage/thermal bounds; `balanced` favors higher clean throughput. |
+| `MUJINA_S9_TUNE_PROFILE` | `/boot/mujina-tune.conf` | file path (no `..`) | Path where the converged autotuner profile is saved atomically and reloaded in `auto` mode. |
 | `MUJINA_POOL_URL` | unset (dummy jobs) | Stratum v1 URL | Pool to mine for. |
 | `MUJINA_POOL_USER`, `MUJINA_POOL_PASS` | `mujina-testing`, `x` | strings | Pool credentials. |
 | `MUJINA_USB_DISABLE` | unset | any value | Skip USB board discovery; set it on the S9. |
@@ -364,6 +367,58 @@ values stop startup with an error instead of being clamped.
 | `RUST_LOG` | `info` | log filter | `debug` adds per-nonce and register details. |
 
 `mujina-minerd --help` lists the same variables.
+
+## Two-stage autotuner
+
+When enabled (`MUJINA_S9_AUTOTUNE=auto` or `force`), the daemon runs a
+two-stage **chain-then-chip** autotuner designed to avoid the shared
+voltage-domain drift seen in chip-first tuners:
+
+1. **Stage 1 — Chain sweep:** Each active chain independently sweeps
+   voltage and broadcast PLL frequency within safe hardware and thermal
+   ceilings (die <= 75 °C, PCB <= 65 °C). After a settling period, each
+   candidate is evaluated over a clean measurement window of diff-64
+   valid nonces, duplicates, and below-target/HW errors. Any duplicate,
+   error, thermal hit, or nonce-rate brownout triggers an immediate
+   backoff so every chain locks at a zero-dupe, zero-error,
+   high-efficiency `(voltage_mv, base_freq_mhz)`.
+2. **Stage 2 — Bounded chip trim and lock:** Starting from each chain's
+   locked Stage 1 operating point, the tuner observes per-chip counters
+   over clean windows. Lagging, duping, or erroring outlier chips are
+   trimmed down in 12 MHz PLL steps. When the entire chain is clean and
+   has thermal headroom, strong chips may be nudged up cautiously inside
+   a strict board-level voltage-domain guard: if chain total valid
+   nonces drop by more than 2 % or any sibling chip develops duplicates
+   or errors, the nudge is rolled back immediately and further upward
+   nudges are blocked. Once converged (or after max passes), the profile
+   is written atomically (temp file + `fsync` + `rename`) to
+   `MUJINA_S9_TUNE_PROFILE` and the autotuner transitions to `locked`,
+   stopping all further hunting for multi-day stability.
+
+Saved profile format (`/boot/mujina-tune.conf`):
+
+```ini
+# Mujina Antminer S9 Autotuner Profile
+version=1
+mode=efficiency
+chain.6.voltage_mv=8200
+chain.6.freq_mhz=425
+chain.6.chip.12.freq_mhz=413
+chain.7.voltage_mv=8300
+chain.7.freq_mhz=425
+```
+
+On load, the parser enforces a 16 KiB size cap, rejects control bytes
+and path traversal (`..`), and bounds-checks every chain index (1-8),
+chip index (0-62), voltage (8000-9200 mV), and frequency (100-650 MHz).
+Malformed or incomplete profiles are rejected cleanly with a warning
+and fall back to re-tuning in `auto` mode.
+
+Live autotuner status (`mode`, `profile_mode`, `stage`,
+`profile_path`, `profile_loaded`, `profile_saved`, and per-chain
+voltage, base frequency, trimmed/nudged chip counts, and lock state) is
+exposed under `autotuner` on `GET /api/v0/boards/antminer-s9` and
+`GET /api/v0/miner`.
 
 ## Safety behavior
 

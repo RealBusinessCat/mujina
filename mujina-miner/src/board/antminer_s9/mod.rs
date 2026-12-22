@@ -51,6 +51,7 @@
 //!   PIC firmware version must match the one the protocol was verified
 //!   against; the PIC is never reflashed.
 
+pub mod autotuner;
 pub mod chain;
 pub mod fan;
 pub mod gpio;
@@ -88,6 +89,10 @@ use crate::asic::bm1387::{
 use crate::asic::hash_thread::HashThread;
 use crate::types::Temperature as ApiTemperature;
 
+use autotuner::{
+    AutotuneMode, AutotunePolicy, Autotuner, AutotunerConfig, ChainSnapshot, DEFAULT_PROFILE_PATH,
+    TuneAction, TuneProfile, validate_profile_path,
+};
 use fan::FanControl;
 use gpio::Gpio;
 use i2c::I2cBus;
@@ -96,7 +101,9 @@ use power::{PicI2c, PowerGuard};
 use s9io::S9ioChain;
 use sensor::{NCT218_DIE_ESTIMATE_OFFSET_C, SensorModel, TempPoller, TempSensor, Temperature};
 use thermal::{FanController, FanCurve, ThermalGuard, ThermalLimits, ThermalVerdict};
-use thread::{ChainHardware, ChainParams, ChainTelemetry, S9HashThread};
+use thread::{
+    ChainHardware, ChainParams, ChainTelemetry, ChainTuneHandle, S9HashThread, TuneCommand,
+};
 
 /// Device type used to register and look up this board.
 pub const DEVICE_TYPE: &str = "antminer_s9";
@@ -153,6 +160,12 @@ pub mod env {
     pub const ALLOW_PARTIAL_CHAIN: &str = "MUJINA_S9_ALLOW_PARTIAL_CHAIN";
     /// Read and log factory calibration from PIC flash at startup (read-only).
     pub const DUMP_PIC_CAL: &str = "MUJINA_S9_DUMP_PIC_CAL";
+    /// Two-stage autotuner policy: `off` (default), `auto`, or `force`.
+    pub const AUTOTUNE: &str = "MUJINA_S9_AUTOTUNE";
+    /// Autotuner objective: `efficiency` (default) or `balanced`.
+    pub const AUTOTUNE_MODE: &str = "MUJINA_S9_AUTOTUNE_MODE";
+    /// Persisted autotuner profile path (default `/boot/mujina-tune.conf`).
+    pub const TUNE_PROFILE: &str = "MUJINA_S9_TUNE_PROFILE";
 }
 
 /// Lowest fan duty cycle accepted while hashboards may be powered.
@@ -216,6 +229,12 @@ pub struct S9Config {
     pub allow_partial_chain: bool,
     /// Read and log factory calibration from PIC flash at startup (read-only).
     pub dump_pic_cal: bool,
+    /// Two-stage autotuner policy (`off`, `auto`, or `force`).
+    pub autotune_policy: AutotunePolicy,
+    /// Autotuner optimization objective (`efficiency` or `balanced`).
+    pub autotune_mode: AutotuneMode,
+    /// Persisted autotuner profile path.
+    pub tune_profile_path: PathBuf,
 }
 
 /// Diagnostic hint included when expected S9 control-board devices are absent.
@@ -562,6 +581,24 @@ impl S9Config {
             Some(v) => parse_bool(env::DUMP_PIC_CAL, &v)?,
             None => false,
         };
+        let autotune_policy = match get(env::AUTOTUNE) {
+            Some(v) => AutotunePolicy::parse(&v).map_err(|e| anyhow!("{}: {e}", env::AUTOTUNE))?,
+            None => AutotunePolicy::Off,
+        };
+        let autotune_mode = match get(env::AUTOTUNE_MODE) {
+            Some(v) => {
+                AutotuneMode::parse(&v).map_err(|e| anyhow!("{}: {e}", env::AUTOTUNE_MODE))?
+            }
+            None => AutotuneMode::Efficiency,
+        };
+        let tune_profile_path = match get(env::TUNE_PROFILE) {
+            Some(v) => {
+                let p = PathBuf::from(v.trim());
+                validate_profile_path(&p).map_err(|e| anyhow!("{}: {e}", env::TUNE_PROFILE))?;
+                p
+            }
+            None => PathBuf::from(DEFAULT_PROFILE_PATH),
+        };
 
         Ok(Self {
             chains,
@@ -581,6 +618,9 @@ impl S9Config {
             i2c_bus,
             allow_partial_chain,
             dump_pic_cal,
+            autotune_policy,
+            autotune_mode,
+            tune_profile_path,
         })
     }
 
@@ -606,6 +646,37 @@ impl S9Config {
             .range((chain, 0)..=(chain, u8::MAX))
             .map(|(&(_, chip), &hz)| (chip, hz))
             .collect()
+    }
+
+    /// Build the autotuner configuration derived from this board config.
+    pub fn autotuner_config(&self) -> AutotunerConfig {
+        let target_c = match self.fan {
+            FanMode::Auto { target_c } => target_c,
+            FanMode::Fixed(_) => thermal::DEFAULT_TARGET_C,
+        };
+        AutotunerConfig::for_mode(
+            self.autotune_policy,
+            self.autotune_mode,
+            self.tune_profile_path.clone(),
+            target_c,
+            self.chip_difficulty,
+        )
+    }
+
+    /// Overlay a validated [`TuneProfile`] onto per-chain voltages, base
+    /// frequencies, and per-chip overrides.
+    fn apply_tune_profile(&mut self, profile: &TuneProfile) {
+        for (&chain, cp) in &profile.chains {
+            if let Ok(v) = Voltage::new(cp.voltage_mv as f32 / 1000.0) {
+                self.chain_voltages.insert(chain, v);
+            }
+            self.chain_pll_hz
+                .insert(chain, cp.base_freq_mhz * 1_000_000);
+            self.chip_pll_hz.retain(|&(c, _), _| c != chain);
+            for (&chip, &freq_mhz) in &cp.chip_freqs {
+                self.chip_pll_hz.insert((chain, chip), freq_mhz * 1_000_000);
+            }
+        }
     }
 
     /// Fan duty while bringing chains up.
@@ -1321,6 +1392,7 @@ fn init_hashing(
     Ok(HashingChain {
         state,
         temp_poller,
+        midstates: config.midstates,
         pll_hz,
         chip_freq_mhz,
         first_reading: reading,
@@ -1331,6 +1403,7 @@ fn init_hashing(
 struct HashingChain {
     state: ChainState,
     temp_poller: TempPoller,
+    midstates: MidstateCount,
     /// Actual broadcast PLL frequency (the nearest the PLL can make).
     pll_hz: u32,
     /// Effective per-chip PLL frequencies in MHz after any unicast overrides.
@@ -1380,6 +1453,38 @@ impl ChainHardware for HashingChain {
         self.state.io.crc_errors()
     }
 
+    fn set_voltage(&mut self, voltage: Voltage) -> Result<()> {
+        self.state.power.set_voltage(voltage)
+    }
+
+    fn set_chain_freq(&mut self, pll_hz: u32) -> Result<u32> {
+        let pll = PllConfig::from_frequency(CHIP_OSC_CLK_HZ, pll_hz)?;
+        let actual_hz = pll.frequency_hz(CHIP_OSC_CLK_HZ);
+        self.temp_poller
+            .write_register(ChipAddress::All, bm1387::reg::PLL, pll.to_value())?;
+        let ticks = work_time_ticks(self.midstates, actual_hz, self.state.work_time_clk_hz);
+        self.state.io.set_work_time(ticks);
+        self.pll_hz = actual_hz;
+        let mhz = (actual_hz + 500_000) / 1_000_000;
+        self.chip_freq_mhz = [mhz; EXPECTED_CHIPS_ON_CHAIN];
+        Ok(actual_hz)
+    }
+
+    fn set_chip_freq(&mut self, chip: u8, pll_hz: u32, max_chain_pll_hz: u32) -> Result<u32> {
+        let chip_addr = ChipAddress::chip(usize::from(chip))?;
+        let pll = PllConfig::from_frequency(CHIP_OSC_CLK_HZ, pll_hz)?;
+        let actual_hz = pll.frequency_hz(CHIP_OSC_CLK_HZ);
+        self.temp_poller
+            .write_register(chip_addr, bm1387::reg::PLL, pll.to_value())?;
+        let pace_hz = actual_hz.max(max_chain_pll_hz);
+        let ticks = work_time_ticks(self.midstates, pace_hz, self.state.work_time_clk_hz);
+        self.state.io.set_work_time(ticks);
+        if let Some(slot) = self.chip_freq_mhz.get_mut(usize::from(chip)) {
+            *slot = (actual_hz + 500_000) / 1_000_000;
+        }
+        Ok(actual_hz)
+    }
+
     fn power_off(&mut self) {
         // Stop the background temperature poller before disabling the chain
         // or its s9io IP core so it never touches cmd-rx during teardown.
@@ -1405,6 +1510,7 @@ struct ChainLoop {
     chips: usize,
     freq_mhz: u32,
     chip_freq_mhz: [u32; EXPECTED_CHIPS_ON_CHAIN],
+    tune: ChainTuneHandle,
     telemetry: Arc<Mutex<ChainTelemetry>>,
     join: Option<std_thread::JoinHandle<()>>,
 }
@@ -1426,6 +1532,8 @@ struct S9Board {
     low_fan_ticks: u32,
     /// Fan channels that were spinning at bring-up; warns if any drop to 0 RPM while PWM is high.
     active_fan_channels: [bool; fan::FAN_RPS_COUNT],
+    /// Two-stage chain-then-chip autotuner state machine.
+    autotuner: Autotuner,
 }
 
 impl S9Board {
@@ -1478,6 +1586,37 @@ impl S9Board {
             )),
             FanMode::Fixed(_) => None,
         };
+        let loaded_profile = if !config.probe_only && config.autotune_policy == AutotunePolicy::Auto
+        {
+            match TuneProfile::load(&config.tune_profile_path) {
+                Ok(profile) => {
+                    info!(
+                        path = %config.tune_profile_path.display(),
+                        chains = profile.chains.len(),
+                        mode = profile.mode.as_str(),
+                        "Loaded saved autotuner profile."
+                    );
+                    Some(profile)
+                }
+                Err(e) => {
+                    info!(
+                        path = %config.tune_profile_path.display(),
+                        reason = format!("{e:#}"),
+                        "No valid saved autotuner profile; will run two-stage autotune."
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
+        let mut effective_config = config.clone();
+        if let Some(ref profile) = loaded_profile {
+            effective_config.apply_tune_profile(profile);
+        }
+        let config = &effective_config;
+
         let mut board = Self {
             probe_chains: Vec::new(),
             loops: Vec::new(),
@@ -1488,6 +1627,7 @@ impl S9Board {
             min_fans: config.min_fans,
             low_fan_ticks: 0,
             active_fan_channels: initial_fan_rpm.map(|r| r > 0),
+            autotuner: Autotuner::disabled(config.autotuner_config()),
         };
 
         let i2c = Arc::new(Mutex::new(I2cBus::open(&config.i2c_bus).with_context(
@@ -1643,6 +1783,7 @@ impl S9Board {
                 Arc::clone(&board.stop),
                 on_fault,
             )?;
+            let tune = thread.tune_handle();
             threads.push(Box::new(thread));
             board.loops.push(ChainLoop {
                 chain,
@@ -1650,10 +1791,48 @@ impl S9Board {
                 chips: chips_count,
                 freq_mhz,
                 chip_freq_mhz,
+                tune,
                 telemetry,
                 join: Some(join),
             });
         }
+
+        if !config.probe_only && !board.loops.is_empty() {
+            let active_chains: Vec<(u8, usize)> =
+                board.loops.iter().map(|l| (l.chain, l.chips)).collect();
+            let active_ids: Vec<u8> = active_chains.iter().map(|&(c, _)| c).collect();
+            let at_cfg = config.autotuner_config();
+            board.autotuner = match config.autotune_policy {
+                AutotunePolicy::Off => Autotuner::disabled(at_cfg),
+                AutotunePolicy::Auto => match loaded_profile {
+                    Some(ref profile) if profile.covers_chains(&active_ids) => {
+                        info!(
+                            path = %config.tune_profile_path.display(),
+                            chains = ?active_ids,
+                            "Autotuner locked to saved profile."
+                        );
+                        Autotuner::from_loaded_profile(at_cfg, &active_chains, profile)
+                    }
+                    _ => {
+                        info!(
+                            mode = config.autotune_mode.as_str(),
+                            chains = ?active_ids,
+                            "Starting two-stage chain-then-chip autotuner."
+                        );
+                        Autotuner::start_tuning(at_cfg, &active_chains)?
+                    }
+                },
+                AutotunePolicy::Force => {
+                    info!(
+                        mode = config.autotune_mode.as_str(),
+                        chains = ?active_ids,
+                        "Forcing fresh two-stage chain-then-chip autotune."
+                    );
+                    Autotuner::start_tuning(at_cfg, &active_chains)?
+                }
+            };
+        }
+
         Ok((board, threads))
     }
 
@@ -1735,6 +1914,29 @@ impl S9Board {
             );
         }
 
+        if !self.fault.load(Ordering::SeqCst) && !self.loops.is_empty() {
+            let snapshots: Vec<ChainSnapshot> = self
+                .loops
+                .iter()
+                .zip(&chains)
+                .map(|(l, c)| ChainSnapshot {
+                    chain: l.chain,
+                    running: c.running,
+                    hashing: c.hashing,
+                    chip_count: l.chips,
+                    die_temp_c: c.temperature.as_ref().and_then(Temperature::die_c),
+                    pcb_temp_c: c.temperature.as_ref().and_then(Temperature::pcb_c),
+                    chips: c.chips,
+                })
+                .collect();
+            let actions = self
+                .autotuner
+                .tick(Duration::from_secs_f32(dt_secs.max(0.0)), &snapshots);
+            for action in actions {
+                self.apply_tune_action(action);
+            }
+        }
+
         let automatic = self.fan_loop.is_some() && !self.fault.load(Ordering::SeqCst);
         let fans = rpm
             .iter()
@@ -1797,7 +1999,61 @@ impl S9Board {
             temperatures,
             powers,
             chip_telemetry,
+            autotuner: Some(self.autotuner.status()),
             ..base.clone()
+        }
+    }
+
+    fn apply_tune_action(&mut self, action: TuneAction) {
+        match action {
+            TuneAction::SetChainVoltage { chain, voltage_mv } => {
+                let Ok(voltage) = Voltage::new(voltage_mv as f32 / 1000.0) else {
+                    warn!(
+                        chain,
+                        voltage_mv, "Autotuner produced out-of-range voltage."
+                    );
+                    return;
+                };
+                if let Some(l) = self.loops.iter_mut().find(|l| l.chain == chain) {
+                    if let Err(e) = l.tune.send(TuneCommand::SetVoltage(voltage)) {
+                        warn!(chain, error = %e, "Failed to dispatch live voltage update.");
+                    } else {
+                        l.volts = voltage.volts();
+                    }
+                }
+            }
+            TuneAction::SetChainFreq { chain, freq_mhz } => {
+                if let Some(l) = self.loops.iter_mut().find(|l| l.chain == chain) {
+                    let pll_hz = freq_mhz * 1_000_000;
+                    if let Err(e) = l.tune.send(TuneCommand::SetChainFreq { pll_hz }) {
+                        warn!(chain, error = %e, "Failed to dispatch live chain frequency update.");
+                    } else {
+                        l.freq_mhz = freq_mhz;
+                        l.chip_freq_mhz = [freq_mhz; EXPECTED_CHIPS_ON_CHAIN];
+                    }
+                }
+            }
+            TuneAction::SetChipFreq {
+                chain,
+                chip,
+                freq_mhz,
+            } => {
+                if let Some(l) = self.loops.iter_mut().find(|l| l.chain == chain) {
+                    let idx = usize::from(chip);
+                    if idx < EXPECTED_CHIPS_ON_CHAIN {
+                        l.chip_freq_mhz[idx] = freq_mhz;
+                    }
+                    let max_mhz = l.chip_freq_mhz.iter().copied().max().unwrap_or(freq_mhz);
+                    let cmd = TuneCommand::SetChipFreq {
+                        chip,
+                        pll_hz: freq_mhz * 1_000_000,
+                        max_chain_pll_hz: max_mhz * 1_000_000,
+                    };
+                    if let Err(e) = l.tune.send(cmd) {
+                        warn!(chain, chip, error = %e, "Failed to dispatch live chip frequency update.");
+                    }
+                }
+            }
         }
     }
 }
@@ -2259,5 +2515,41 @@ MemFree:          312000 kB
             ),
             None
         );
+    }
+
+    #[test]
+    fn autotuner_env_config_parsing() {
+        let from_pairs = |pairs: &[(&str, &str)]| {
+            S9Config::from_lookup(|k| {
+                pairs
+                    .iter()
+                    .find(|&&(pk, _)| pk == k)
+                    .map(|&(_, v)| v.to_string())
+            })
+        };
+        let cfg = from_pairs(&[]).unwrap();
+        assert_eq!(cfg.autotune_policy, AutotunePolicy::Off);
+        assert_eq!(cfg.autotune_mode, AutotuneMode::Efficiency);
+        assert_eq!(cfg.tune_profile_path, PathBuf::from(DEFAULT_PROFILE_PATH));
+
+        let cfg = from_pairs(&[
+            (env::AUTOTUNE, "auto"),
+            (env::AUTOTUNE_MODE, "balanced"),
+            (env::TUNE_PROFILE, "/tmp/custom-tune.conf"),
+        ])
+        .unwrap();
+        assert_eq!(cfg.autotune_policy, AutotunePolicy::Auto);
+        assert_eq!(cfg.autotune_mode, AutotuneMode::Balanced);
+        assert_eq!(
+            cfg.tune_profile_path,
+            PathBuf::from("/tmp/custom-tune.conf")
+        );
+
+        let cfg = from_pairs(&[(env::AUTOTUNE, "force")]).unwrap();
+        assert_eq!(cfg.autotune_policy, AutotunePolicy::Force);
+
+        assert!(from_pairs(&[(env::AUTOTUNE, "bogus")]).is_err());
+        assert!(from_pairs(&[(env::AUTOTUNE_MODE, "max")]).is_err());
+        assert!(from_pairs(&[(env::TUNE_PROFILE, "/boot/../etc/passwd")]).is_err());
     }
 }

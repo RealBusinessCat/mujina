@@ -32,6 +32,7 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -527,6 +528,15 @@ struct LatestReading {
     result: std::result::Result<Temperature, String>,
 }
 
+/// One serialized register write executed on the [`TempPoller`] thread so
+/// live tuning never contends with temperature polling on `cmd-rx`.
+struct RegWriteRequest {
+    address: ChipAddress,
+    register: u8,
+    value: u32,
+    reply: mpsc::SyncSender<std::result::Result<(), String>>,
+}
+
 /// Polls a hashboard's [`TempSensor`] on a dedicated background thread.
 ///
 /// Reading a TMP451 over a BM1387's internal I2C master takes ~200 ms across
@@ -542,6 +552,7 @@ pub struct TempPoller {
     stop: Arc<AtomicBool>,
     latest: Arc<Mutex<LatestReading>>,
     max_age: Duration,
+    reg_writes: mpsc::Sender<RegWriteRequest>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -569,6 +580,7 @@ impl TempPoller {
         // A reading older than 3 intervals means the poller stalled; surface
         // an error so ThermalGuard still trips on hung I2C.
         let max_age = interval.saturating_mul(3).max(Duration::from_secs(1));
+        let (reg_writes, reg_rx) = mpsc::channel::<RegWriteRequest>();
         let stop_bg = Arc::clone(&stop);
         let latest_bg = Arc::clone(&latest);
         let join = thread::Builder::new()
@@ -582,10 +594,26 @@ impl TempPoller {
                             return;
                         }
                         let rem = wake_at.saturating_duration_since(Instant::now());
-                        thread::sleep(rem.min(SLEEP_SLICE));
+                        match reg_rx.recv_timeout(rem.min(SLEEP_SLICE)) {
+                            Ok(req) => {
+                                let res = regs
+                                    .write_reg(req.address, req.register, req.value)
+                                    .map_err(|e| format!("{e:#}"));
+                                let _ = req.reply.send(res);
+                            }
+                            Err(mpsc::RecvTimeoutError::Timeout) => {}
+                            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                        }
                     }
                     if stop_bg.load(Ordering::SeqCst) {
                         return;
+                    }
+                    // Drain any pending register writes before reading the sensor.
+                    while let Ok(req) = reg_rx.try_recv() {
+                        let res = regs
+                            .write_reg(req.address, req.register, req.value)
+                            .map_err(|e| format!("{e:#}"));
+                        let _ = req.reply.send(res);
                     }
                     let result = sensor.read(&mut regs).map_err(|e| format!("{e:#}"));
                     *latest_bg.lock() = LatestReading {
@@ -601,6 +629,7 @@ impl TempPoller {
             stop,
             latest,
             max_age,
+            reg_writes,
             join: Some(join),
         })
     }
@@ -628,6 +657,22 @@ impl TempPoller {
             );
         }
         guard.result.clone().map_err(|msg| anyhow!("{msg}"))
+    }
+
+    /// Write a BM1387 register serialized with temperature polling.
+    pub fn write_register(&self, address: ChipAddress, register: u8, value: u32) -> Result<()> {
+        let (tx, rx) = mpsc::sync_channel(1);
+        self.reg_writes
+            .send(RegWriteRequest {
+                address,
+                register,
+                value,
+                reply: tx,
+            })
+            .map_err(|_| anyhow!("temperature poller stopped before register write"))?;
+        rx.recv_timeout(Duration::from_secs(2))
+            .map_err(|e| anyhow!("timed out waiting for register write: {e}"))?
+            .map_err(|msg| anyhow!("{msg}"))
     }
 
     /// Stop and join the background thread before disabling the chain or core.
