@@ -1822,6 +1822,15 @@ impl S9Board {
             let active_chains: Vec<(u8, usize)> =
                 board.loops.iter().map(|l| (l.chain, l.chips)).collect();
             let active_ids: Vec<u8> = active_chains.iter().map(|&(c, _)| c).collect();
+            // Starting operating point per chain: measured first as the
+            // autotuner's baseline reference.
+            let tune_starts: Vec<(u8, usize, u32, u32)> = active_chains
+                .iter()
+                .map(|&(c, n)| {
+                    let mv = (config.voltage_for(c).volts() * 1000.0).round() as u32;
+                    (c, n, mv, config.pll_hz_for(c) / 1_000_000)
+                })
+                .collect();
             let at_cfg = config.autotuner_config();
             board.autotuner = match config.autotune_policy {
                 AutotunePolicy::Off => Autotuner::disabled(at_cfg),
@@ -1840,7 +1849,7 @@ impl S9Board {
                             chains = ?active_ids,
                             "Starting two-stage chain-then-chip autotuner."
                         );
-                        Autotuner::start_tuning(at_cfg, &active_chains)?
+                        Autotuner::start_tuning(at_cfg, &tune_starts)?
                     }
                 },
                 AutotunePolicy::Force => {
@@ -1849,7 +1858,7 @@ impl S9Board {
                         chains = ?active_ids,
                         "Forcing fresh two-stage chain-then-chip autotune."
                     );
-                    Autotuner::start_tuning(at_cfg, &active_chains)?
+                    Autotuner::start_tuning(at_cfg, &tune_starts)?
                 }
             };
         }
