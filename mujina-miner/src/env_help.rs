@@ -144,13 +144,22 @@ const GROUPS: &[EnvGroup] = &[
     },
     EnvGroup {
         title: "API server",
-        vars: &[EnvVar {
-            name: "MUJINA_API_LISTEN",
-            summary: "Address the REST API listens on. A bare host or IP gets the \
-                      default port :7785 appended.",
-            default: Some("127.0.0.1:7785"),
-            example: Some("0.0.0.0:7785"),
-        }],
+        vars: &[
+            EnvVar {
+                name: "MUJINA_API_LISTEN",
+                summary: "Address the REST API and embedded web UI listen on. A bare \
+                          host or IP gets the default port :7785 appended.",
+                default: Some("127.0.0.1:7785"),
+                example: Some("0.0.0.0:7785"),
+            },
+            EnvVar {
+                name: "MUJINA_CONFIG_PATH",
+                summary: "Path to the env file updated atomically by the web UI pool \
+                          and autotune settings form (POST /api/v1/config).",
+                default: Some("/boot/mujina.env"),
+                example: Some("/etc/mujina-minerd.env"),
+            },
+        ],
     },
     EnvGroup {
         title: "Hardware",

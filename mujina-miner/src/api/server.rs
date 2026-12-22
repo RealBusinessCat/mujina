@@ -1,5 +1,7 @@
 //! HTTP server lifecycle and router construction.
 
+use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -23,8 +25,10 @@ use utoipa_swagger_ui::SwaggerUi;
 
 use super::{
     commands::SchedulerCommand,
+    control::{self, RebootHook},
+    feed,
     registry::{BoardRegistration, BoardRegistry},
-    v0,
+    ui, v0,
 };
 use crate::api_client::types::MinerTelemetry;
 use crate::tracing::prelude::*;
@@ -40,6 +44,7 @@ pub const CSRF_ACTION_HEADER: &str = "x-mujina-action";
 
 const CSP_API: &str =
     "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+const CSP_UI: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
 const CSP_SWAGGER: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
 const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
 
@@ -48,6 +53,10 @@ const PERMISSIONS_POLICY: &str = "camera=(), microphone=(), geolocation=(), paym
 pub struct ApiConfig {
     /// Address and port to bind the API server to.
     pub bind_addr: String,
+    /// Path to the env file updated by `POST /api/v1/config`.
+    pub config_path: PathBuf,
+    /// Shared flag set to true when `POST /api/v1/reboot` triggers graceful shutdown.
+    pub rebooting: Arc<AtomicBool>,
 }
 
 /// Shared application state available to all handlers.
@@ -56,6 +65,11 @@ pub(crate) struct SharedState {
     pub miner_telemetry_rx: watch::Receiver<MinerTelemetry>,
     pub board_registry: Arc<Mutex<BoardRegistry>>,
     pub scheduler_cmd_tx: mpsc::Sender<SchedulerCommand>,
+    pub config_path: PathBuf,
+    pub rebooting: Arc<AtomicBool>,
+    pub shutdown: CancellationToken,
+    pub reboot_hook: RebootHook,
+    pub invoke_reboot_hook_on_cancel: bool,
 }
 
 impl SharedState {
@@ -101,7 +115,16 @@ pub async fn serve(
         }
     });
 
-    let app = build_router(miner_telemetry_rx, board_registry, scheduler_cmd_tx);
+    let app = build_router_with_state(SharedState {
+        miner_telemetry_rx,
+        board_registry,
+        scheduler_cmd_tx,
+        config_path: config.config_path,
+        rebooting: config.rebooting,
+        shutdown: shutdown.clone(),
+        reboot_hook: control::system_reboot_hook(),
+        invoke_reboot_hook_on_cancel: false,
+    });
 
     let listener = TcpListener::bind(&config.bind_addr).await?;
     let actual_addr = listener.local_addr()?;
@@ -111,7 +134,8 @@ pub async fn serve(
     // Warn if binding to non-localhost addresses
     if !actual_addr.ip().is_loopback() {
         warn!(
-            "API server is bound to a non-localhost address ({}).              This exposes the API to the network without authentication.",
+            "API server is bound to a non-localhost address ({}). \
+             This exposes the API and web UI to the network without authentication.",
             actual_addr.ip()
         );
     }
@@ -126,25 +150,44 @@ pub async fn serve(
     Ok(())
 }
 
-/// Build the application router with all API routes and security middleware.
+/// Build the application router with default control state (used by tests).
+#[cfg(test)]
 pub(crate) fn build_router(
     miner_telemetry_rx: watch::Receiver<MinerTelemetry>,
     board_registry: Arc<Mutex<BoardRegistry>>,
     scheduler_cmd_tx: mpsc::Sender<SchedulerCommand>,
 ) -> Router {
-    let state = SharedState {
+    build_router_with_state(SharedState {
         miner_telemetry_rx,
         board_registry,
         scheduler_cmd_tx,
-    };
+        config_path: PathBuf::from(control::DEFAULT_CONFIG_PATH),
+        rebooting: Arc::new(AtomicBool::new(false)),
+        shutdown: CancellationToken::new(),
+        reboot_hook: Arc::new(|| {}),
+        invoke_reboot_hook_on_cancel: true,
+    })
+}
 
-    let (router, api) = OpenApiRouter::new()
+/// Build the application router with all API, UI, feed, and security middleware.
+pub(crate) fn build_router_with_state(state: SharedState) -> Router {
+    let (v0_router, api) = OpenApiRouter::new()
         .nest("/api/v0", v0::routes())
-        .with_state(state)
+        .with_state(state.clone())
         .split_for_parts();
 
-    router
-        .route("/", routing::get(Redirect::permanent("/swagger-ui")))
+    let v1_and_ui = Router::new()
+        .route("/", routing::get(ui::get_index))
+        .route("/ui/style.css", routing::get(ui::get_style))
+        .route("/ui/app.js", routing::get(ui::get_script))
+        .route("/api/v1/feed", routing::get(feed::get_feed))
+        .route("/api/v1/config", routing::post(control::post_config))
+        .route("/api/v1/reboot", routing::post(control::post_reboot))
+        .route("/metrics", routing::get(feed::get_metrics))
+        .with_state(state);
+
+    v0_router
+        .merge(v1_and_ui)
         .route("/api", routing::get(Redirect::permanent("/swagger-ui")))
         .merge(SwaggerUi::new("/swagger-ui").url("/api/v0/openapi.json", api))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
@@ -237,10 +280,19 @@ async fn security_headers(req: Request<Body>, next: Next) -> Response {
     let mut resp = next.run(req).await;
     let headers = resp.headers_mut();
 
-    let csp = if path.starts_with("/swagger-ui") {
+    let is_ui = path == "/" || path.starts_with("/ui/");
+    let csp = if is_ui {
+        CSP_UI
+    } else if path.starts_with("/swagger-ui") {
         CSP_SWAGGER
     } else {
         CSP_API
+    };
+
+    let referrer_policy = if is_ui {
+        "no-referrer"
+    } else {
+        "strict-origin-when-cross-origin"
     };
 
     headers.insert(
@@ -254,7 +306,7 @@ async fn security_headers(req: Request<Body>, next: Next) -> Response {
     headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(
         header::REFERRER_POLICY,
-        HeaderValue::from_static("strict-origin-when-cross-origin"),
+        HeaderValue::from_static(referrer_policy),
     );
     headers.insert(
         HeaderName::from_static("permissions-policy"),
@@ -269,7 +321,7 @@ async fn security_headers(req: Request<Body>, next: Next) -> Response {
         HeaderValue::from_static("same-origin"),
     );
 
-    if path.starts_with("/api/") {
+    if path.starts_with("/api/") || path == "/metrics" {
         headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     }
 
@@ -695,5 +747,560 @@ mod tests {
             .unwrap();
         let resp = fixtures.router.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    fn sample_s9_telemetry() -> (MinerTelemetry, Vec<BoardTelemetry>) {
+        use crate::api_client::types::{
+            AutotunerChainStatus, AutotunerStatus, ChainChipsTelemetry, ChipTelemetry, Fan,
+            PowerMeasurement, TemperatureSensor,
+        };
+        use crate::types::Temperature;
+
+        let make_chain = |chain: u8, freq_mhz: u32| ChainChipsTelemetry {
+            chain,
+            running: true,
+            freq_mhz,
+            voltage_v: 8.20,
+            chips: (0..63)
+                .map(|chip| ChipTelemetry {
+                    chip,
+                    freq_mhz: if chain == 6 && chip == 0 {
+                        freq_mhz - 12
+                    } else {
+                        freq_mhz
+                    },
+                    valid_nonces: 100,
+                    duplicates: 0,
+                    hw_errors: 0,
+                    below_target: 0,
+                })
+                .collect(),
+        };
+
+        let board = BoardTelemetry {
+            name: "antminer-s9".into(),
+            model: "Antminer S9".into(),
+            serial: Some("antminer-s9".into()),
+            fans: vec![
+                Fan {
+                    name: "fan0".into(),
+                    rpm: Some(2400),
+                    percent: Some(40),
+                    target_percent: None,
+                },
+                Fan {
+                    name: "fan1".into(),
+                    rpm: Some(2460),
+                    percent: Some(40),
+                    target_percent: None,
+                },
+            ],
+            temperatures: vec![
+                TemperatureSensor {
+                    name: "j6-pcb".into(),
+                    temperature: Some(Temperature::from_celsius(51.0)),
+                },
+                TemperatureSensor {
+                    name: "j6-die".into(),
+                    temperature: Some(Temperature::from_celsius(66.0)),
+                },
+                TemperatureSensor {
+                    name: "j7-pcb".into(),
+                    temperature: Some(Temperature::from_celsius(50.0)),
+                },
+                TemperatureSensor {
+                    name: "j7-die".into(),
+                    temperature: Some(Temperature::from_celsius(65.0)),
+                },
+                TemperatureSensor {
+                    name: "j8-pcb".into(),
+                    temperature: Some(Temperature::from_celsius(52.0)),
+                },
+                TemperatureSensor {
+                    name: "j8-die".into(),
+                    temperature: Some(Temperature::from_celsius(67.0)),
+                },
+            ],
+            powers: vec![
+                PowerMeasurement {
+                    name: "j6".into(),
+                    voltage_v: Some(8.20),
+                    current_a: None,
+                    power_w: None,
+                },
+                PowerMeasurement {
+                    name: "j7".into(),
+                    voltage_v: Some(8.20),
+                    current_a: None,
+                    power_w: None,
+                },
+                PowerMeasurement {
+                    name: "j8".into(),
+                    voltage_v: Some(8.20),
+                    current_a: None,
+                    power_w: None,
+                },
+            ],
+            threads: vec![],
+            chip_telemetry: vec![make_chain(6, 450), make_chain(7, 375), make_chain(8, 450)],
+            autotuner: Some(AutotunerStatus {
+                mode: "auto".into(),
+                profile_mode: "efficiency".into(),
+                stage: "locked".into(),
+                profile_path: Some("/boot/mujina-tune.conf".into()),
+                profile_loaded: true,
+                profile_saved: false,
+                chains: vec![
+                    AutotunerChainStatus {
+                        chain: 6,
+                        stage: "locked".into(),
+                        voltage_v: 8.20,
+                        base_freq_mhz: 450,
+                        trimmed_down_chips: 1,
+                        nudged_up_chips: 0,
+                        locked: true,
+                    },
+                    AutotunerChainStatus {
+                        chain: 7,
+                        stage: "locked".into(),
+                        voltage_v: 8.20,
+                        base_freq_mhz: 375,
+                        trimmed_down_chips: 0,
+                        nudged_up_chips: 0,
+                        locked: true,
+                    },
+                    AutotunerChainStatus {
+                        chain: 8,
+                        stage: "locked".into(),
+                        voltage_v: 8.20,
+                        base_freq_mhz: 450,
+                        trimmed_down_chips: 0,
+                        nudged_up_chips: 0,
+                        locked: true,
+                    },
+                ],
+            }),
+        };
+
+        let miner = MinerTelemetry {
+            uptime_secs: 3600,
+            hashrate: 9_157_000_000_000,
+            shares_submitted: 42,
+            paused: false,
+            boards: vec![],
+            sources: vec![SourceTelemetry {
+                name: "stratum-v1".into(),
+                url: Some("stratum+tcp://pool.example.com:3333".into()),
+                difficulty: Some(4096.0),
+            }],
+        };
+
+        (miner, vec![board])
+    }
+
+    fn build_control_router(
+        miner_state: MinerTelemetry,
+        board_states: Vec<BoardTelemetry>,
+        config_path: PathBuf,
+        reboot_flag: Arc<AtomicBool>,
+        shutdown: CancellationToken,
+        reboot_hook: RebootHook,
+    ) -> (
+        Router,
+        Vec<watch::Sender<BoardTelemetry>>,
+        watch::Sender<MinerTelemetry>,
+    ) {
+        let (miner_tx, miner_rx) = watch::channel(miner_state);
+        let (cmd_tx, _cmd_rx) = mpsc::channel::<SchedulerCommand>(16);
+
+        let mut registry = BoardRegistry::new();
+        let mut board_senders = Vec::new();
+        for state in board_states {
+            let (tx, rx) = watch::channel(state);
+            registry.push(BoardRegistration { telemetry_rx: rx });
+            board_senders.push(tx);
+        }
+
+        let router = build_router_with_state(SharedState {
+            miner_telemetry_rx: miner_rx,
+            board_registry: Arc::new(Mutex::new(registry)),
+            scheduler_cmd_tx: cmd_tx,
+            config_path,
+            rebooting: reboot_flag,
+            shutdown,
+            reboot_hook,
+            invoke_reboot_hook_on_cancel: true,
+        });
+        (router, board_senders, miner_tx)
+    }
+
+    #[test]
+    fn miner_state_derivation_covers_all_states() {
+        use crate::api::feed::{MinerState, derive_miner_state};
+        use crate::types::Temperature;
+
+        let (mut miner, mut boards) = sample_s9_telemetry();
+        miner.boards = boards.clone();
+
+        // Running
+        let (st, reason) = derive_miner_state(&miner, false);
+        assert_eq!(st, MinerState::Running);
+        assert!(reason.contains("3 chains"));
+
+        // Rebooting takes precedence over everything
+        let (st, _) = derive_miner_state(&miner, true);
+        assert_eq!(st, MinerState::Rebooting);
+
+        // Booting (no boards yet, low uptime)
+        let booting = MinerTelemetry {
+            uptime_secs: 15,
+            ..Default::default()
+        };
+        let (st, _) = derive_miner_state(&booting, false);
+        assert_eq!(st, MinerState::Booting);
+
+        // Tuning chains (stage1)
+        boards[0].autotuner.as_mut().unwrap().stage = "stage1_chain_sweep".into();
+        miner.boards = boards.clone();
+        let (st, _) = derive_miner_state(&miner, false);
+        assert_eq!(st, MinerState::TuningChains);
+
+        // Tuning chips (stage2)
+        boards[0].autotuner.as_mut().unwrap().stage = "stage2_chip_trim".into();
+        miner.boards = boards.clone();
+        let (st, _) = derive_miner_state(&miner, false);
+        assert_eq!(st, MinerState::TuningChips);
+
+        // Degraded (one chain offline)
+        boards[0].autotuner.as_mut().unwrap().stage = "locked".into();
+        boards[0].chip_telemetry[1].running = false;
+        miner.boards = boards.clone();
+        let (st, reason) = derive_miner_state(&miner, false);
+        assert_eq!(st, MinerState::Degraded);
+        assert!(reason.contains("J7"));
+
+        // Fault (thermal cutoff)
+        boards[0].chip_telemetry[1].running = true;
+        boards[0].temperatures[1].temperature = Some(Temperature::from_celsius(88.5));
+        miner.boards = boards;
+        let (st, reason) = derive_miner_state(&miner, false);
+        assert_eq!(st, MinerState::Fault);
+        assert!(reason.contains("Thermal"));
+    }
+
+    #[test]
+    fn power_and_efficiency_model_matches_calibrated_s9i_target() {
+        use crate::api::feed::estimate_power;
+
+        let (mut miner, boards) = sample_s9_telemetry();
+        let fans = boards[0].fans.clone();
+        miner.boards = boards;
+
+        let (power, chain_watts) = estimate_power(&miner, &fans);
+        assert!(power.estimated);
+        assert_eq!(chain_watts.len(), 3);
+        // Calibrated target: ~695 W wall and ~76 J/TH at 450/375/450 MHz @ 8.20 V, 40% fans.
+        assert!(
+            (680.0..=710.0).contains(&power.wall_watts),
+            "expected ~695 W, got {}",
+            power.wall_watts
+        );
+        let eff = power.efficiency_j_per_th.expect("efficiency present");
+        assert!((74.0..=78.0).contains(&eff), "expected ~76 J/TH, got {eff}");
+    }
+
+    #[tokio::test]
+    async fn ui_index_and_assets_return_strict_csp_and_no_external_urls() {
+        let fixtures = build_test_router(MinerTelemetry::default(), vec![]);
+
+        let resp = get_response(fixtures.router.clone(), "/").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let headers = resp.headers();
+        let csp = headers
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("default-src 'self'"));
+        assert!(csp.contains("script-src 'self'"));
+        assert!(!csp.contains("unsafe-inline"));
+        assert!(!csp.contains("unsafe-eval"));
+        assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
+        assert_eq!(headers.get("x-frame-options").unwrap(), "DENY");
+        assert_eq!(headers.get("referrer-policy").unwrap(), "no-referrer");
+
+        let html = String::from_utf8(
+            resp.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains("MUJINA S9"));
+        assert!(html.contains("/api/v1/feed"));
+        assert!(html.contains("/metrics"));
+        assert!(!html.contains("http://"));
+        assert!(!html.contains("https://"));
+
+        let (js_status, js_body) = get(fixtures.router.clone(), "/ui/app.js").await;
+        assert_eq!(js_status, StatusCode::OK);
+        assert!(!js_body.contains("innerHTML"));
+        assert!(!js_body.contains("outerHTML"));
+        assert!(!js_body.contains("eval("));
+        assert!(!js_body.contains("http://"));
+        assert!(!js_body.contains("https://"));
+
+        let (css_status, css_body) = get(fixtures.router.clone(), "/ui/style.css").await;
+        assert_eq!(css_status, StatusCode::OK);
+        assert!(!css_body.contains("http://"));
+        assert!(!css_body.contains("https://"));
+    }
+
+    #[tokio::test]
+    async fn api_v1_feed_returns_all_sections_and_never_leaks_password() {
+        let tmp = std::env::temp_dir().join(format!("mujina-feed-test-{}.env", std::process::id()));
+        std::fs::write(
+            &tmp,
+            "MUJINA_POOL_URL=stratum+tcp://pool.example.com:3333\n\
+             MUJINA_POOL_USER=worker.alpha\n\
+             MUJINA_POOL_PASS=super-secret-pass-999\n\
+             MUJINA_S9_AUTOTUNE=auto\n",
+        )
+        .unwrap();
+
+        let (miner, boards) = sample_s9_telemetry();
+        let (router, _b_tx, _m_tx) = build_control_router(
+            miner,
+            boards,
+            tmp.clone(),
+            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            Arc::new(|| {}),
+        );
+
+        let resp = get_response(router, "/api/v1/feed").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_security_headers(resp.headers(), true);
+        let body = String::from_utf8(
+            resp.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        let _ = std::fs::remove_file(&tmp);
+
+        assert!(!body.contains("super-secret-pass-999"));
+        let feed: crate::api::feed::LiveFeed = serde_json::from_str(&body).unwrap();
+        assert_eq!(feed.state, crate::api::feed::MinerState::Running);
+        assert!(feed.power.estimated);
+        assert_eq!(feed.chains.len(), 3);
+        assert_eq!(feed.chains[0].chips.len(), 63);
+        assert_eq!(feed.fans.len(), 2);
+        assert!(feed.config.pool_password_set);
+        assert_eq!(feed.config.pool_user, "worker.alpha");
+    }
+
+    #[tokio::test]
+    async fn metrics_returns_valid_prometheus_text_format() {
+        let (miner, boards) = sample_s9_telemetry();
+        let fixtures = build_test_router(miner, boards);
+
+        let resp = get_response(fixtures.router, "/metrics").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers().get(header::CONTENT_TYPE).unwrap(),
+            "text/plain; version=0.0.4; charset=utf-8"
+        );
+        assert_security_headers(resp.headers(), true);
+
+        let body = String::from_utf8(
+            resp.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(body.contains("# TYPE mujina_miner_state gauge"));
+        assert!(body.contains("mujina_miner_state{state=\"running\"} 1"));
+        assert!(body.contains("mujina_power_watts{estimated=\"true\"}"));
+        assert!(body.contains("mujina_efficiency_j_per_th{estimated=\"true\"}"));
+        assert!(body.contains("mujina_chain_voltage_volts{chain=\"6\"} 8.20"));
+        assert!(body.contains("mujina_fan_rpm{fan=\"fan0\"} 2400"));
+        assert!(body.contains("mujina_autotuner_stage{stage=\"locked\"} 1"));
+    }
+
+    #[tokio::test]
+    async fn post_config_validates_csrf_and_writes_atomically_preserving_keys() {
+        let tmp = std::env::temp_dir().join(format!("mujina-cfg-test-{}.env", std::process::id()));
+        std::fs::write(
+            &tmp,
+            "# Keep this comment\n\
+             MUJINA_S9_ENABLE=1\n\
+             MUJINA_POOL_URL=stratum+tcp://old.example.com:3333\n\
+             MUJINA_POOL_USER=old.worker\n\
+             MUJINA_POOL_PASS=existing-pass\n",
+        )
+        .unwrap();
+
+        let (router, _b_tx, _m_tx) = build_control_router(
+            MinerTelemetry::default(),
+            vec![],
+            tmp.clone(),
+            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            Arc::new(|| {}),
+        );
+
+        // Missing Origin/Referer -> 403 even with X-Mujina-Action.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/config")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(CSRF_ACTION_HEADER, "1")
+            .header(header::HOST, "127.0.0.1:7785")
+            .body(Body::from(
+                r#"{"pool_url":"stratum+tcp://new.example.com:3333","pool_user":"w.1","autotune":"auto"}"#,
+            ))
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Mismatched Origin -> 403.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/config")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(CSRF_ACTION_HEADER, "1")
+            .header(header::HOST, "127.0.0.1:7785")
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::from(
+                r#"{"pool_url":"stratum+tcp://new.example.com:3333","pool_user":"w.1","autotune":"auto"}"#,
+            ))
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Invalid inputs (bad scheme, shell metachars, bad autotune, oversized).
+        let bad_payloads = [
+            r#"{"pool_url":"http://pool.example.com:3333","pool_user":"w.1","autotune":"auto"}"#,
+            r#"{"pool_url":"stratum+tcp://pool.example.com:3333;id","pool_user":"w.1","autotune":"auto"}"#,
+            r#"{"pool_url":"stratum+tcp://pool.example.com:3333","pool_user":"w.1$(reboot)","autotune":"auto"}"#,
+            r#"{"pool_url":"stratum+tcp://pool.example.com:3333","pool_user":"w.1","pool_pass":"a|b","autotune":"auto"}"#,
+            r#"{"pool_url":"stratum+tcp://pool.example.com:3333","pool_user":"w.1","autotune":"turbo"}"#,
+        ];
+        for payload in bad_payloads {
+            let req = Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/config")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(CSRF_ACTION_HEADER, "1")
+                .header(header::HOST, "127.0.0.1:7785")
+                .header(header::ORIGIN, "http://127.0.0.1:7785")
+                .body(Body::from(payload))
+                .unwrap();
+            let resp = router.clone().oneshot(req).await.unwrap();
+            assert_eq!(
+                resp.status(),
+                StatusCode::BAD_REQUEST,
+                "expected 400 for {payload}"
+            );
+        }
+
+        // Valid save with blank password preserves existing password & unrelated keys.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/config")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(CSRF_ACTION_HEADER, "1")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::HOST, "127.0.0.1:7785")
+            .header(header::ORIGIN, "http://127.0.0.1:7785")
+            .body(Body::from(
+                r#"{"pool_url":"stratum2+tcp://pool.example.com:3333","pool_user":"bc1qworker.s9","pool_pass":"","autotune":"auto"}"#,
+            ))
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+
+        let saved = std::fs::read_to_string(&tmp).unwrap();
+        let _ = std::fs::remove_file(&tmp);
+        assert!(saved.contains("# Keep this comment"));
+        assert!(saved.contains("MUJINA_S9_ENABLE=1"));
+        assert!(saved.contains("MUJINA_POOL_URL=stratum2+tcp://pool.example.com:3333"));
+        assert!(saved.contains("MUJINA_POOL_USER=bc1qworker.s9"));
+        assert!(saved.contains("MUJINA_POOL_PASS=existing-pass"));
+        assert!(saved.contains("MUJINA_S9_AUTOTUNE=auto"));
+    }
+
+    #[tokio::test]
+    async fn post_reboot_requires_confirm_and_same_origin_and_invokes_hook() {
+        let reboot_flag = Arc::new(AtomicBool::new(false));
+        let hook_called = Arc::new(AtomicBool::new(false));
+        let hook_called_clone = Arc::clone(&hook_called);
+        let shutdown = CancellationToken::new();
+
+        let (router, _b_tx, _m_tx) = build_control_router(
+            MinerTelemetry::default(),
+            vec![],
+            PathBuf::from("/tmp/nonexistent-mujina-reboot-test.env"),
+            Arc::clone(&reboot_flag),
+            shutdown.clone(),
+            Arc::new(move || {
+                hook_called_clone.store(true, std::sync::atomic::Ordering::SeqCst);
+            }),
+        );
+
+        // confirm: false -> 400.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/reboot")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(CSRF_ACTION_HEADER, "1")
+            .header(header::HOST, "127.0.0.1:7785")
+            .header(header::ORIGIN, "http://127.0.0.1:7785")
+            .body(Body::from(r#"{"confirm":false}"#))
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert!(!shutdown.is_cancelled());
+
+        // Missing Origin -> 403.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/reboot")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(CSRF_ACTION_HEADER, "1")
+            .header(header::HOST, "127.0.0.1:7785")
+            .body(Body::from(r#"{"confirm":true}"#))
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert!(!shutdown.is_cancelled());
+
+        // Valid confirmed reboot -> 202, flips rebooting state, cancels shutdown, invokes mocked hook.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/reboot")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(CSRF_ACTION_HEADER, "1")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::HOST, "127.0.0.1:7785")
+            .header(header::ORIGIN, "http://127.0.0.1:7785")
+            .body(Body::from(r#"{"confirm":true}"#))
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::ACCEPTED);
+        assert!(reboot_flag.load(std::sync::atomic::Ordering::SeqCst));
+
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(shutdown.is_cancelled());
+        assert!(hook_called.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

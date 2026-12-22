@@ -4,6 +4,8 @@
 //! task management, signal handling, and graceful shutdown.
 
 use std::env;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tokio::signal::unix::{self, SignalKind};
 use tokio::sync::{mpsc, watch};
@@ -253,9 +255,14 @@ impl Daemon {
             scheduler_cmd_rx,
         ));
 
+        // Shared reboot flag set by POST /api/v1/reboot; executed only after
+        // all tasks (including hashboard power-off) finish shutting down.
+        let reboot_requested = Arc::new(AtomicBool::new(false));
+
         // Start the API server
         self.tracker.spawn({
             let shutdown = self.shutdown.clone();
+            let rebooting = Arc::clone(&reboot_requested);
             async move {
                 // ASCII 'M' (77) + 'U' (85) = 7785
                 const API_PORT: u16 = 7785;
@@ -273,7 +280,11 @@ impl Daemon {
                     }
                     Err(_) => format!("127.0.0.1:{API_PORT}"),
                 };
-                let config = ApiConfig { bind_addr };
+                let config = ApiConfig {
+                    bind_addr,
+                    config_path: api::config_path_from_env(),
+                    rebooting,
+                };
                 if let Err(e) = api::serve(
                     config,
                     shutdown,
@@ -297,7 +308,7 @@ impl Daemon {
         let mut sigint = unix::signal(SignalKind::interrupt())?;
         let mut sigterm = unix::signal(SignalKind::terminate())?;
 
-        // Wait for shutdown signal
+        // Wait for shutdown signal or API-triggered reboot/shutdown
         tokio::select! {
             _ = sigint.recv() => {
                 info!("Received SIGINT.");
@@ -305,13 +316,21 @@ impl Daemon {
             _ = sigterm.recv() => {
                 info!("Received SIGTERM.");
             },
+            _ = self.shutdown.cancelled() => {
+                info!("Shutdown requested via API.");
+            },
         }
 
         // Initiate shutdown
         self.shutdown.cancel();
 
-        // Wait for all tasks to complete
+        // Wait for all tasks to complete (powers off hashboards cleanly)
         self.tracker.wait().await;
+
+        if reboot_requested.load(Ordering::SeqCst) {
+            api::system_reboot_hook()();
+        }
+
         info!("Exiting.");
 
         Ok(())

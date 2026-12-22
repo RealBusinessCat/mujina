@@ -1,13 +1,18 @@
-//! HTTP API server.
+//! HTTP API server, embedded status UI, and live telemetry feeds.
 //!
-//! Implements the REST API for external control and monitoring of the
-//! miner. Built on Axum, binds to localhost only by default and does not
-//! require authentication for local access.
+//! Implements the REST API, bare-bones embedded status UI (`GET /`),
+//! JSON data feed (`GET /api/v1/feed`), Prometheus metrics (`GET /metrics`),
+//! and hardened configuration/reboot endpoints. Built on Axum, binds to
+//! localhost only by default.
 
 pub mod commands;
+pub mod control;
+pub mod feed;
 mod registry;
 mod server;
+mod ui;
 mod v0;
 
+pub use control::{config_path_from_env, system_reboot_hook};
 pub use registry::BoardRegistration;
 pub use server::{ApiConfig, serve};

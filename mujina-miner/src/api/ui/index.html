@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mujina S9 — Miner Status</title>
+  <link rel="stylesheet" href="/ui/style.css">
+</head>
+<body>
+  <div class="container">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-title">MUJINA S9</span>
+        <span id="state-badge" class="badge badge-booting">Booting</span>
+        <span id="state-reason" class="state-reason">Connecting to miner telemetry...</span>
+      </div>
+      <div class="refresh-controls">
+        <span id="last-updated" class="muted">Updated: —</span>
+        <button id="toggle-refresh" type="button" class="btn btn-secondary">Pause</button>
+      </div>
+    </header>
+
+    <section class="summary-grid" aria-label="Miner Summary">
+      <div class="stat-card">
+        <div class="stat-label">Total Hashrate</div>
+        <div id="stat-hashrate" class="stat-value">— TH/s</div>
+      </div>
+      <div class="stat-card">
+        <div id="stat-power-label" class="stat-label">Est. Power</div>
+        <div id="stat-power" class="stat-value">— W</div>
+      </div>
+      <div class="stat-card">
+        <div id="stat-eff-label" class="stat-label">Est. Efficiency</div>
+        <div id="stat-eff" class="stat-value">— J/TH</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Uptime</div>
+        <div id="stat-uptime" class="stat-value">—</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-label">Autotuner</div>
+        <div id="stat-autotuner" class="stat-value">—</div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Pool and Shares">
+      <div class="panel-header">
+        <h2>Pool &amp; Shares</h2>
+        <span id="pool-status-badge" class="badge badge-muted">—</span>
+      </div>
+      <div class="strip-grid">
+        <div class="kv"><span class="k">Pool URL</span><span id="pool-url" class="v mono">—</span></div>
+        <div class="kv"><span class="k">Worker</span><span id="pool-worker" class="v mono">—</span></div>
+        <div class="kv"><span class="k">Difficulty</span><span id="pool-diff" class="v mono">—</span></div>
+        <div class="kv"><span class="k">Shares (Sub / Acc / Rej / Stale)</span><span id="pool-shares" class="v mono">—</span></div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Hashboards">
+      <div class="panel-header">
+        <h2>Hashboards</h2>
+        <span id="power-note" class="muted small"></span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Chain</th>
+              <th>Status</th>
+              <th>Voltage</th>
+              <th>Base Freq</th>
+              <th>Hashrate</th>
+              <th>Est. Power</th>
+              <th>PCB / Die Temp</th>
+              <th>Valid / Dupes / HW Err</th>
+              <th>Chip Trim</th>
+            </tr>
+          </thead>
+          <tbody id="chains-tbody">
+            <tr><td colspan="9" class="muted center">Waiting for hashboard telemetry...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Cooling">
+      <div class="panel-header">
+        <h2>Cooling</h2>
+      </div>
+      <div id="fans-strip" class="fans-strip">
+        <span class="muted">No fan telemetry yet.</span>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Chip Health Grid">
+      <div class="panel-header">
+        <h2>Chip Health Matrix</h2>
+        <div class="legend">
+          <span class="legend-item"><span class="dot chip-clean"></span>Clean</span>
+          <span class="legend-item"><span class="dot chip-trimmed"></span>Trimmed</span>
+          <span class="legend-item"><span class="dot chip-lagging"></span>Lagging</span>
+          <span class="legend-item"><span class="dot chip-error"></span>Error</span>
+        </div>
+      </div>
+      <div id="chip-grids" class="chip-grids">
+        <span class="muted">Waiting for chip telemetry...</span>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Pool and Tuning Settings">
+      <div class="panel-header">
+        <h2>Pool &amp; Tuning Settings</h2>
+        <span id="config-path" class="muted small mono"></span>
+      </div>
+      <form id="config-form" class="config-form" autocomplete="off">
+        <div class="form-grid">
+          <label class="field">
+            <span>Pool URL</span>
+            <input id="cfg-pool-url" name="pool_url" type="text" placeholder="stratum+tcp://pool.example.com:3333" required>
+          </label>
+          <label class="field">
+            <span>Worker</span>
+            <input id="cfg-pool-user" name="pool_user" type="text" placeholder="worker.1" required>
+          </label>
+          <label class="field">
+            <span>Pool Password</span>
+            <input id="cfg-pool-pass" name="pool_pass" type="password" placeholder="Leave blank to keep existing">
+          </label>
+          <label class="field">
+            <span>Autotune Mode</span>
+            <select id="cfg-autotune" name="autotune">
+              <option value="off">off</option>
+              <option value="auto">auto</option>
+              <option value="force">force</option>
+            </select>
+          </label>
+        </div>
+        <div class="form-actions">
+          <button id="save-config-btn" type="submit" class="btn btn-primary">Save Settings</button>
+          <button id="reboot-btn" type="button" class="btn btn-danger">Reboot Miner</button>
+          <span id="action-status" class="action-status" role="status" aria-live="polite"></span>
+        </div>
+      </form>
+    </section>
+
+    <footer class="footer">
+      <span>Data Feeds:</span>
+      <a href="/api/v1/feed">/api/v1/feed (JSON)</a>
+      <span class="sep">|</span>
+      <a href="/metrics">/metrics (Prometheus)</a>
+      <span class="sep">|</span>
+      <a href="/swagger-ui">/swagger-ui (API)</a>
+    </footer>
+  </div>
+  <script src="/ui/app.js"></script>
+</body>
+</html>

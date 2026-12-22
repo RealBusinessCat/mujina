@@ -1,0 +1,543 @@
+//! Hardened configuration update (`POST /api/v1/config`) and graceful reboot
+//! (`POST /api/v1/reboot`) endpoints.
+
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use axum::{
+    Json,
+    extract::State,
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde::{Deserialize, Serialize};
+
+use super::{feed::ConfigSummary, server::SharedState};
+use crate::tracing::prelude::*;
+
+/// Default env file path on the Antminer S9 SD/NAND image.
+pub const DEFAULT_CONFIG_PATH: &str = "/boot/mujina.env";
+
+const MAX_POOL_URL_LEN: usize = 256;
+const MAX_POOL_USER_LEN: usize = 128;
+const MAX_POOL_PASS_LEN: usize = 128;
+
+/// Injectable callback invoked after graceful shutdown completes on reboot.
+pub type RebootHook = Arc<dyn Fn() + Send + Sync>;
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Request body for `POST /api/v1/config`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConfigUpdateRequest {
+    pub pool_url: String,
+    pub pool_user: String,
+    #[serde(default)]
+    pub pool_pass: Option<String>,
+    pub autotune: String,
+}
+
+/// Response body for `POST /api/v1/config`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ConfigUpdateResponse {
+    pub saved: bool,
+    pub restart_required: bool,
+    pub config_path: String,
+    pub message: String,
+}
+
+/// Request body for `POST /api/v1/reboot`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RebootRequest {
+    pub confirm: bool,
+}
+
+/// Response body for `POST /api/v1/reboot`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RebootResponse {
+    pub rebooting: bool,
+    pub message: String,
+}
+
+/// Standard JSON error body.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct ApiErrorBody {
+    error: String,
+}
+
+/// Resolve the active env config path from `MUJINA_CONFIG_PATH` or default.
+pub fn config_path_from_env() -> PathBuf {
+    match std::env::var("MUJINA_CONFIG_PATH") {
+        Ok(v) if !v.trim().is_empty() => PathBuf::from(v.trim()),
+        _ => PathBuf::from(DEFAULT_CONFIG_PATH),
+    }
+}
+
+/// Default production reboot hook: executes `/sbin/reboot` (or `reboot` on PATH)
+/// with no shell interpolation.
+pub fn system_reboot_hook() -> RebootHook {
+    Arc::new(|| {
+        info!("Executing system reboot.");
+        let status = std::process::Command::new("/sbin/reboot")
+            .status()
+            .or_else(|_| std::process::Command::new("reboot").status());
+        if let Err(e) = status {
+            error!(error = %e, "Failed to invoke system reboot command.");
+        }
+    })
+}
+
+/// `POST /api/v1/config` — validate and atomically save pool & autotune settings.
+pub(crate) async fn post_config(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(req): Json<ConfigUpdateRequest>,
+) -> Response {
+    if !has_same_origin_header(&headers) {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Same-origin Origin or Referer header required",
+        );
+    }
+
+    let validated = match validate_config_update(&req) {
+        Ok(v) => v,
+        Err(msg) => return error_response(StatusCode::BAD_REQUEST, msg),
+    };
+
+    if let Err(e) = update_env_file_atomic(&state.config_path, &validated) {
+        error!(path = %state.config_path.display(), error = %e, "Failed to save config file.");
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to save configuration file",
+        );
+    }
+
+    info!(
+        path = %state.config_path.display(),
+        pool_url = %validated.pool_url,
+        autotune = %validated.autotune,
+        "Saved miner configuration via web UI."
+    );
+
+    (
+        StatusCode::OK,
+        Json(ConfigUpdateResponse {
+            saved: true,
+            restart_required: true,
+            config_path: state.config_path.display().to_string(),
+            message: "Configuration saved. Reboot the miner to apply changes.".to_string(),
+        }),
+    )
+        .into_response()
+}
+
+/// `POST /api/v1/reboot` — confirm, shut down hashboards cleanly, and reboot.
+pub(crate) async fn post_reboot(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(req): Json<RebootRequest>,
+) -> Response {
+    if !has_same_origin_header(&headers) {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Same-origin Origin or Referer header required",
+        );
+    }
+
+    if !req.confirm {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Reboot requires {\"confirm\": true}",
+        );
+    }
+
+    let already_rebooting = state.rebooting.swap(true, Ordering::SeqCst);
+    if !already_rebooting {
+        info!("Graceful reboot requested via API.");
+        let shutdown = state.shutdown.clone();
+        let hook = state.reboot_hook.clone();
+        let run_hook_directly = state.invoke_reboot_hook_on_cancel;
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            shutdown.cancel();
+            if run_hook_directly {
+                hook();
+            }
+        });
+    }
+
+    (
+        StatusCode::ACCEPTED,
+        Json(RebootResponse {
+            rebooting: true,
+            message: "Shutting down hashboards cleanly and rebooting.".to_string(),
+        }),
+    )
+        .into_response()
+}
+
+fn error_response(status: StatusCode, msg: impl Into<String>) -> Response {
+    (status, Json(ApiErrorBody { error: msg.into() })).into_response()
+}
+
+/// Require an explicit `Origin` or `Referer` header whose authority matches `Host`.
+fn has_same_origin_header(headers: &HeaderMap) -> bool {
+    let Some(req_host) = headers
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+    else {
+        return false;
+    };
+
+    if let Some(origin) = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
+        return extract_authority(origin).is_some_and(|a| a.eq_ignore_ascii_case(req_host));
+    }
+
+    if let Some(referer) = headers.get(header::REFERER).and_then(|v| v.to_str().ok()) {
+        return extract_authority(referer).is_some_and(|a| a.eq_ignore_ascii_case(req_host));
+    }
+
+    false
+}
+
+fn extract_authority(url: &str) -> Option<&str> {
+    let rest = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
+    Some(authority)
+}
+
+/// Validated configuration update ready for atomic persistence.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidatedConfig {
+    pub pool_url: String,
+    pub pool_user: String,
+    pub pool_pass: Option<String>,
+    pub autotune: String,
+}
+
+/// Validate all config fields against strict OWASP allowlists.
+pub fn validate_config_update(req: &ConfigUpdateRequest) -> Result<ValidatedConfig, &'static str> {
+    let pool_url = req.pool_url.trim();
+    validate_pool_url(pool_url)?;
+
+    let pool_user = req.pool_user.trim();
+    validate_pool_user(pool_user)?;
+
+    let pool_pass = match req.pool_pass.as_deref() {
+        None | Some("") => None,
+        Some(raw) => {
+            validate_pool_pass(raw)?;
+            Some(raw.to_string())
+        }
+    };
+
+    let autotune = req.autotune.trim().to_ascii_lowercase();
+    if !matches!(autotune.as_str(), "off" | "auto" | "force") {
+        return Err("autotune must be one of: off, auto, force");
+    }
+
+    Ok(ValidatedConfig {
+        pool_url: pool_url.to_string(),
+        pool_user: pool_user.to_string(),
+        pool_pass,
+        autotune,
+    })
+}
+
+fn has_forbidden_chars(s: &str) -> bool {
+    s.chars().any(|c| {
+        c.is_control()
+            || matches!(
+                c,
+                ';' | '|'
+                    | '&'
+                    | '$'
+                    | '`'
+                    | '\''
+                    | '"'
+                    | '\\'
+                    | '<'
+                    | '>'
+                    | '('
+                    | ')'
+                    | '\n'
+                    | '\r'
+            )
+    })
+}
+
+fn validate_pool_url(url: &str) -> Result<(), &'static str> {
+    if url.is_empty() || url.len() > MAX_POOL_URL_LEN {
+        return Err("pool_url must be between 1 and 256 characters");
+    }
+    if has_forbidden_chars(url) || url.chars().any(char::is_whitespace) {
+        return Err("pool_url contains forbidden characters");
+    }
+    let rest = url
+        .strip_prefix("stratum+tcp://")
+        .or_else(|| url.strip_prefix("stratum2+tcp://"))
+        .ok_or("pool_url must start with stratum+tcp:// or stratum2+tcp://")?;
+
+    if rest.contains('/') || rest.contains('?') || rest.contains('#') || rest.contains('@') {
+        return Err("pool_url must be scheme://host:port with no path or credentials");
+    }
+
+    let (host, port_str) = if let Some(after_bracket) = rest.strip_prefix('[') {
+        let (ipv6, port_part) = after_bracket
+            .split_once("]:")
+            .ok_or("pool_url IPv6 host must be [addr]:port")?;
+        if ipv6.is_empty() || !ipv6.chars().all(|c| c.is_ascii_hexdigit() || c == ':') {
+            return Err("pool_url contains invalid IPv6 host");
+        }
+        (ipv6, port_part)
+    } else {
+        let (h, p) = rest
+            .rsplit_once(':')
+            .ok_or("pool_url must include a numeric :port")?;
+        if h.is_empty()
+            || h.starts_with('.')
+            || h.ends_with('.')
+            || h.contains("..")
+            || !h
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        {
+            return Err("pool_url contains invalid host");
+        }
+        (h, p)
+    };
+
+    if host.is_empty() {
+        return Err("pool_url host cannot be empty");
+    }
+    let port: u16 = port_str
+        .parse()
+        .map_err(|_| "pool_url port must be a valid TCP port (1-65535)")?;
+    if port == 0 {
+        return Err("pool_url port must be between 1 and 65535");
+    }
+
+    Ok(())
+}
+
+fn validate_pool_user(user: &str) -> Result<(), &'static str> {
+    if user.is_empty() || user.len() > MAX_POOL_USER_LEN {
+        return Err("pool_user must be between 1 and 128 characters");
+    }
+    if has_forbidden_chars(user) || user.chars().any(char::is_whitespace) {
+        return Err("pool_user contains forbidden characters");
+    }
+    if !user
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':' | '@' | '/' | '+'))
+    {
+        return Err("pool_user contains unsupported characters");
+    }
+    Ok(())
+}
+
+fn validate_pool_pass(pass: &str) -> Result<(), &'static str> {
+    if pass.len() > MAX_POOL_PASS_LEN {
+        return Err("pool_pass must be at most 128 characters");
+    }
+    if has_forbidden_chars(pass) || pass.chars().any(char::is_whitespace) {
+        return Err("pool_pass contains forbidden characters");
+    }
+    if !pass.chars().all(|c| c.is_ascii_graphic()) {
+        return Err("pool_pass must contain printable ASCII characters only");
+    }
+    Ok(())
+}
+
+/// Read non-sensitive config summary from the env file (falling back to process env).
+/// Never returns the pool password value.
+pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
+    let mut pool_url = String::new();
+    let mut pool_user = String::new();
+    let mut pool_password_set = false;
+    let mut autotune = String::new();
+
+    if let Ok(contents) = fs::read_to_string(path) {
+        for raw_line in contents.lines() {
+            let line = raw_line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let key = k.trim();
+            let val = strip_quotes(v.trim());
+            match key {
+                "MUJINA_POOL_URL" => pool_url = val.to_string(),
+                "MUJINA_POOL_USER" => pool_user = val.to_string(),
+                "MUJINA_POOL_PASS" => pool_password_set = !val.is_empty(),
+                "MUJINA_S9_AUTOTUNE" => autotune = val.to_string(),
+                _ => {}
+            }
+        }
+    }
+
+    if pool_url.is_empty()
+        && let Ok(v) = std::env::var("MUJINA_POOL_URL")
+    {
+        pool_url = v;
+    }
+    if pool_user.is_empty()
+        && let Ok(v) = std::env::var("MUJINA_POOL_USER")
+    {
+        pool_user = v;
+    }
+    if !pool_password_set && let Ok(v) = std::env::var("MUJINA_POOL_PASS") {
+        pool_password_set = !v.is_empty();
+    }
+    if autotune.is_empty() {
+        autotune = std::env::var("MUJINA_S9_AUTOTUNE").unwrap_or_else(|_| "off".to_string());
+    }
+
+    ConfigSummary {
+        pool_url,
+        pool_user,
+        pool_password_set,
+        autotune,
+        config_path: path.display().to_string(),
+    }
+}
+
+fn strip_quotes(s: &str) -> &str {
+    if let Some(inner) = s.strip_prefix('"').and_then(|v| v.strip_suffix('"')) {
+        inner
+    } else if let Some(inner) = s.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')) {
+        inner
+    } else {
+        s
+    }
+}
+
+/// Atomically update `MUJINA_POOL_URL`, `MUJINA_POOL_USER`, `MUJINA_S9_AUTOTUNE`,
+/// and optionally `MUJINA_POOL_PASS` in `path`, preserving all other keys and comments.
+pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Result<()> {
+    let existing = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut seen_url = false;
+    let mut seen_user = false;
+    let mut seen_pass = false;
+    let mut seen_autotune = false;
+
+    for raw_line in existing.lines() {
+        let trimmed = raw_line.trim();
+        if !trimmed.is_empty()
+            && !trimmed.starts_with('#')
+            && let Some((k, _)) = trimmed.split_once('=')
+        {
+            match k.trim() {
+                "MUJINA_POOL_URL" => {
+                    if !seen_url {
+                        out_lines.push(format!("MUJINA_POOL_URL={}", cfg.pool_url));
+                        seen_url = true;
+                    }
+                    continue;
+                }
+                "MUJINA_POOL_USER" => {
+                    if !seen_user {
+                        out_lines.push(format!("MUJINA_POOL_USER={}", cfg.pool_user));
+                        seen_user = true;
+                    }
+                    continue;
+                }
+                "MUJINA_POOL_PASS" => {
+                    if !seen_pass {
+                        if let Some(ref p) = cfg.pool_pass {
+                            out_lines.push(format!("MUJINA_POOL_PASS={p}"));
+                        } else {
+                            out_lines.push(raw_line.to_string());
+                        }
+                        seen_pass = true;
+                    }
+                    continue;
+                }
+                "MUJINA_S9_AUTOTUNE" => {
+                    if !seen_autotune {
+                        out_lines.push(format!("MUJINA_S9_AUTOTUNE={}", cfg.autotune));
+                        seen_autotune = true;
+                    }
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out_lines.push(raw_line.to_string());
+    }
+
+    if !seen_url {
+        out_lines.push(format!("MUJINA_POOL_URL={}", cfg.pool_url));
+    }
+    if !seen_user {
+        out_lines.push(format!("MUJINA_POOL_USER={}", cfg.pool_user));
+    }
+    if !seen_pass && let Some(ref p) = cfg.pool_pass {
+        out_lines.push(format!("MUJINA_POOL_PASS={p}"));
+    }
+    if !seen_autotune {
+        out_lines.push(format!("MUJINA_S9_AUTOTUNE={}", cfg.autotune));
+    }
+
+    let mut content = out_lines.join("\n");
+    if !content.is_empty() {
+        content.push('\n');
+    }
+
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    if !parent.as_os_str().is_empty() {
+        fs::create_dir_all(parent)?;
+    }
+
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("mujina.env");
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
+
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+
+    file.write_all(content.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+
+    fs::rename(&tmp_path, path)?;
+
+    if let Ok(dir) = fs::File::open(parent) {
+        let _ = dir.sync_all();
+    }
+
+    Ok(())
+}

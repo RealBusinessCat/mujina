@@ -563,6 +563,50 @@ Findings:
 - Keep the FPGA work cadence unchanged when tuning; per-chip overrides
   pace work for the fastest chip on the chain.
 
+## Embedded Web UI & Live Data Feeds
+
+`mujina-minerd` serves a lightweight, zero-dependency dark status dashboard and
+live telemetry feeds on `MUJINA_API_LISTEN` (default `127.0.0.1:7785`). Set
+`MUJINA_API_LISTEN=0.0.0.0:7785` (or `0.0.0.0:80` on a dedicated S9 SD/NAND
+image) to access it from your LAN.
+
+### Endpoints
+
+| Endpoint | Format | Purpose |
+|----------|--------|---------|
+| `GET /` | HTML | Bare-bones status UI (auto-refreshes every 5 s with Pause/Resume). |
+| `GET /api/v1/feed` | JSON | Stable live telemetry feed for Home Assistant, Grafana, and scripts. |
+| `GET /metrics` | Prometheus 0.0.4 | Standard Prometheus metrics (`mujina_miner_state`, hashrate, estimated power/efficiency, chain temps/voltages/freqs/errors, fan RPM/PWM, pool shares). |
+| `POST /api/v1/config` | JSON | Validates and atomically updates `MUJINA_POOL_URL`, `MUJINA_POOL_USER`, optional `MUJINA_POOL_PASS`, and `MUJINA_S9_AUTOTUNE` in `MUJINA_CONFIG_PATH` (default `/boot/mujina.env`). |
+| `POST /api/v1/reboot` | JSON | Requires `{"confirm": true}`; powers hashboards off cleanly before rebooting. |
+
+### Miner State Model
+
+The top status bar, `/api/v1/feed`, and `/metrics` report one explicit state
+plus a human-readable `state_reason`:
+
+- `booting` — daemon starting up or warming hashboards.
+- `tuning_chains` — autotuner Stage 1 sweeping chain voltage and base frequency.
+- `tuning_chips` — autotuner Stage 2 trimming per-chip frequencies.
+- `running` — all detected chains hashing cleanly on the configured pool.
+- `degraded` — mining paused, chain offline, dummy/disconnected pool, 0 RPM fan, or elevated HW errors.
+- `fault` — thermal cutoff exceeded, fan failure, or all hashboards stopped.
+- `rebooting` — graceful shutdown and reboot in progress.
+
+### Estimated Power & Efficiency
+
+Because the Antminer S9 has no built-in PSU or hashboard current sensor, the UI
+and feeds report calibrated **Est. Power (W)** and **Est. Efficiency (J/TH)**
+modeled from each running chain's live voltage, chip frequencies, active chip
+count, and fan PWM (clearly flagged `estimated: true` in JSON and `Est.` in the UI).
+
+### Security Controls
+
+- All HTML/CSS/JS assets are embedded at compile time with zero external CDNs or fonts.
+- Strict `Content-Security-Policy` (no `unsafe-inline` or `unsafe-eval`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer` on `/`.
+- DOM updates use `textContent` / `createElement` only (no `innerHTML`).
+- State-changing `POST` endpoints require `Content-Type: application/json`, `X-Mujina-Action: 1`, same-origin `Origin`/`Referer` matching `Host`, strict input validation rejecting shell metacharacters, and atomic temp-file + `fsync` + `rename` writes (`0600`). Pool passwords are never echoed back on `GET`.
+
 ## Troubleshooting
 
 | Message or symptom | Cause and fix |

@@ -1,0 +1,1056 @@
+//! Live telemetry feed (`/api/v1/feed`), Prometheus metrics (`/metrics`),
+//! miner state derivation, and calibrated power/efficiency estimation.
+
+use std::fmt::Write as _;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+
+use axum::{
+    Json,
+    extract::State,
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde::{Deserialize, Serialize};
+
+use super::{control::read_env_config_summary, server::SharedState};
+use crate::api_client::types::{
+    AutotunerStatus, BoardTelemetry, ChainChipsTelemetry, Fan, MinerTelemetry,
+};
+
+/// Current schema version for `GET /api/v1/feed`.
+pub const FEED_SCHEMA_VERSION: u32 = 1;
+
+/// BM1387 cores per chip (used for per-chain hashrate allocation and fallback).
+const BM1387_CORES_PER_CHIP: f64 = 114.0;
+
+/// Calibrated Antminer S9 power model constants.
+///
+/// Calibrated against wall-metered 3-chain S9i measurements:
+/// 3 chains x 63 chips @ 450/375/450 MHz, 8.20 V, ~40% fan PWM -> ~695 W wall (~76 J/TH).
+const S9_DYNAMIC_W_PER_CHIP_MHZ_V2: f64 = 0.000_105;
+const S9_LEAKAGE_W_PER_CHIP_V2: f64 = 0.003_0;
+const S9_CONTROLLER_DC_W: f64 = 12.0;
+const S9_FAN_IDLE_DC_W: f64 = 2.0;
+const S9_FAN_MAX_DYNAMIC_DC_W: f64 = 22.0;
+const S9_PSU_EFFICIENCY: f64 = 0.90;
+
+/// Thermal fault threshold in degrees C (matches S9 hard cutoff margin).
+const THERMAL_FAULT_C: f32 = 85.0;
+
+/// Top-level miner operational state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MinerState {
+    Booting,
+    TuningChains,
+    TuningChips,
+    Running,
+    Degraded,
+    Fault,
+    Rebooting,
+}
+
+impl MinerState {
+    /// Machine-readable snake_case identifier.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Booting => "booting",
+            Self::TuningChains => "tuning_chains",
+            Self::TuningChips => "tuning_chips",
+            Self::Running => "running",
+            Self::Degraded => "degraded",
+            Self::Fault => "fault",
+            Self::Rebooting => "rebooting",
+        }
+    }
+
+    /// Human-readable label for the UI badge.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Booting => "Booting",
+            Self::TuningChains => "Tuning — Chains",
+            Self::TuningChips => "Tuning — Chips",
+            Self::Running => "Running",
+            Self::Degraded => "Degraded",
+            Self::Fault => "Fault",
+            Self::Rebooting => "Rebooting",
+        }
+    }
+
+    /// All possible states in canonical order (for Prometheus gauge export).
+    pub const ALL: [Self; 7] = [
+        Self::Booting,
+        Self::TuningChains,
+        Self::TuningChips,
+        Self::Running,
+        Self::Degraded,
+        Self::Fault,
+        Self::Rebooting,
+    ];
+}
+
+/// Complete live telemetry feed returned by `GET /api/v1/feed`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LiveFeed {
+    pub schema_version: u32,
+    pub state: MinerState,
+    pub state_label: String,
+    pub state_reason: String,
+    pub uptime_secs: u64,
+    pub paused: bool,
+    pub hashrate_hs: u64,
+    pub hashrate_ths: f64,
+    pub power: PowerSummary,
+    pub pool: PoolSummary,
+    pub autotuner: Option<AutotunerStatus>,
+    pub fans: Vec<Fan>,
+    pub chains: Vec<ChainFeed>,
+    pub config: ConfigSummary,
+}
+
+/// Power draw and efficiency summary (measured or calibrated estimate).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PowerSummary {
+    pub estimated: bool,
+    pub wall_watts: f64,
+    pub efficiency_j_per_th: Option<f64>,
+    pub note: String,
+}
+
+/// Pool connection and share summary (never includes pool password).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct PoolSummary {
+    pub name: String,
+    pub url: Option<String>,
+    pub worker: Option<String>,
+    pub connected: bool,
+    pub difficulty: Option<f64>,
+    pub shares: SharesSummary,
+}
+
+/// Share counters for the active pool.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SharesSummary {
+    pub submitted: u64,
+    pub accepted: Option<u64>,
+    pub rejected: Option<u64>,
+    pub stale: Option<u64>,
+}
+
+/// Per-chain telemetry row for the UI and JSON feed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChainFeed {
+    pub board: String,
+    pub chain: u8,
+    pub running: bool,
+    pub status: String,
+    pub voltage_v: f32,
+    pub base_freq_mhz: u32,
+    pub hashrate_ths: f64,
+    pub estimated_watts: f64,
+    pub pcb_temp_c: Option<f32>,
+    pub die_temp_c: Option<f32>,
+    pub valid_nonces: u64,
+    pub duplicates: u64,
+    pub hw_errors: u64,
+    pub trimmed_down_chips: usize,
+    pub nudged_up_chips: usize,
+    pub autotuner_stage: Option<String>,
+    pub chips: Vec<ChipFeed>,
+}
+
+/// Per-chip health entry for the 3 x 63 chip matrix.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChipFeed {
+    pub chip: u8,
+    pub freq_mhz: u32,
+    pub valid_nonces: u64,
+    pub duplicates: u64,
+    pub hw_errors: u64,
+    pub health: String,
+}
+
+/// Non-sensitive configuration summary (passwords are never echoed).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ConfigSummary {
+    pub pool_url: String,
+    pub pool_user: String,
+    pub pool_password_set: bool,
+    pub autotune: String,
+    pub config_path: String,
+}
+
+/// `GET /api/v1/feed` — structured JSON telemetry feed.
+pub(crate) async fn get_feed(State(state): State<SharedState>) -> Json<LiveFeed> {
+    let telemetry = state.miner_telemetry();
+    let rebooting = state.rebooting.load(Ordering::SeqCst);
+    let feed = build_live_feed(&telemetry, rebooting, &state.config_path);
+    Json(feed)
+}
+
+/// `GET /metrics` — Prometheus text exposition format (0.0.4).
+pub(crate) async fn get_metrics(State(state): State<SharedState>) -> Response {
+    let telemetry = state.miner_telemetry();
+    let rebooting = state.rebooting.load(Ordering::SeqCst);
+    let feed = build_live_feed(&telemetry, rebooting, &state.config_path);
+    let body = render_prometheus(&feed);
+
+    (
+        StatusCode::OK,
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        body,
+    )
+        .into_response()
+}
+
+/// Build a complete [`LiveFeed`] from miner telemetry and config state.
+pub fn build_live_feed(
+    telemetry: &MinerTelemetry,
+    rebooting: bool,
+    config_path: &Path,
+) -> LiveFeed {
+    let (state, state_reason) = derive_miner_state(telemetry, rebooting);
+    let config = read_env_config_summary(config_path);
+
+    let fans: Vec<Fan> = telemetry
+        .boards
+        .iter()
+        .flat_map(|b| b.fans.iter().cloned())
+        .collect();
+
+    let autotuner = telemetry.boards.iter().find_map(|b| b.autotuner.clone());
+
+    let (power, chain_watts) = estimate_power(telemetry, &fans);
+    let chains = build_chain_feeds(telemetry, &chain_watts);
+
+    let primary_source = telemetry.sources.first();
+    let pool_url = primary_source
+        .and_then(|s| s.url.clone())
+        .or_else(|| (!config.pool_url.is_empty()).then(|| config.pool_url.clone()));
+    let pool_name = primary_source
+        .map(|s| s.name.clone())
+        .unwrap_or_else(|| "none".to_string());
+    let pool_connected = primary_source.is_some_and(|s| {
+        s.url.is_some() && (s.difficulty.is_some() || telemetry.shares_submitted > 0)
+    });
+    let worker = if !config.pool_user.is_empty() {
+        Some(config.pool_user.clone())
+    } else {
+        std::env::var("MUJINA_POOL_USER")
+            .ok()
+            .filter(|v| !v.is_empty())
+    };
+
+    let hashrate_ths = round3(telemetry.hashrate as f64 / 1e12);
+
+    LiveFeed {
+        schema_version: FEED_SCHEMA_VERSION,
+        state,
+        state_label: state.label().to_string(),
+        state_reason,
+        uptime_secs: telemetry.uptime_secs,
+        paused: telemetry.paused,
+        hashrate_hs: telemetry.hashrate,
+        hashrate_ths,
+        power,
+        pool: PoolSummary {
+            name: pool_name,
+            url: pool_url,
+            worker,
+            connected: pool_connected,
+            difficulty: primary_source.and_then(|s| s.difficulty),
+            shares: SharesSummary {
+                submitted: telemetry.shares_submitted,
+                accepted: None,
+                rejected: None,
+                stale: None,
+            },
+        },
+        autotuner,
+        fans,
+        chains,
+        config,
+    }
+}
+
+/// Derive the top-level miner state and a concise human-readable reason.
+pub fn derive_miner_state(telemetry: &MinerTelemetry, rebooting: bool) -> (MinerState, String) {
+    if rebooting {
+        return (
+            MinerState::Rebooting,
+            "Reboot requested; shutting down hashboards cleanly".to_string(),
+        );
+    }
+
+    let mut max_temp_c: Option<f32> = None;
+    let mut total_chains = 0usize;
+    let mut running_chains = 0usize;
+    let mut stopped_chain_ids: Vec<u8> = Vec::new();
+    let mut high_err_chains: Vec<u8> = Vec::new();
+    let mut any_fan_zero = false;
+    let mut any_fan_forced_full = false;
+
+    for board in &telemetry.boards {
+        for temp in &board.temperatures {
+            if let Some(t) = temp.temperature {
+                let c = t.as_degrees_c();
+                max_temp_c = Some(max_temp_c.map_or(c, |prev| prev.max(c)));
+            }
+        }
+        for fan in &board.fans {
+            if fan.rpm == Some(0) {
+                any_fan_zero = true;
+            }
+            if fan.target_percent == Some(100) && fan.percent == Some(100) {
+                any_fan_forced_full = true;
+            }
+        }
+        for chain in &board.chip_telemetry {
+            total_chains += 1;
+            if chain.running {
+                running_chains += 1;
+            } else {
+                stopped_chain_ids.push(chain.chain);
+            }
+            let valid: u64 = chain.chips.iter().map(|c| c.valid_nonces).sum();
+            let hw_err: u64 = chain.chips.iter().map(|c| c.hw_errors).sum();
+            if hw_err >= 10 && hw_err.saturating_mul(20) > valid.max(1) {
+                high_err_chains.push(chain.chain);
+            }
+        }
+    }
+
+    // 1. Fault states (thermal trip, all chains stopped, persistent no-boards).
+    if let Some(max_c) = max_temp_c
+        && max_c >= THERMAL_FAULT_C
+    {
+        return (
+            MinerState::Fault,
+            format!("Thermal cutoff exceeded (max temp {max_c:.1} C)"),
+        );
+    }
+
+    if total_chains > 0 && running_chains == 0 {
+        if any_fan_zero {
+            return (
+                MinerState::Fault,
+                "Fan failure detected; all hashboards stopped".to_string(),
+            );
+        }
+        if any_fan_forced_full || telemetry.uptime_secs >= 30 {
+            return (
+                MinerState::Fault,
+                "All hashboards stopped (thermal or hardware fault)".to_string(),
+            );
+        }
+        return (
+            MinerState::Booting,
+            "Bringing up hashboards and initializing chips".to_string(),
+        );
+    }
+
+    // 2. Booting states.
+    if telemetry.boards.is_empty() {
+        if telemetry.uptime_secs < 120 {
+            return (
+                MinerState::Booting,
+                "Initializing hashboards and waiting for board telemetry".to_string(),
+            );
+        }
+        return (
+            MinerState::Fault,
+            "No hashboards detected after startup".to_string(),
+        );
+    }
+
+    // 3. Active autotuner stages.
+    for board in &telemetry.boards {
+        if let Some(at) = &board.autotuner {
+            if at.stage == "stage1_chain_sweep" {
+                let active: Vec<String> = at
+                    .chains
+                    .iter()
+                    .filter(|c| !c.locked)
+                    .map(|c| format!("J{}", c.chain))
+                    .collect();
+                let detail = if active.is_empty() {
+                    "Sweeping chain voltage and base clock".to_string()
+                } else {
+                    format!("Sweeping chain voltage/clock on {}", active.join(", "))
+                };
+                return (MinerState::TuningChains, detail);
+            }
+            if at.stage == "stage2_chip_trim" {
+                let active: Vec<String> = at
+                    .chains
+                    .iter()
+                    .filter(|c| !c.locked)
+                    .map(|c| format!("J{}", c.chain))
+                    .collect();
+                let detail = if active.is_empty() {
+                    "Trimming per-chip frequencies".to_string()
+                } else {
+                    format!("Trimming per-chip clocks on {}", active.join(", "))
+                };
+                return (MinerState::TuningChips, detail);
+            }
+        }
+    }
+
+    // 4. Degraded states.
+    if telemetry.paused {
+        return (MinerState::Degraded, "Mining is paused".to_string());
+    }
+
+    if !stopped_chain_ids.is_empty() {
+        let names: Vec<String> = stopped_chain_ids.iter().map(|c| format!("J{c}")).collect();
+        return (
+            MinerState::Degraded,
+            format!(
+                "Chain {} offline ({running_chains}/{total_chains} chains running)",
+                names.join(", ")
+            ),
+        );
+    }
+
+    if any_fan_zero {
+        return (
+            MinerState::Degraded,
+            "Fan tachometer reads 0 RPM".to_string(),
+        );
+    }
+
+    if !high_err_chains.is_empty() {
+        let names: Vec<String> = high_err_chains.iter().map(|c| format!("J{c}")).collect();
+        return (
+            MinerState::Degraded,
+            format!("Elevated HW error rate on {}", names.join(", ")),
+        );
+    }
+
+    match telemetry.sources.first() {
+        None => {
+            return (MinerState::Degraded, "No job source configured".to_string());
+        }
+        Some(src) if src.url.is_none() => {
+            return (
+                MinerState::Degraded,
+                "Dummy job source active (configure a pool URL to mine)".to_string(),
+            );
+        }
+        Some(src)
+            if src.difficulty.is_none()
+                && telemetry.shares_submitted == 0
+                && telemetry.uptime_secs >= 30 =>
+        {
+            return (
+                MinerState::Degraded,
+                "Pool disconnected or waiting for Stratum job".to_string(),
+            );
+        }
+        _ => {}
+    }
+
+    if telemetry.hashrate == 0 {
+        if telemetry.uptime_secs < 60 {
+            return (
+                MinerState::Booting,
+                "Warming up hashboards and waiting for first shares".to_string(),
+            );
+        }
+        return (
+            MinerState::Degraded,
+            "Hashboards online but reported hashrate is 0 TH/s".to_string(),
+        );
+    }
+
+    // 5. Running normally.
+    let reason = if total_chains > 0 {
+        format!("All {total_chains} chains hashing cleanly")
+    } else {
+        "Hashing cleanly".to_string()
+    };
+    (MinerState::Running, reason)
+}
+
+/// Estimate wall power draw (W) and efficiency (J/TH) from live telemetry.
+///
+/// Uses measured `power_w` when hardware reports it; otherwise applies the
+/// calibrated S9 physics model from chain voltage, chip frequencies, and fan PWM.
+pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary, Vec<(u8, f64)>) {
+    let mut measured_watts = 0.0f64;
+    let mut has_measured = false;
+    for board in &telemetry.boards {
+        for p in &board.powers {
+            if let Some(w) = p.power_w
+                && w.is_finite()
+                && w >= 0.0
+            {
+                measured_watts += f64::from(w);
+                has_measured = true;
+            }
+        }
+    }
+
+    if has_measured {
+        let ths = telemetry.hashrate as f64 / 1e12;
+        let eff = (ths > 0.001).then(|| round1(measured_watts / ths));
+        return (
+            PowerSummary {
+                estimated: false,
+                wall_watts: round1(measured_watts),
+                efficiency_j_per_th: eff,
+                note: "Measured from board power telemetry".to_string(),
+            },
+            Vec::new(),
+        );
+    }
+
+    let mut chain_dc_watts = Vec::new();
+    let mut total_board_dc = 0.0f64;
+    let mut any_running_chain = false;
+
+    for board in &telemetry.boards {
+        for chain in &board.chip_telemetry {
+            let dc_w = estimate_chain_dc_watts(chain);
+            if chain.running {
+                any_running_chain = true;
+            }
+            total_board_dc += dc_w;
+            chain_dc_watts.push((chain.chain, round1(dc_w / S9_PSU_EFFICIENCY)));
+        }
+    }
+
+    let fan_dc = estimate_fans_dc_watts(fans);
+    let controller_dc = if telemetry.boards.is_empty() && !any_running_chain {
+        0.0
+    } else {
+        S9_CONTROLLER_DC_W
+    };
+    let total_dc = total_board_dc + fan_dc + controller_dc;
+    let wall_watts = if total_dc > 0.0 {
+        round1(total_dc / S9_PSU_EFFICIENCY)
+    } else {
+        0.0
+    };
+
+    let ths = telemetry.hashrate as f64 / 1e12;
+    let efficiency_j_per_th = (ths > 0.001 && wall_watts > 0.0).then(|| round1(wall_watts / ths));
+
+    (
+        PowerSummary {
+            estimated: true,
+            wall_watts,
+            efficiency_j_per_th,
+            note: "Estimated from chain voltage, chip frequency, active chip count, and fan PWM (Antminer S9 has no PSU current sensor)".to_string(),
+        },
+        chain_dc_watts,
+    )
+}
+
+/// Estimate DC power draw (W) of a single Antminer S9 hashboard chain.
+pub fn estimate_chain_dc_watts(chain: &ChainChipsTelemetry) -> f64 {
+    if !chain.running || chain.voltage_v <= 0.0 || !chain.voltage_v.is_finite() {
+        return 0.0;
+    }
+    let v = f64::from(chain.voltage_v);
+    let v2 = v * v;
+
+    let (chip_count, sum_freq_mhz) = if !chain.chips.is_empty() {
+        let count = chain.chips.len() as f64;
+        let sum_f: f64 = chain
+            .chips
+            .iter()
+            .map(|c| {
+                let f = if c.freq_mhz > 0 {
+                    c.freq_mhz
+                } else {
+                    chain.freq_mhz
+                };
+                f64::from(f)
+            })
+            .sum();
+        (count, sum_f)
+    } else {
+        (63.0, 63.0 * f64::from(chain.freq_mhz))
+    };
+
+    let dynamic = S9_DYNAMIC_W_PER_CHIP_MHZ_V2 * sum_freq_mhz * v2;
+    let leakage = S9_LEAKAGE_W_PER_CHIP_V2 * chip_count * v2;
+    dynamic + leakage
+}
+
+fn estimate_fans_dc_watts(fans: &[Fan]) -> f64 {
+    if fans.is_empty() {
+        return 0.0;
+    }
+    fans.iter()
+        .map(|f| {
+            let pwm = f64::from(f.percent.unwrap_or(0)).clamp(0.0, 100.0) / 100.0;
+            if f.rpm == Some(0) && pwm == 0.0 {
+                0.0
+            } else {
+                S9_FAN_IDLE_DC_W + S9_FAN_MAX_DYNAMIC_DC_W * pwm.powf(2.5)
+            }
+        })
+        .sum()
+}
+
+fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> Vec<ChainFeed> {
+    let mut total_theoretical_mhz = 0.0f64;
+    for board in &telemetry.boards {
+        for chain in &board.chip_telemetry {
+            if chain.running {
+                total_theoretical_mhz += chain_total_freq_mhz(chain);
+            }
+        }
+    }
+
+    let measured_total_ths = telemetry.hashrate as f64 / 1e12;
+    let mut out = Vec::new();
+
+    for board in &telemetry.boards {
+        for chain in &board.chip_telemetry {
+            let pcb_temp_c = find_temp(board, &format!("j{}-pcb", chain.chain));
+            let die_temp_c = find_temp(board, &format!("j{}-die", chain.chain));
+
+            let valid_nonces: u64 = chain.chips.iter().map(|c| c.valid_nonces).sum();
+            let duplicates: u64 = chain.chips.iter().map(|c| c.duplicates).sum();
+            let hw_errors: u64 = chain.chips.iter().map(|c| c.hw_errors).sum();
+
+            let auto_chain = board
+                .autotuner
+                .as_ref()
+                .and_then(|at| at.chains.iter().find(|c| c.chain == chain.chain));
+
+            let chain_freq_sum = if chain.running {
+                chain_total_freq_mhz(chain)
+            } else {
+                0.0
+            };
+
+            let hashrate_ths = if !chain.running {
+                0.0
+            } else if measured_total_ths > 0.0 && total_theoretical_mhz > 0.0 {
+                round3(measured_total_ths * (chain_freq_sum / total_theoretical_mhz))
+            } else {
+                round3((chain_freq_sum * BM1387_CORES_PER_CHIP) / 1e6)
+            };
+
+            let avg_nonces = if !chain.chips.is_empty() {
+                valid_nonces as f64 / chain.chips.len() as f64
+            } else {
+                0.0
+            };
+
+            let chips: Vec<ChipFeed> = chain
+                .chips
+                .iter()
+                .map(|c| {
+                    let health = classify_chip_health(
+                        c.freq_mhz,
+                        chain.freq_mhz,
+                        c.valid_nonces,
+                        c.duplicates,
+                        c.hw_errors,
+                        avg_nonces,
+                    );
+                    ChipFeed {
+                        chip: c.chip,
+                        freq_mhz: c.freq_mhz,
+                        valid_nonces: c.valid_nonces,
+                        duplicates: c.duplicates,
+                        hw_errors: c.hw_errors,
+                        health: health.to_string(),
+                    }
+                })
+                .collect();
+
+            let trimmed_down = auto_chain.map_or_else(
+                || {
+                    chain
+                        .chips
+                        .iter()
+                        .filter(|c| c.freq_mhz > 0 && c.freq_mhz < chain.freq_mhz)
+                        .count()
+                },
+                |ac| ac.trimmed_down_chips,
+            );
+            let nudged_up = auto_chain.map_or_else(
+                || {
+                    chain
+                        .chips
+                        .iter()
+                        .filter(|c| c.freq_mhz > chain.freq_mhz)
+                        .count()
+                },
+                |ac| ac.nudged_up_chips,
+            );
+
+            let est_w = chain_watts
+                .iter()
+                .find(|(ch, _)| *ch == chain.chain)
+                .map_or(0.0, |(_, w)| *w);
+
+            let status = if !chain.running {
+                "stopped".to_string()
+            } else if let Some(ac) = auto_chain {
+                if ac.stage == "stage1_chain_sweep" || ac.stage == "stage2_chip_trim" {
+                    "tuning".to_string()
+                } else {
+                    "running".to_string()
+                }
+            } else {
+                "running".to_string()
+            };
+
+            out.push(ChainFeed {
+                board: board.name.clone(),
+                chain: chain.chain,
+                running: chain.running,
+                status,
+                voltage_v: chain.voltage_v,
+                base_freq_mhz: chain.freq_mhz,
+                hashrate_ths,
+                estimated_watts: est_w,
+                pcb_temp_c,
+                die_temp_c,
+                valid_nonces,
+                duplicates,
+                hw_errors,
+                trimmed_down_chips: trimmed_down,
+                nudged_up_chips: nudged_up,
+                autotuner_stage: auto_chain.map(|ac| ac.stage.clone()),
+                chips,
+            });
+        }
+    }
+
+    out
+}
+
+fn chain_total_freq_mhz(chain: &ChainChipsTelemetry) -> f64 {
+    if chain.chips.is_empty() {
+        63.0 * f64::from(chain.freq_mhz)
+    } else {
+        chain
+            .chips
+            .iter()
+            .map(|c| {
+                let f = if c.freq_mhz > 0 {
+                    c.freq_mhz
+                } else {
+                    chain.freq_mhz
+                };
+                f64::from(f)
+            })
+            .sum()
+    }
+}
+
+fn find_temp(board: &BoardTelemetry, name: &str) -> Option<f32> {
+    board
+        .temperatures
+        .iter()
+        .find(|t| t.name == name)
+        .and_then(|t| t.temperature)
+        .map(|t| t.as_degrees_c())
+}
+
+fn classify_chip_health(
+    freq_mhz: u32,
+    base_freq_mhz: u32,
+    valid_nonces: u64,
+    duplicates: u64,
+    hw_errors: u64,
+    chain_avg_nonces: f64,
+) -> &'static str {
+    if hw_errors > 0
+        || duplicates > 2
+        || (valid_nonces > 0 && duplicates.saturating_mul(20) > valid_nonces)
+    {
+        "error"
+    } else if chain_avg_nonces >= 10.0 && (valid_nonces as f64) < chain_avg_nonces * 0.5 {
+        "lagging"
+    } else if freq_mhz > 0 && base_freq_mhz > 0 && freq_mhz != base_freq_mhz {
+        "trimmed"
+    } else {
+        "clean"
+    }
+}
+
+/// Render [`LiveFeed`] in standard Prometheus 0.0.4 text exposition format.
+pub fn render_prometheus(feed: &LiveFeed) -> String {
+    let mut out = String::with_capacity(4096);
+
+    let _ = writeln!(
+        out,
+        "# HELP mujina_miner_state Current operational state of the miner (1 = active)."
+    );
+    let _ = writeln!(out, "# TYPE mujina_miner_state gauge");
+    for s in MinerState::ALL {
+        let val = if feed.state == s { 1 } else { 0 };
+        let _ = writeln!(out, "mujina_miner_state{{state=\"{}\"}} {val}", s.as_str());
+    }
+
+    let _ = writeln!(
+        out,
+        "# HELP mujina_uptime_seconds Miner daemon uptime in seconds."
+    );
+    let _ = writeln!(out, "# TYPE mujina_uptime_seconds counter");
+    let _ = writeln!(out, "mujina_uptime_seconds {}", feed.uptime_secs);
+
+    let _ = writeln!(
+        out,
+        "# HELP mujina_hashrate_hs Aggregate miner hashrate in H/s."
+    );
+    let _ = writeln!(out, "# TYPE mujina_hashrate_hs gauge");
+    let _ = writeln!(out, "mujina_hashrate_hs {}", feed.hashrate_hs);
+
+    let _ = writeln!(
+        out,
+        "# HELP mujina_hashrate_ths Aggregate miner hashrate in TH/s."
+    );
+    let _ = writeln!(out, "# TYPE mujina_hashrate_ths gauge");
+    let _ = writeln!(out, "mujina_hashrate_ths {:.3}", feed.hashrate_ths);
+
+    let est_label = if feed.power.estimated {
+        "true"
+    } else {
+        "false"
+    };
+    let _ = writeln!(out, "# HELP mujina_power_watts Wall power draw in watts.");
+    let _ = writeln!(out, "# TYPE mujina_power_watts gauge");
+    let _ = writeln!(
+        out,
+        "mujina_power_watts{{estimated=\"{est_label}\"}} {:.1}",
+        feed.power.wall_watts
+    );
+
+    if let Some(eff) = feed.power.efficiency_j_per_th {
+        let _ = writeln!(
+            out,
+            "# HELP mujina_efficiency_j_per_th Miner efficiency in J/TH."
+        );
+        let _ = writeln!(out, "# TYPE mujina_efficiency_j_per_th gauge");
+        let _ = writeln!(
+            out,
+            "mujina_efficiency_j_per_th{{estimated=\"{est_label}\"}} {:.1}",
+            eff
+        );
+    }
+
+    let _ = writeln!(
+        out,
+        "# HELP mujina_pool_connected Whether the primary pool is connected (1 = yes)."
+    );
+    let _ = writeln!(out, "# TYPE mujina_pool_connected gauge");
+    let _ = writeln!(
+        out,
+        "mujina_pool_connected {}",
+        if feed.pool.connected { 1 } else { 0 }
+    );
+
+    if let Some(diff) = feed.pool.difficulty {
+        let _ = writeln!(
+            out,
+            "# HELP mujina_pool_difficulty Current Stratum share difficulty."
+        );
+        let _ = writeln!(out, "# TYPE mujina_pool_difficulty gauge");
+        let _ = writeln!(out, "mujina_pool_difficulty {diff}");
+    }
+
+    let _ = writeln!(
+        out,
+        "# HELP mujina_shares_submitted_total Total shares submitted to the pool."
+    );
+    let _ = writeln!(out, "# TYPE mujina_shares_submitted_total counter");
+    let _ = writeln!(
+        out,
+        "mujina_shares_submitted_total {}",
+        feed.pool.shares.submitted
+    );
+
+    if !feed.fans.is_empty() {
+        let _ = writeln!(out, "# HELP mujina_fan_rpm Measured fan speed in RPM.");
+        let _ = writeln!(out, "# TYPE mujina_fan_rpm gauge");
+        for fan in &feed.fans {
+            if let Some(rpm) = fan.rpm {
+                let name = escape_prom_label(&fan.name);
+                let _ = writeln!(out, "mujina_fan_rpm{{fan=\"{name}\"}} {rpm}");
+            }
+        }
+        let _ = writeln!(
+            out,
+            "# HELP mujina_fan_percent Fan PWM duty cycle percentage."
+        );
+        let _ = writeln!(out, "# TYPE mujina_fan_percent gauge");
+        for fan in &feed.fans {
+            if let Some(pct) = fan.percent {
+                let name = escape_prom_label(&fan.name);
+                let _ = writeln!(out, "mujina_fan_percent{{fan=\"{name}\"}} {pct}");
+            }
+        }
+    }
+
+    if !feed.chains.is_empty() {
+        let _ = writeln!(
+            out,
+            "# HELP mujina_chain_running Whether a hashboard chain is running (1 = yes)."
+        );
+        let _ = writeln!(out, "# TYPE mujina_chain_running gauge");
+        for ch in &feed.chains {
+            let _ = writeln!(
+                out,
+                "mujina_chain_running{{chain=\"{}\"}} {}",
+                ch.chain,
+                if ch.running { 1 } else { 0 }
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP mujina_chain_voltage_volts Configured chain voltage in volts."
+        );
+        let _ = writeln!(out, "# TYPE mujina_chain_voltage_volts gauge");
+        for ch in &feed.chains {
+            let _ = writeln!(
+                out,
+                "mujina_chain_voltage_volts{{chain=\"{}\"}} {:.2}",
+                ch.chain, ch.voltage_v
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP mujina_chain_freq_mhz Configured chain base PLL frequency in MHz."
+        );
+        let _ = writeln!(out, "# TYPE mujina_chain_freq_mhz gauge");
+        for ch in &feed.chains {
+            let _ = writeln!(
+                out,
+                "mujina_chain_freq_mhz{{chain=\"{}\"}} {}",
+                ch.chain, ch.base_freq_mhz
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP mujina_chain_temp_celsius Chain temperature sensor reading in degrees C."
+        );
+        let _ = writeln!(out, "# TYPE mujina_chain_temp_celsius gauge");
+        for ch in &feed.chains {
+            if let Some(t) = ch.pcb_temp_c {
+                let _ = writeln!(
+                    out,
+                    "mujina_chain_temp_celsius{{chain=\"{}\",sensor=\"pcb\"}} {:.1}",
+                    ch.chain, t
+                );
+            }
+            if let Some(t) = ch.die_temp_c {
+                let _ = writeln!(
+                    out,
+                    "mujina_chain_temp_celsius{{chain=\"{}\",sensor=\"die\"}} {:.1}",
+                    ch.chain, t
+                );
+            }
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP mujina_chain_valid_nonces_total Valid nonces returned by the chain."
+        );
+        let _ = writeln!(out, "# TYPE mujina_chain_valid_nonces_total counter");
+        for ch in &feed.chains {
+            let _ = writeln!(
+                out,
+                "mujina_chain_valid_nonces_total{{chain=\"{}\"}} {}",
+                ch.chain, ch.valid_nonces
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP mujina_chain_duplicates_total Duplicate nonces returned by the chain."
+        );
+        let _ = writeln!(out, "# TYPE mujina_chain_duplicates_total counter");
+        for ch in &feed.chains {
+            let _ = writeln!(
+                out,
+                "mujina_chain_duplicates_total{{chain=\"{}\"}} {}",
+                ch.chain, ch.duplicates
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP mujina_chain_hw_errors_total Hardware errors returned by the chain."
+        );
+        let _ = writeln!(out, "# TYPE mujina_chain_hw_errors_total counter");
+        for ch in &feed.chains {
+            let _ = writeln!(
+                out,
+                "mujina_chain_hw_errors_total{{chain=\"{}\"}} {}",
+                ch.chain, ch.hw_errors
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "# HELP mujina_chain_estimated_watts Estimated wall-equivalent watts for the chain."
+        );
+        let _ = writeln!(out, "# TYPE mujina_chain_estimated_watts gauge");
+        for ch in &feed.chains {
+            let _ = writeln!(
+                out,
+                "mujina_chain_estimated_watts{{chain=\"{}\"}} {:.1}",
+                ch.chain, ch.estimated_watts
+            );
+        }
+    }
+
+    if let Some(at) = &feed.autotuner {
+        let _ = writeln!(
+            out,
+            "# HELP mujina_autotuner_stage Current autotuner lifecycle stage (1 = active)."
+        );
+        let _ = writeln!(out, "# TYPE mujina_autotuner_stage gauge");
+        for stage in [
+            "disabled",
+            "stage1_chain_sweep",
+            "stage2_chip_trim",
+            "locked",
+        ] {
+            let active = if at.stage == stage { 1 } else { 0 };
+            let _ = writeln!(out, "mujina_autotuner_stage{{stage=\"{stage}\"}} {active}");
+        }
+    }
+
+    out
+}
+
+fn escape_prom_label(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            c if c.is_control() => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn round1(v: f64) -> f64 {
+    (v * 10.0).round() / 10.0
+}
+
+fn round3(v: f64) -> f64 {
+    (v * 1000.0).round() / 1000.0
+}
