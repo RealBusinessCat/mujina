@@ -8,6 +8,8 @@
 | `pin-mac.test.sh` | Tests for `pin-mac.sh`: `sh contrib/antminer-s9/pin-mac.test.sh`. |
 | `install-nand.sh` | Permanent microSD-to-NAND installer (run on the miner while booted from microSD). |
 | `install-nand.test.sh` | Off-rig mock test suite for `install-nand.sh`: `sh contrib/antminer-s9/install-nand.test.sh`. |
+| `u-boot/` | U-Boot v2026.04 patch, Kconfig fragment and notes for the microSD + NAND boot loader (`boot.bin`, `u-boot.img`). |
+| `tools/zynq-spl-nand-emu.py` | Off-rig emulator that runs `boot.bin` + `u-boot.img` through a NAND boot to the kernel entry. |
 
 See [docs/antminer-s9.md](../../docs/antminer-s9.md) for installation,
 [keeping a MAC address across re-flashes](../../docs/antminer-s9.md#sd-card-mac-address),

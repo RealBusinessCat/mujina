@@ -1,0 +1,53 @@
+# U-Boot for Antminer S9 microSD + NAND boot
+
+Files for building the U-Boot SPL (`boot.bin`) and U-Boot (`u-boot.img`)
+that `install-nand.sh` writes to NAND `mtd0` and `mtd1`.
+
+| File | Purpose |
+|------|---------|
+| `antminer-s9-nand-boot.patch` | Full delta against U-Boot v2026.04 (OpenWrt's S9 SD-boot patch plus the NAND boot changes below). Apply with `patch -p1`. |
+| `nand-boot.config` | Kconfig fragment to apply on top of `bitmain_antminer_s9_defconfig`. |
+| `../tools/zynq-spl-nand-emu.py` | Off-rig emulator that runs `boot.bin` + `u-boot.img` through a NAND boot without hardware. |
+
+## Build
+
+```sh
+cd u-boot-2026.04
+patch -p1 < .../contrib/antminer-s9/u-boot/antminer-s9-nand-boot.patch
+make O=out ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- bitmain_antminer_s9_defconfig
+scripts/kconfig/merge_config.sh -m -O out out/.config .../contrib/antminer-s9/u-boot/nand-boot.config
+make O=out ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- olddefconfig
+make O=out ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j8 spl/boot.bin u-boot.img
+```
+
+## What the NAND boot changes do
+
+- `zynq_nand.c` gains `nand_spl_load_image()`, so SPL can load
+  `u-boot.img` from NAND `0x100000` when the boot-mode jumper selects NAND.
+  SPL needs `CONFIG_SPL_OF_TRANSLATE` to map the controller to `0xe1000000`.
+- SPL sets `NAND_SKIP_BBTSCAN`. `nand_bbt.c` is not built into SPL, so
+  `chip->scan_bbt` stays NULL there. Without this flag, the first bad-block
+  check jumps to address 0 and SPL restarts forever: the board sits at idle
+  power with no network. SPL uses the per-block bad block markers instead.
+- The on-die-ECC `read_page` hook returns the OOB when the caller asks for it.
+  Before this, U-Boot never found the on-flash BBT that Linux writes (its
+  pattern and version live in the OOB), so it erased and rewrote the last two
+  NAND blocks on every boot.
+- `CONFIG_NAND_ZYNQ_USE_BOOTLOADER1_TIMINGS` is off, so U-Boot programs
+  `set_cycles = 0x245A55`. That is the value Bitmain/Braiins NAND SPL uses on
+  this board with the SMC clock at 100 MHz.
+- The default environment's `nandboot` loads the s9io bitstream from `mtd3`
+  and `fit.itb` from `mtd4`, then boots `root=ubi0:rootfs` on `mtd5`.
+
+## Off-rig check
+
+```sh
+uv run --no-project --with unicorn python contrib/antminer-s9/tools/zynq-spl-nand-emu.py \
+  --boot-bin boot.bin --nand 0x0:boot.bin --nand 0x100000:u-boot.img \
+  --nand 0x400000:system.bit.gz --nand 0x800000:fit.itb --bbt --stop-at 0x8000
+```
+
+A good build prints the SPL and U-Boot banners, the two NAND reads, and
+`Starting kernel ...`, then reports `REACHED 0x00008000` with
+`NAND program/erase attempts: 0`. The emulator does not model the FPGA
+configuration port, so `FPGA load FAILED` is expected there.

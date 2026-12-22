@@ -1,0 +1,221 @@
+diff -ruN a/arch/arm/dts/bitmain-antminer-s9.dts b/arch/arm/dts/bitmain-antminer-s9.dts
+--- a/arch/arm/dts/bitmain-antminer-s9.dts
++++ b/arch/arm/dts/bitmain-antminer-s9.dts
+@@ -21,7 +21,7 @@
+ 
+ 	memory@0 {
+ 		device_type = "memory";
+-		reg = <0x0 0x40000000>;
++		reg = <0x0 0x20000000>;
+ 	};
+ 
+ 	reserved-memory {
+@@ -51,6 +51,7 @@
+ };
+ 
+ &nfc0 {
++	bootph-all;
+ 	status = "okay";
+ 	#address-cells = <1>;
+ 	#size-cells = <0>;
+@@ -60,6 +61,7 @@
+ };
+ 
+ &smcc {
++	bootph-all;
+ 	status = "okay";
+ };
+ 
+diff -ruN a/drivers/mtd/nand/raw/Kconfig b/drivers/mtd/nand/raw/Kconfig
+--- a/drivers/mtd/nand/raw/Kconfig
++++ b/drivers/mtd/nand/raw/Kconfig
+@@ -568,6 +568,8 @@
+ 
+ config NAND_ZYNQ
+ 	bool "Support for Zynq Nand controller"
++	select SPL_NAND_INIT if SPL_NAND_SUPPORT
++	select SPL_SYS_NAND_SELF_INIT if SPL_NAND_SUPPORT
+ 	depends on ARCH_ZYNQ
+ 	select SPL_SYS_NAND_SELF_INIT
+ 	select SYS_NAND_SELF_INIT
+diff -ruN a/drivers/mtd/nand/raw/zynq_nand.c b/drivers/mtd/nand/raw/zynq_nand.c
+--- a/drivers/mtd/nand/raw/zynq_nand.c
++++ b/drivers/mtd/nand/raw/zynq_nand.c
+@@ -41,7 +41,11 @@
+ 
+ #ifndef CONFIG_NAND_ZYNQ_USE_BOOTLOADER1_TIMINGS
+ 
+-/* Assuming 50MHz clock (20ns cycle time) and 3V operation */
++/*
++ * Assuming 50MHz clock (20ns cycle time) and 3V operation. Bitmain/Braiins
++ * NAND SPL (U-Boot SPL 2016.03) programs this exact value on the Antminer
++ * S9 with the SMC clock at 100MHz (ps7_init), so it is known-good there.
++ */
+ #define ZYNQ_NAND_SET_CYCLES	((0x2 << 20) |	/* t_rr from nand_cycles */ \
+ 				(0x2 << 17)  |	/* t_ar from nand_cycles */ \
+ 				(0x1 << 14)  |	/* t_clr from nand_cycles */ \
+@@ -521,6 +525,17 @@
+ static int zynq_nand_read_page_raw_nooob(struct mtd_info *mtd,
+ 		struct nand_chip *chip, u8 *buf, int oob_required, int page)
+ {
++	/*
++	 * Callers such as the on-flash BBT search (scan_read_oob) ask for
++	 * data + OOB in one go; the "Bbt0"/"1tbB" patterns and the BBT
++	 * version live in the OOB. Skipping the OOB here leaves stale bytes
++	 * in chip->oob_poi, so the BBT written by Linux is never found and
++	 * U-Boot rescans and rewrites the BBT blocks on every boot.
++	 */
++	if (oob_required)
++		return zynq_nand_read_page_raw(mtd, chip, buf, oob_required,
++					       page);
++
+ 	chip->read_buf(mtd, buf, mtd->writesize);
+ 	return 0;
+ }
+@@ -1103,6 +1118,10 @@
+ 		printf("Failed to get nand resource\n");
+ 		return -ENODEV;
+ 	}
++	if (!res.start) {
++		printf("Invalid untranslated NAND base address\n");
++		return -EINVAL;
++	}
+ 
+ 	xnand->nand_base = (void __iomem *)res.start;
+ 	mtd = nand_to_mtd(nand_chip);
+@@ -1135,6 +1154,16 @@
+ 		nand_chip->options = NAND_BUSWIDTH_16;
+ 
+ 	nand_chip->bbt_options = NAND_BBT_USE_FLASH;
++#ifdef CONFIG_XPL_BUILD
++	/*
++	 * nand_bbt.c is not built into SPL, so nand_scan_tail() leaves
++	 * chip->scan_bbt NULL there. Without NAND_SKIP_BBTSCAN the first
++	 * mtd_block_isbad() call in nand_spl_load_image() jumps to address
++	 * 0 and restarts SPL forever. Use the per-block bad block markers
++	 * (chip->block_bad) in SPL instead.
++	 */
++	nand_chip->options |= NAND_SKIP_BBTSCAN;
++#endif
+ 
+ 	/* Initialize the NAND flash interface on NAND controller */
+ 	if (zynq_nand_init_nand_flash(mtd, nand_chip->options) < 0) {
+@@ -1299,3 +1328,41 @@
+ 	if (ret && ret != -ENODEV)
+ 		pr_err("Failed to initialize %s. (error %d)\n", dev->name, ret);
+ }
++
++#ifdef CONFIG_XPL_BUILD
++int nand_spl_load_image(uint32_t offs, unsigned int size, void *dst)
++{
++	struct mtd_info *mtd;
++	loff_t addr = offs;
++	size_t remaining = size;
++	u8 *buf = dst;
++
++	mtd = get_nand_dev_by_index(0);
++	if (!mtd)
++		return -ENODEV;
++
++	while (remaining > 0) {
++		size_t block_off = addr & (mtd->erasesize - 1);
++		size_t chunk = min(remaining, (size_t)(mtd->erasesize - block_off));
++		size_t retlen = 0;
++		int ret;
++
++		if (mtd_block_isbad(mtd, addr & ~(loff_t)(mtd->erasesize - 1))) {
++			addr += mtd->erasesize;
++			continue;
++		}
++
++		ret = mtd_read(mtd, addr, chunk, &retlen, buf);
++		if (ret && ret != -EUCLEAN)
++			return ret;
++
++		addr += retlen;
++		buf += retlen;
++		remaining -= retlen;
++	}
++
++	return 0;
++}
++
++void nand_deselect(void) {}
++#endif
+diff -ruN a/include/configs/bitmain_antminer_s9.h b/include/configs/bitmain_antminer_s9.h
+--- a/include/configs/bitmain_antminer_s9.h
++++ b/include/configs/bitmain_antminer_s9.h
+@@ -1,13 +1,14 @@
+ /* SPDX-License-Identifier: GPL-2.0 */
+ /*
+  * (C) Copyright 2018 Michal Simek <monstr@monstr.eu>
++ * Mujina S9 dual SD + NAND boot environment.
+  */
+ 
+ #ifndef __CONFIG_BITMAIN_ANTMINER_S9_H
+ #define __CONFIG_BITMAIN_ANTMINER_S9_H
+ 
+ #define CFG_SYS_SDRAM_BASE	0x00000000
+-#define CFG_SYS_SDRAM_SIZE	0x40000000
++#define CFG_SYS_SDRAM_SIZE	0x20000000
+ 
+ #define CFG_EXTRA_ENV_SETTINGS \
+ 	"pxefile_addr_r=0x2000000\0" \
+@@ -17,6 +18,57 @@
+ 	"initrd_high=0xefff000\0" \
+ 	"devnum=0\0" \
+ 	"wdstop=mw f8005000 ABC000\0" \
++	"loadbootenv_addr=0x2000000\0" \
++	"fit_image=fit.itb\0" \
++	"load_addr=0x2000000\0" \
++	"fpga_gz_addr=0x04000000\0" \
++	"fpga_bit_addr=0x05000000\0" \
++	"fpga_status=notloaded\0" \
++	"bootenv=uEnv.txt\0" \
++	"bootenv_dev=mmc\0" \
++	"loadbootenv=load ${bootenv_dev} 0 ${loadbootenv_addr} ${bootenv}\0" \
++	"importbootenv=echo Importing environment from ${bootenv_dev} ...; " \
++	"env import -t ${loadbootenv_addr} $filesize\0" \
++	"bootenv_existence_test=test -e ${bootenv_dev} 0 /${bootenv}\0" \
++	"setbootenv=if env run bootenv_existence_test; then " \
++		"if env run loadbootenv; then " \
++			"env run importbootenv; " \
++		"fi; " \
++	"fi; \0" \
++	"sd_loadbootenv=setenv bootenv_dev mmc && " \
++		"run setbootenv \0" \
++	"preboot=if test $modeboot = sdboot; then " \
++		"run sd_loadbootenv; " \
++		"echo Checking if uenvcmd is set ...; " \
++		"if test -n $uenvcmd; then " \
++			"echo Running uenvcmd ...; " \
++			"run uenvcmd; " \
++		"fi; " \
++	"fi; \0" \
++	"sdboot=echo Copying FIT from SD to RAM... && " \
++		"load mmc 0 ${load_addr} ${fit_image} && " \
++		"bootm ${load_addr}\0" \
++	"mujina_fpga_nand=echo mujina-s9: PL clocks FCLK0+FCLK1 = 100 MHz; " \
++		"mw.l 0xf8000008 0xdf0d; " \
++		"mw.l 0xf8000170 0x00200500; " \
++		"mw.l 0xf8000180 0x00200500; " \
++		"mw.l 0xf8000004 0x767b; " \
++		"echo mujina-s9: loading FPGA bitstream from NAND mtd3 (0x400000); " \
++		"if nand read ${fpga_gz_addr} 0x400000 0x200000 && " \
++		"unzip ${fpga_gz_addr} ${fpga_bit_addr} && " \
++		"fpga loadb 0 ${fpga_bit_addr} ${filesize}; then " \
++			"setenv fpga_status ok; echo mujina-s9: FPGA programmed; " \
++		"else " \
++			"setenv fpga_status failed; echo mujina-s9: FPGA load FAILED; " \
++		"fi\0" \
++	"mujina_bootargs_nand=setenv bootargs console=ttyPS0,115200n8 " \
++		"ubi.mtd=5 root=ubi0:rootfs rootfstype=ubifs rw earlyprintk " \
++		"mem=512M clk_ignore_unused uio_pdrv_genirq.of_id=generic-uio " \
++		"mujina.fpga=${fpga_status}\0" \
++	"nandboot=run mujina_fpga_nand; run mujina_bootargs_nand; " \
++		"echo mujina-s9: loading FIT from NAND mtd4 (0x800000); " \
++		"nand read ${load_addr} 0x800000 0x800000 && " \
++		"bootm ${load_addr}\0" \
+ 	BOOTENV
+ 
+ #include <configs/zynq-common.h>
