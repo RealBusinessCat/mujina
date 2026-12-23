@@ -1762,7 +1762,32 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         assert_eq!(crate::api::autotune_reset::latest_seq(), before);
 
-        // Valid same-origin request -> 202 and the reset sequence advances.
+        // Valid request while autotuning is off -> 409 with a clear error,
+        // and nothing is queued.
+        let valid = || {
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/autotune/reset")
+                .header(CSRF_ACTION_HEADER, "1")
+                .header("sec-fetch-site", "same-origin")
+                .header(header::HOST, "127.0.0.1:7785")
+                .header(header::ORIGIN, "http://127.0.0.1:7785")
+                .body(Body::empty())
+                .unwrap()
+        };
+        use crate::api::autotune_reset::{ResetAvailability, set_availability};
+        for state in [ResetAvailability::AutotuneOff, ResetAvailability::NoBoard] {
+            set_availability(state);
+            let resp = router.clone().oneshot(valid()).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::CONFLICT, "{state:?}");
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            assert!(String::from_utf8_lossy(&body).contains("\"error\""));
+            assert_eq!(crate::api::autotune_reset::latest_seq(), before);
+        }
+
+        // Valid same-origin request with autotuning on -> 202 and the reset
+        // sequence advances.
+        set_availability(ResetAvailability::Ready);
         let req = Request::builder()
             .method(Method::POST)
             .uri("/api/v1/autotune/reset")

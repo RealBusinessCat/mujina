@@ -1897,12 +1897,24 @@ impl S9Board {
             };
         }
 
+        // Tell the API whether a fresh autotune request would be acted on,
+        // so it can refuse one that handle_autotune_reset would ignore.
+        use crate::api::autotune_reset::{ResetAvailability, set_availability};
+        set_availability(if config.probe_only || board.loops.is_empty() {
+            ResetAvailability::NoBoard
+        } else if config.autotune_policy == AutotunePolicy::Off {
+            ResetAvailability::AutotuneOff
+        } else {
+            ResetAvailability::Ready
+        });
+
         Ok((board, threads))
     }
 
     /// Handles a fresh autotune request from the web UI: deletes the saved
     /// profile and restarts the autotuner from Stage 1. Does nothing when
-    /// autotuning is off or no chains are hashing.
+    /// autotuning is off or no chains are hashing; the API already refuses
+    /// those requests (see `autotune_reset::availability`).
     fn handle_autotune_reset(&mut self) {
         let seq = crate::api::autotune_reset::latest_seq();
         if seq == self.autotune_reset_seq {

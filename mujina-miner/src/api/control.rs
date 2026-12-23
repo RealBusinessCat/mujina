@@ -1073,15 +1073,33 @@ pub struct AutotuneResetResponse {
 
 /// `POST /api/v1/autotune/reset` — requests that the saved autotune profile
 /// be deleted and the autotuner restarted from Stage 1. The board acts on it
-/// on its next tick, and ignores it when autotuning is off. CSRF checks run
-/// in the router middleware; this also requires a same-origin Origin or
-/// Referer, like reboot.
+/// on its next tick. Returns 409 Conflict, and changes nothing, when
+/// autotuning is off or no board is hashing. CSRF checks run in the router
+/// middleware; this also requires a same-origin Origin or Referer, like
+/// reboot.
 pub(crate) async fn post_autotune_reset(headers: HeaderMap) -> Response {
     if !has_same_origin_header(&headers) {
         return error_response(
             StatusCode::FORBIDDEN,
             "Same-origin Origin or Referer header required",
         );
+    }
+    use super::autotune_reset::{ResetAvailability, availability};
+    match availability() {
+        ResetAvailability::Ready => {}
+        ResetAvailability::AutotuneOff => {
+            return error_response(
+                StatusCode::CONFLICT,
+                "Autotuning is off (MUJINA_S9_AUTOTUNE=off), so nothing was changed. \
+                 Set MUJINA_S9_AUTOTUNE=auto and restart the miner first.",
+            );
+        }
+        ResetAvailability::NoBoard => {
+            return error_response(
+                StatusCode::CONFLICT,
+                "No hashboard is hashing yet, so there is nothing to retune.",
+            );
+        }
     }
     super::autotune_reset::request_reset();
     info!("Fresh autotune requested via API.");

@@ -581,8 +581,10 @@ chain.7.freq_mhz=425
 To start over, use **Force New Autotune** on the Autotuner card of the
 web UI (it asks "For real?" before it acts) or
 `POST /api/v1/autotune/reset`. Either one deletes the saved profile and
-restarts the tuner from Stage 1 without a reboot; it does nothing when
-`MUJINA_S9_AUTOTUNE=off`. The new tune starts from the configured
+restarts the tuner from Stage 1 within a few seconds, without a reboot.
+When `MUJINA_S9_AUTOTUNE=off`, or before any hashboard is hashing, the
+request is refused with HTTP 409 and an error that the web UI shows,
+and nothing is changed. The new tune starts from the configured
 voltage, frequency and per-chain settings, not from the deleted
 profile's winner.
 
@@ -830,7 +832,7 @@ prompt after a pool save, stay until dismissed or replaced.
 | `GET /metrics` | Prometheus 0.0.4 | Metrics such as `mujina_miner_state`, hashrate, estimated power and efficiency, chain temperatures, voltages, frequencies and errors, fan RPM and PWM, and pool shares. |
 | `POST /api/v1/config` | JSON | Validates and atomically saves the primary pool (`pool_url`, `pool_user`, optional `pool_pass` and `pool_authority_pubkey`) and the fallback pool (`fallback_pool_url`, `fallback_pool_user`, `fallback_pool_pass`, `fallback_pool_authority_pubkey`) to `MUJINA_CONFIG_PATH`. An optional `autotune` field sets `MUJINA_S9_AUTOTUNE`. Changes apply after a restart. |
 | `POST /api/v1/fan` | JSON | `{"mode": "auto"}` or `{"mode": "manual", "percent": N}`. Applies on the next monitor tick and lasts until restart. Values below the 50 % floor are raised to it. |
-| `POST /api/v1/autotune/reset` | JSON | Deletes the saved autotune profile and restarts the tuner from Stage 1. |
+| `POST /api/v1/autotune/reset` | JSON | Deletes the saved autotune profile and restarts the tuner from Stage 1; 409 when autotuning is off or no board is hashing. |
 | `POST /api/v1/reboot` | JSON | Requires `{"confirm": true}`; powers the hashboards off cleanly, then reboots. |
 | `GET /api/v0/...`, `/swagger-ui` | JSON, HTML | The general Mujina REST API and its OpenAPI browser; see [api.md](api.md). |
 
