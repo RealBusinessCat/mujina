@@ -946,8 +946,9 @@ plus a human-readable `state_reason`:
 - `tuning_chips`: autotuner Stage 2, trimming per-chip frequencies.
 - `warming_up`: hashing, but a chain has no measured hashrate yet (its
   first 30 s of work) or its hashboard is restarting.
-- `running`: all detected chains are hashing cleanly on the configured
-  pool.
+- `running` (shown as **Hashing**): all detected chains are hashing
+  cleanly on the configured pool. A chain hashing normally shows
+  `hashing` in the Hashboards table; its feed `status` stays `running`.
 - `degraded`: mining paused, a chain offline, the pool disconnected, a
   fan at 0 RPM, elevated hardware errors, tuned settings that didn't
   hold after a restart ("Tuned settings didn't hold after restart: J7 is

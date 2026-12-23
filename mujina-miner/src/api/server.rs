@@ -1108,9 +1108,10 @@ mod tests {
         let (mut miner, mut boards) = sample_s9_telemetry();
         miner.boards = boards.clone();
 
-        // Running
+        // Running, shown as "Hashing"; the API value stays "running".
         let (st, reason) = derive_miner_state(&miner, false);
         assert_eq!(st, MinerState::Running);
+        assert_eq!((st.as_str(), st.label()), ("running", "Hashing"));
         assert!(reason.contains("3 chains"));
 
         // Rebooting takes precedence over everything
@@ -1212,7 +1213,7 @@ mod tests {
         assert_eq!(reason, "Restarting hashboard J7");
         assert_eq!(j7.status, "restarting");
 
-        // Fallback and baseline: the plain warning, never "Running".
+        // Fallback and baseline: the plain warning, never "Hashing".
         set_j7(&mut boards, "fallback", 8.0);
         miner.boards = boards.clone();
         let (st, reason, j7) = check(&miner);

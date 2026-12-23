@@ -66,7 +66,8 @@ impl MinerState {
             Self::Booting => "Booting",
             Self::TuningChains => "Tuning — Chains",
             Self::TuningChips => "Tuning — Chips",
-            Self::Running => "Running",
+            // Display label only: the state stays `running` in the API.
+            Self::Running => "Hashing",
             Self::Degraded => "Degraded",
             Self::Fault => "Fault",
             Self::Rebooting => "Rebooting",

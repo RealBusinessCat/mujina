@@ -249,7 +249,7 @@
       // Chain status label and colour; a slow or restarting board never
       // gets the healthy colour.
       const chainBadges = {
-        running: ["running", "badge-running"],
+        running: ["hashing", "badge-running"],
         tuning: ["tuning", "badge-tuning_chains"],
         warming_up: ["warming up", "badge-booting"],
         restarting: ["restarting", "badge-booting"],
@@ -477,6 +477,8 @@
     ]);
     const st = allowedStates.has(feed.state) ? feed.state : "booting";
     setBadge(el("state-badge"), feed.state_label || st, "badge-" + st);
+    // The tab title carries the status too, for tab strips and screen readers.
+    document.title = "Mujina S9 — " + (feed.state_label || st);
     el("state-reason").textContent = feed.state_reason || "";
     el("state-dot").className = "state-dot dot-" + st;
     const detail = autotuneDetail(feed.autotuner);

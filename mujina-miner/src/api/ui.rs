@@ -527,4 +527,13 @@ mod tests {
         assert!(STYLE_CSS.contains(".dot-warming_up"));
         assert!(STYLE_CSS.contains(".badge-warming_up"));
     }
+
+    /// A healthy chain and miner read "Hashing"; the internal value stays.
+    #[test]
+    fn healthy_status_reads_hashing() {
+        assert!(APP_JS.contains(r#"running: ["hashing", "badge-running"]"#));
+        assert!(APP_JS.contains(r#"document.title = "Mujina S9 — " + (feed.state_label || st);"#));
+        assert!(INDEX_HTML.contains("<title>Mujina S9 — Miner status</title>"));
+        assert!(!INDEX_HTML.contains(">Running<"));
+    }
 }
