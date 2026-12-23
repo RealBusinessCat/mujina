@@ -19,6 +19,7 @@ use crate::{
     cpu_miner::CpuMinerConfig,
     job_source::{
         SourceCommand, SourceEvent,
+        dummy::DummySource,
         failover::{FailoverPolicy, FailoverSource, PoolLink},
         forced_rate::{ForcedRateConfig, ForcedRateSource},
         stratum_v1::StratumV1Source,
@@ -105,9 +106,23 @@ impl Daemon {
             info!("Awaiting pool setup: no valid pool URL and worker; hashboards stay off.");
         }
 
-        // Inject the Antminer S9 platform device if enabled and a pool is configured
+        // The test job source is opt-in and only runs when no pool is
+        // configured at all, so it can never replace a real pool silently.
+        let dummy_requested = env::var(DUMMY_SOURCE_VAR).is_ok_and(|v| v.trim() == "1");
+        let use_dummy_source = plan.allows_dummy_source(dummy_requested);
+        if dummy_requested && !use_dummy_source {
+            warn!("{DUMMY_SOURCE_VAR}=1 ignored: a pool is configured.");
+        }
+
+        // Inject the Antminer S9 platform device if enabled and there is
+        // work for it: a pool, the opt-in test source, or probe mode (which
+        // only enumerates the chips and never hashes).
         #[cfg(target_os = "linux")]
-        if pool_ready && crate::board::antminer_s9::S9Config::enabled_in_env() {
+        if (pool_ready
+            || use_dummy_source
+            || crate::board::antminer_s9::S9Config::probe_only_in_env())
+            && crate::board::antminer_s9::S9Config::enabled_in_env()
+        {
             info!("Antminer S9 support enabled");
             let (s9_tx, s9_rx) = mpsc::channel::<TransportEvent>(4);
             let device =
@@ -237,6 +252,33 @@ impl Daemon {
                     })
                     .await?;
             }
+        } else if use_dummy_source {
+            // Opt-in test work from a fixed historical block. Nothing reaches
+            // any pool; the dashboard shows "Dummy job source active".
+            warn!("{DUMMY_SOURCE_VAR}=1: mining test jobs; no pool is used and nothing is paid.");
+            match DummySource::new(
+                source_cmd_rx,
+                source_event_tx,
+                self.shutdown.clone(),
+                tokio::time::Duration::from_secs(30),
+            ) {
+                Ok(dummy) => {
+                    source_reg_tx
+                        .send(SourceRegistration {
+                            name: "dummy".into(),
+                            url: None,
+                            event_rx: source_event_rx,
+                            command_tx: source_cmd_tx,
+                        })
+                        .await?;
+                    self.tracker.spawn(async move {
+                        if let Err(e) = dummy.run().await {
+                            error!("Dummy job source error: {}", e);
+                        }
+                    });
+                }
+                Err(e) => error!("Dummy job source not started: {}", e),
+            }
         } else {
             // No valid pool: stay idle with no job source, so nothing is
             // hashed. The web UI stays available for pool setup and shows
@@ -348,6 +390,10 @@ impl Default for Daemon {
     }
 }
 
+/// Opt-in switch for the test job source: `1` mines fixed test jobs
+/// when no pool is configured. Ignored when a pool is configured.
+const DUMMY_SOURCE_VAR: &str = "MUJINA_DUMMY_SOURCE";
+
 /// True when the primary pool URL and worker are both configured.
 ///
 /// A fresh install leaves both empty: the daemon then stays idle in the
@@ -446,6 +492,12 @@ struct PoolPlan {
 }
 
 impl PoolPlan {
+    /// Whether the opt-in test source may run: only when it was asked for
+    /// and no pool is configured at all (not even an invalid one).
+    fn allows_dummy_source(&self, requested: bool) -> bool {
+        requested && self.primary.is_none() && self.problem.is_none()
+    }
+
     fn from_vars(get: impl Fn(&str) -> Option<String>) -> Self {
         if !pool_configured_from(&get) {
             return Self::default();
@@ -692,6 +744,25 @@ mod pool_plan_tests {
                 assert!(!problem.contains(secret), "{problem} leaks {secret}");
             }
         }
+    }
+
+    #[test]
+    fn dummy_source_is_opt_in_and_never_replaces_a_pool() {
+        assert!(!plan(&[]).allows_dummy_source(false), "idle by default");
+        assert!(plan(&[]).allows_dummy_source(true));
+        let configured = plan(&[
+            ("MUJINA_POOL_URL", "stratum+tcp://pool.example.com:3333"),
+            ("MUJINA_POOL_USER", "worker.1"),
+        ]);
+        assert!(!configured.allows_dummy_source(true));
+        let invalid = plan(&[
+            ("MUJINA_POOL_URL", "sv2://pool.example.com:0"),
+            ("MUJINA_POOL_USER", "worker.1"),
+        ]);
+        assert!(
+            !invalid.allows_dummy_source(true),
+            "a typo must not start test mining"
+        );
     }
 
     #[test]

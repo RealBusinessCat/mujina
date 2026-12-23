@@ -102,8 +102,10 @@ ArtifactPool without sweeping billions of nonces from zero.
 
 Without `MUJINA_POOL_URL` and `MUJINA_POOL_USER`, the daemon does not hash.
 It stays idle in the "Awaiting pool setup" state and serves the API and
-web UI. To exercise the full mining pipeline---job distribution, hashing,
-share detection---point it at a pool or a local replay pool:
+web UI. `MUJINA_DUMMY_SOURCE=1` hashes fixed test jobs from a historical
+block instead, without any pool. To exercise the full mining
+pipeline---job distribution, hashing, share detection---point it at a
+pool or a local replay pool:
 
 ```bash
 MUJINA_CPUMINER_THREADS=2 \

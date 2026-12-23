@@ -439,7 +439,7 @@ malformed values stop startup with an error instead of being clamped.
 | `MUJINA_S9_TARGET_TEMP_C` | `70` | 50-72 | Closed-loop fan target for the hottest board temperature. |
 | `MUJINA_S9_FAN_SPEED` | unset (closed loop) | 50-100 | Fixed fan duty in percent; disables closed-loop control. Cutoffs stay active. |
 | `MUJINA_S9_MIN_FANS` | `2` | 1-4 | Fans that must report RPM before boards are powered and while they run. Set to `1` for single-fan conversions. |
-| `MUJINA_S9_PROBE_ONLY` | `0` | `0`, `1` | `1`: only enumerate the chips, hold them for `MUJINA_S9_PROBE_HOLD_SECS`, then power off. A hardware check without hashing. The S9 board only starts when a pool URL and worker are set, so set them for a probe run too. |
+| `MUJINA_S9_PROBE_ONLY` | `0` | `0`, `1` | `1`: only enumerate the chips, hold them for `MUJINA_S9_PROBE_HOLD_SECS`, then power off. A hardware check without hashing; it needs no pool. |
 | `MUJINA_S9_PROBE_HOLD_SECS` | `10` | 0-600 | Probe mode only: how long probed boards stay powered. |
 | `MUJINA_S9_ENUM_RETRIES` | `3` | 0-6 | Extra enumeration attempts when fewer than 63 chips answer. |
 | `MUJINA_S9_I2C_BUS` | `/dev/i2c-0` | path | I2C bus of the hashboard voltage controllers. |
@@ -454,6 +454,7 @@ malformed values stop startup with an error instead of being clamped.
 | `MUJINA_FALLBACK_POOL_USER`, `MUJINA_FALLBACK_POOL_PASS` | primary worker, `x` | strings | Fallback pool credentials. |
 | `MUJINA_POOL_AUTHORITY_PUBKEY` | unset | Base58Check key | Stratum V2 authority public key of the primary pool. When set, the pool must prove it holds the matching private key. A key in the URL path takes precedence. Editable in the web UI. |
 | `MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY` | unset | Base58Check key | Same, for a Stratum V2 fallback pool. |
+| `MUJINA_DUMMY_SOURCE` | `0` | `0`, `1` | `1`: with no pool configured, hash fixed test jobs from a historical block to check the hashing pipeline. Nothing is sent to any pool, and the dashboard shows "Dummy job source active". Ignored when a pool is configured. |
 | `MUJINA_USB_DISABLE` | unset | any value | Skip USB board discovery; set it on the S9. |
 | `MUJINA_API_LISTEN` | `127.0.0.1:7785` | address | Listen address of the REST API and web UI. A bare host gets port 7785. |
 | `MUJINA_CONFIG_PATH` | `/boot/mujina.env` | file path | Environment file the web UI writes pool settings to. |

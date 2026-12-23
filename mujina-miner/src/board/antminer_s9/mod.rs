@@ -409,6 +409,12 @@ impl S9Config {
         std::env::var(env::ENABLE).is_ok_and(|v| truthy(&v))
     }
 
+    /// Whether probe mode (`MUJINA_S9_PROBE_ONLY`) is switched on. Probe
+    /// mode never hashes, so the board may start without a pool.
+    pub fn probe_only_in_env() -> bool {
+        std::env::var(env::PROBE_ONLY).is_ok_and(|v| truthy(&v))
+    }
+
     pub fn from_env() -> Result<Self> {
         Self::from_lookup(|k| std::env::var(k).ok())
     }

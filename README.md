@@ -161,7 +161,10 @@ either, the daemon stays idle in the "Awaiting pool setup" state.
 
 Without `MUJINA_POOL_URL` and `MUJINA_POOL_USER`, the daemon does not
 hash. It stays idle in the "Awaiting pool setup" state and serves the
-API and web UI, where a pool can be entered.
+API and web UI, where a pool can be entered. To test the hashing
+pipeline without a pool, set `MUJINA_DUMMY_SOURCE=1`: the daemon then
+hashes fixed test jobs from a historical block and sends nothing to any
+pool. It is ignored when a pool is configured.
 
 ### Controlling log output
 

@@ -152,6 +152,16 @@ const GROUPS: &[EnvGroup] = &[
                 default: Some("18 when set to an invalid value"),
                 example: None,
             },
+            EnvVar {
+                name: "MUJINA_DUMMY_SOURCE",
+                summary: "Set to 1 to mine fixed test jobs from a historical \
+                          block when no pool is configured, to exercise the \
+                          hashing pipeline. Nothing reaches any pool and the \
+                          dashboard shows the test source. Ignored when a pool \
+                          is configured.",
+                default: Some("0 (no pool means idle)"),
+                example: None,
+            },
         ],
     },
     EnvGroup {
@@ -311,7 +321,7 @@ const GROUPS: &[EnvGroup] = &[
             EnvVar {
                 name: "MUJINA_S9_PROBE_ONLY",
                 summary: "Set to 1 to only enumerate the chips and hold them \
-                          idle without hashing (hardware check).",
+                          idle without hashing (hardware check). Needs no pool.",
                 default: Some("0"),
                 example: None,
             },
