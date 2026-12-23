@@ -887,6 +887,19 @@ tbody tr:last-child td {
   gap: 8px;
 }
 
+/* Autotuner card: keep the action row at the bottom right of the card. */
+.stat-card-autotuner {
+  display: flex;
+  flex-direction: column;
+}
+
+.stat-card-autotuner .stat-actions {
+  margin-top: auto;
+  padding-top: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
 .btn-small {
   padding: 4px 10px;
   font-size: 12px;

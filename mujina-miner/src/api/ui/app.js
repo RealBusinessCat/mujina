@@ -835,7 +835,6 @@
   window.addEventListener("beforeunload", () => {
     if (timerId !== null) window.clearInterval(timerId);
   });
-})();
 
   // Fresh Autotune: first click arms a "For real?" confirmation that hides
   // itself after 6 seconds; only the confirmation sends the request.
@@ -875,3 +874,4 @@
       }
     });
   })();
+})();

@@ -170,4 +170,35 @@ mod tests {
         assert!(!INDEX_HTML.contains("?v=3"));
         assert!(FAVICON_PNG.starts_with(b"\x89PNG"));
     }
+
+    /// The Autotuner card button reads "Force New Autotune" (the old
+    /// "Force Autotune" label is gone) and sits in the card's action row.
+    #[test]
+    fn autotuner_button_is_labeled_force_new_autotune() {
+        assert!(INDEX_HTML.contains(r#"id="retune-btn""#));
+        assert!(INDEX_HTML.contains(">Force New Autotune</button>"));
+        assert!(!INDEX_HTML.contains(">Force Autotune</button>"));
+        assert!(INDEX_HTML.contains(r#"class="stat-card stat-card-autotuner""#));
+        assert!(INDEX_HTML.contains(r#"id="retune-confirm-btn""#));
+        // The action row is pushed to the bottom right of the card.
+        assert!(STYLE_CSS.contains(".stat-card-autotuner .stat-actions {"));
+        assert!(STYLE_CSS.contains("justify-content: flex-end;"));
+    }
+
+    /// setupRetune lives inside the outer IIFE, so its helpers (el,
+    /// setActionStatus) are in scope, and nothing follows the IIFE close.
+    #[test]
+    fn setup_retune_is_inside_outer_iife() {
+        let setup = APP_JS
+            .find("(function setupRetune() {")
+            .expect("setupRetune");
+        let close = APP_JS.rfind("})();").expect("IIFE close");
+        assert!(setup < close, "setupRetune must come before the IIFE close");
+        assert_eq!(
+            APP_JS[close..].trim(),
+            "})();",
+            "no code after the IIFE close"
+        );
+        assert!(APP_JS.trim_end().ends_with("})();"));
+    }
 }
