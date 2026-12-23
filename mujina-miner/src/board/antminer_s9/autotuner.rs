@@ -275,12 +275,6 @@ pub struct AutotunerConfig {
     pub min_valid_nonces_stage1: u64,
     /// Most chips nudged up in one Stage 2 pass.
     pub max_nudge_batch: usize,
-    /// Not used by the current tuner.
-    pub board_drop_rollback_ratio: f64,
-    /// Not used by the current tuner.
-    pub lagging_chip_ratio: f64,
-    /// Not used by the current tuner.
-    pub strong_chip_ratio: f64,
     /// Chip ticket difficulty while tuning (the normal one,
     /// `chip_difficulty`, is restored when the tuner locks).
     pub tuning_chip_difficulty: u32,
@@ -355,9 +349,6 @@ impl AutotunerConfig {
                 min_efficiency_ratio: 0.90,
                 min_valid_nonces_stage1: 10,
                 max_nudge_batch: 4,
-                board_drop_rollback_ratio: 0.98,
-                lagging_chip_ratio: 0.75,
-                strong_chip_ratio: 1.05,
                 tuning_chip_difficulty,
                 ascent_step_khz: 12_500,
                 confirm_windows: 2,
@@ -399,9 +390,6 @@ impl AutotunerConfig {
                 min_efficiency_ratio: 0.90,
                 min_valid_nonces_stage1: 10,
                 max_nudge_batch: 4,
-                board_drop_rollback_ratio: 0.98,
-                lagging_chip_ratio: 0.75,
-                strong_chip_ratio: 1.05,
                 tuning_chip_difficulty,
                 ascent_step_khz: 25_000,
                 confirm_windows: 2,
