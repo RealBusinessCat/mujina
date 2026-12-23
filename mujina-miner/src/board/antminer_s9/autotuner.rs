@@ -2268,6 +2268,29 @@ struct ResumeSample {
     nonces: u64,
     /// Chips under [`WEAK_CHIP_SHARE`] of their expected nonces.
     weak: [bool; EXPECTED_CHIPS_ON_CHAIN],
+    /// Nonces below the chip ticket target in the window, on all chips.
+    /// They are never in `ths` or `nonces` (the hash thread counts them
+    /// apart from valid nonces).
+    below_target: u64,
+    secs: f64,
+}
+
+/// A chain with more nonces below the chip ticket target than this per
+/// minute has chips that lost their settings (likely their ticket mask, and
+/// probably their clock with it). Healthy runs logged 0 in their first
+/// minutes and at most 12 per board in 9 hours; slow starts logged 166 to
+/// 1,544 in their first 30 s. One stray nonce never trips it.
+const BELOW_TARGET_BURST_PER_MIN: f64 = 50.0;
+
+/// The below-target burst of a window, if it has one, as a reason.
+fn below_target_burst(w: &ResumeSample) -> Option<String> {
+    let per_min = w.below_target as f64 * 60.0 / w.secs.max(1e-6);
+    (per_min > BELOW_TARGET_BURST_PER_MIN).then(|| {
+        format!(
+            "{} nonces below the chip ticket target in {:.0} s (chips likely lost their settings)",
+            w.below_target, w.secs
+        )
+    })
 }
 
 /// Advances a settle-then-measure window held in `phase`. Once `window` has
@@ -2320,7 +2343,11 @@ fn measure_window(
             let (valid, _, _) = chain_delta_totals(&snap.chips, baseline, count);
             let secs = measured.as_secs_f64().max(1e-6);
             let mut weak = [false; EXPECTED_CHIPS_ON_CHAIN];
+            let mut below_target = 0;
             for i in 0..count {
+                below_target += snap.chips[i]
+                    .below_target
+                    .saturating_sub(baseline[i].below_target);
                 let expected = expected_chip_nonces(chip_freqs[i], difficulty, secs);
                 let got = snap.chips[i]
                     .valid_nonces
@@ -2331,15 +2358,21 @@ fn measure_window(
                 ths: nonces_to_ths(valid, difficulty, secs),
                 nonces: valid,
                 weak,
+                below_target,
+                secs,
             })
         }
     }
 }
 
-/// Why a resume window failed, or `None` when it passed: the chain is far
-/// below its expected hashrate, or chips that were fine at the baseline have
-/// gone weak.
+/// Why a resume window failed, or `None` when it passed: a burst of nonces
+/// below the chip ticket target, the chain far below its expected hashrate,
+/// or chips that were fine at the baseline gone silent or far below
+/// expected. A slow chain can show any one of these without the others.
 fn resume_shortfall(st: &ChainState, r: &ResumeState, w: &ResumeSample) -> Option<String> {
+    if let Some(burst) = below_target_burst(w) {
+        return Some(burst);
+    }
     let expected = st.nominal_ths() * r.reference_ratio;
     let share = if expected > 0.0 {
         w.ths / expected
@@ -2469,10 +2502,14 @@ fn step_resume(
         ResumeStep::Baseline(_) => {
             let nominal = st.nominal_ths();
             let ratio = if nominal > 0.0 { w.ths / nominal } else { 0.0 };
-            if ratio < config.min_efficiency_ratio {
+            let burst = below_target_burst(&w);
+            if ratio < config.min_efficiency_ratio || burst.is_some() {
                 // Already short at the baseline: the saved settings cannot
                 // help, so stay on the baseline (it is already applied).
-                let reason = format!("slow at the configured settings ({:.2} TH/s)", w.ths);
+                let reason = match burst {
+                    Some(b) => format!("at the configured settings: {b}"),
+                    None => format!("slow at the configured settings ({:.2} TH/s)", w.ths),
+                };
                 finish_resume(
                     config,
                     chain,
@@ -4324,7 +4361,20 @@ mod tests {
         tuner: &mut Autotuner,
         start: (u32, u32),
         ticks: usize,
+        chip_share: impl FnMut(usize, u32, u32, usize) -> f64,
+    ) -> Run {
+        run_resume_masked(tuner, start, ticks, chip_share, |_, _, _| false)
+    }
+
+    /// Like [`run_resume`]; `lost_mask(t, v, chip)` marks a chip that lost
+    /// its ticket mask, which then reports its nonces below the ticket target
+    /// (as on a difficulty-1 mask) instead of valid ones.
+    fn run_resume_masked(
+        tuner: &mut Autotuner,
+        start: (u32, u32),
+        ticks: usize,
         mut chip_share: impl FnMut(usize, u32, u32, usize) -> f64,
+        mut lost_mask: impl FnMut(usize, u32, usize) -> bool,
     ) -> Run {
         let (mut v, f0) = start;
         let mut freqs = [f0; EXPECTED_CHIPS_ON_CHAIN];
@@ -4352,6 +4402,12 @@ mod tests {
                 locked_at = Some(t);
             }
             for (i, c) in chips.iter_mut().enumerate() {
+                if lost_mask(t, v, i) {
+                    // Its nonces now fall below the ticket target (as on a
+                    // difficulty-1 mask), so none of them count as valid.
+                    c.below_target += expected_chip_nonces(freqs[i], 1, 2.0) as u64;
+                    continue;
+                }
                 frac[i] +=
                     expected_chip_nonces(freqs[i], difficulty, 2.0) * chip_share(t, v, freqs[i], i);
                 let whole = frac[i].floor();
@@ -4479,6 +4535,66 @@ mod tests {
             tuner.status().chains[0].resume_state.as_deref(),
             Some("stopped_above")
         );
+    }
+
+    #[test]
+    fn chips_that_lose_their_ticket_mask_fail_the_step_early() {
+        let (_dir, _path, mut tuner) = resume_tuner("resume-mask");
+        // Two chips lose their ticket mask once the voltage reaches 8.0 V.
+        let run = run_resume_masked(
+            &mut tuner,
+            (8_200, 450),
+            450,
+            |_, _, _, _| 1.0,
+            |_, v, chip| v <= 8_000 && (chip == 4 || chip == 40),
+        );
+        // The 8.0 V step fails on the below-target burst and goes back up.
+        assert_eq!(voltages(&run.log), vec![8_100, 8_000, 8_100]);
+        let st = tuner.status();
+        assert_eq!(st.chains[0].resume_state.as_deref(), Some("stopped_above"));
+        let reason = st.chains[0].resume_reason.clone().unwrap_or_default();
+        assert!(reason.contains("below the chip ticket target"), "{reason}");
+    }
+
+    #[test]
+    fn a_slow_chain_with_no_below_target_nonces_still_fails_the_step() {
+        let (_dir, _path, mut tuner) = resume_tuner("resume-silent");
+        // As J7 on the slow starts: a third of its hashrate below 8.1 V and
+        // not one nonce below the ticket target.
+        let run = run_resume(&mut tuner, (8_200, 450), 450, |_, v, _, _| {
+            if v >= 8_100 { 1.0 } else { 0.33 }
+        });
+        assert_eq!(voltages(&run.log), vec![8_100, 8_000, 8_100]);
+        let st = tuner.status();
+        assert_eq!(st.chains[0].resume_state.as_deref(), Some("stopped_above"));
+        let reason = st.chains[0].resume_reason.clone().unwrap_or_default();
+        assert!(reason.contains("expected"), "{reason}");
+    }
+
+    #[test]
+    fn below_target_nonces_never_count_as_hashrate_and_one_stray_is_ignored() {
+        let w = |below_target| ResumeSample {
+            ths: 3.0,
+            nonces: 2_000,
+            weak: [false; EXPECTED_CHIPS_ON_CHAIN],
+            below_target,
+            secs: 60.0,
+        };
+        assert_eq!(below_target_burst(&w(1)), None);
+        assert_eq!(below_target_burst(&w(12)), None);
+        assert!(below_target_burst(&w(166)).is_some());
+        // A window of only below-target nonces measures no hashrate.
+        let (_dir, _path, mut tuner) = resume_tuner("resume-only-below");
+        run_resume_masked(
+            &mut tuner,
+            (8_200, 450),
+            60,
+            |_, _, _, _| 1.0,
+            |_, _, _| true,
+        );
+        let st = tuner.status();
+        assert_eq!(st.chains[0].resume_state.as_deref(), Some("baseline"));
+        assert_eq!(st.chains[0].voltage_v, 8.2);
     }
 
     #[test]

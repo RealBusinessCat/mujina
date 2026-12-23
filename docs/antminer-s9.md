@@ -607,9 +607,13 @@ nonces for one-minute windows:
    voltage, measuring after each step.
 4. Restore the normal ticket difficulty and check the chain for 300 s.
 
-A window fails when the chain is below 85 % of its expected hashrate
-(beyond three sigma of counting noise), or when chips that were fine at
-the configured settings give under 40 % of their expected nonces. A
+A window fails on a burst of nonces below the chip ticket target (more
+than 50 a minute on a chain; healthy runs log a handful in hours), when
+the chain is below 85 % of its expected hashrate (beyond three sigma of
+counting noise), or when chips that were fine at the configured settings
+give under 40 % of their expected nonces. A slow chain can show any one
+of these without the others. Below-target nonces never count toward the
+measured hashrate. A
 failed voltage step goes back to the last voltage that passed and stops
 there (`stopped_above`); a failure with the saved clocks or in the final
 check returns the chain to the configured settings (`baseline`). Either
