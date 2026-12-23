@@ -15,6 +15,48 @@
   --amber-bg: rgba(210, 153, 34, 0.18);
   --red: #f85149;
   --red-bg: rgba(248, 81, 73, 0.18);
+  /* Status foreground colors (dots, badges, messages, reboot prompt). */
+  --status-green: #56d364;
+  --status-blue: #79c0ff;
+  --status-purple: #d2a8ff;
+  --status-amber: #e3b341;
+  --status-red: #ff7b72;
+  --link: #79c0ff;
+  --btn-secondary-hover: #262c36;
+  --chip-text: rgba(255, 255, 255, 0.85);
+  --chip-pulse: rgba(255, 255, 255, 0.45);
+  /* Official Mujina brand red for the header wordmark. */
+  --brand: #d05555;
+}
+
+/* Light theme: applied only when the footer toggle stored "light".
+   Dark stays the default for an unset or invalid stored value. */
+:root[data-theme="light"] {
+  --bg: #f6f8fa;
+  --panel: #ffffff;
+  --panel-alt: #eef1f4;
+  --border: #d0d7de;
+  --text: #1f2328;
+  --muted: #59636e;
+  --green: #1a7f37;
+  --green-bg: rgba(26, 127, 55, 0.12);
+  --blue: #0969da;
+  --blue-bg: rgba(9, 105, 218, 0.12);
+  --purple: #8250df;
+  --purple-bg: rgba(130, 80, 223, 0.12);
+  --amber: #9a6700;
+  --amber-bg: rgba(154, 103, 0, 0.12);
+  --red: #cf222e;
+  --red-bg: rgba(207, 34, 46, 0.1);
+  --status-green: #1a7f37;
+  --status-blue: #0969da;
+  --status-purple: #8250df;
+  --status-amber: #9a6700;
+  --status-red: #cf222e;
+  --link: #0969da;
+  --btn-secondary-hover: #e7ebef;
+  --brand: #8e332b;
+  color-scheme: light;
 }
 
 * {
@@ -77,11 +119,13 @@ body {
   border-radius: 4px;
 }
 
-.brand-logo img {
+.brand-logo .brand-wordmark {
   display: block;
   width: auto;
   height: 32px;
   max-width: 100%;
+  /* Wordmark color: brand red #d05555 (dark) or #8e332b (light). */
+  fill: var(--brand);
 }
 
 .brand-logo:focus-visible {
@@ -133,14 +177,14 @@ body {
   background: var(--muted);
 }
 
-.dot-running { background: #56d364; }
-.dot-booting { background: #79c0ff; }
+.dot-running { background: var(--status-green); }
+.dot-booting { background: var(--status-blue); }
 .dot-tuning_chains,
-.dot-tuning_chips { background: #d2a8ff; }
+.dot-tuning_chips { background: var(--status-purple); }
 .dot-degraded,
-.dot-awaiting_pool_setup { background: #e3b341; }
+.dot-awaiting_pool_setup { background: var(--status-amber); }
 .dot-fault,
-.dot-rebooting { background: #ff7b72; }
+.dot-rebooting { background: var(--status-red); }
 
 .state-detail {
   font-size: 12px;
@@ -168,13 +212,13 @@ body {
   border: 1px solid transparent;
 }
 
-.badge-running { color: #56d364; background: var(--green-bg); border-color: var(--green); }
-.badge-booting { color: #79c0ff; background: var(--blue-bg); border-color: var(--blue); }
+.badge-running { color: var(--status-green); background: var(--green-bg); border-color: var(--green); }
+.badge-booting { color: var(--status-blue); background: var(--blue-bg); border-color: var(--blue); }
 .badge-tuning_chains,
-.badge-tuning_chips { color: #d2a8ff; background: var(--purple-bg); border-color: var(--purple); }
-.badge-degraded { color: #e3b341; background: var(--amber-bg); border-color: var(--amber); }
+.badge-tuning_chips { color: var(--status-purple); background: var(--purple-bg); border-color: var(--purple); }
+.badge-degraded { color: var(--status-amber); background: var(--amber-bg); border-color: var(--amber); }
 .badge-fault,
-.badge-rebooting { color: #ff7b72; background: var(--red-bg); border-color: var(--red); }
+.badge-rebooting { color: var(--status-red); background: var(--red-bg); border-color: var(--red); }
 .badge-muted { color: var(--muted); background: var(--panel-alt); border-color: var(--border); }
 
 .summary-grid {
@@ -388,7 +432,7 @@ tbody tr:last-child td {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--chip-text);
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   user-select: none;
 }
@@ -433,8 +477,8 @@ tbody tr:last-child td {
 }
 
 @keyframes chip-pulse {
-  0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.45); filter: brightness(1.18); }
-  100% { box-shadow: 0 0 0 4px rgba(255, 255, 255, 0); filter: brightness(1); }
+  0% { box-shadow: 0 0 0 0 var(--chip-pulse); filter: brightness(1.18); }
+  100% { box-shadow: 0 0 0 4px transparent; filter: brightness(1); }
 }
 
 /* Brief bulge when a numeric readout changes on a live poll. */
@@ -558,7 +602,7 @@ tbody tr:last-child td {
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: #262c36;
+  background: var(--btn-secondary-hover);
 }
 
 .action-status {
@@ -572,8 +616,8 @@ tbody tr:last-child td {
   opacity: 0;
 }
 
-.status-ok { color: #56d364; }
-.status-err { color: #ff7b72; }
+.status-ok { color: var(--status-green); }
+.status-err { color: var(--status-red); }
 
 .footer {
   display: flex;
@@ -586,7 +630,7 @@ tbody tr:last-child td {
 }
 
 .footer a {
-  color: #79c0ff;
+  color: var(--link);
   text-decoration: none;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
@@ -886,7 +930,7 @@ tbody tr:last-child td {
   display: none !important;
 }
 
-.badge-awaiting_pool_setup { color: #e3b341; background: var(--panel-alt); border-color: #e3b341; }
+.badge-awaiting_pool_setup { color: var(--status-amber); background: var(--panel-alt); border-color: var(--status-amber); }
 
 .stat-actions {
   margin-top: 8px;
@@ -935,7 +979,7 @@ tbody tr:last-child td {
     max-width: 100%;
   }
 
-  .brand-logo img {
+  .brand-logo .brand-wordmark {
     height: 26px;
   }
 }
@@ -1020,9 +1064,62 @@ tbody tr:last-child td {
 
 .reboot-prompt-text {
   flex: 1 1 16rem;
-  color: #e3b341;
+  color: var(--status-amber);
 }
 
 .pool-action-status:not(:empty) {
   margin-top: 10px;
+}
+
+/* Footer Light / Dark mode toggle: understated, after the footer links. */
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.theme-toggle:hover {
+  color: var(--text);
+  background: var(--panel-alt);
+}
+
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.theme-icon {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+/* Dark mode offers light (sun); light mode offers dark (moon). */
+.theme-icon-sun {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.theme-icon-moon {
+  display: none;
+  fill: currentColor;
+}
+
+:root[data-theme="light"] .theme-icon-sun {
+  display: none;
+}
+
+:root[data-theme="light"] .theme-icon-moon {
+  display: block;
 }

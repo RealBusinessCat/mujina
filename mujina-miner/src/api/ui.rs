@@ -14,6 +14,7 @@ const APP_JS: &str = include_str!("ui/app.js");
 const FAVICON_PNG: &[u8] = include_bytes!("ui/favicon.png");
 const FAVICON_ICO: &[u8] = include_bytes!("ui/favicon.ico");
 const LOGO_SVG: &str = include_str!("ui/mujina-logo.svg");
+const THEME_JS: &str = include_str!("ui/theme.js");
 
 /// `GET /` — main status dashboard HTML.
 pub async fn get_index() -> Response {
@@ -57,6 +58,19 @@ pub async fn get_logo() -> Response {
             (header::CACHE_CONTROL, "public, max-age=86400"),
         ],
         LOGO_SVG,
+    )
+        .into_response()
+}
+
+/// GET /ui/theme.js: applies the saved Light / Dark theme before first paint.
+pub async fn get_theme_script() -> Response {
+    (
+        StatusCode::OK,
+        [(
+            header::CONTENT_TYPE,
+            "application/javascript; charset=utf-8",
+        )],
+        THEME_JS,
     )
         .into_response()
 }
@@ -151,7 +165,8 @@ mod tests {
         assert!(header.contains(
             "href=\"https://mujina.org/\" target=\"_blank\" rel=\"noopener noreferrer\""
         ));
-        assert!(header.contains("<img src=\"/ui/mujina-logo.svg\" alt=\"Mujina\""));
+        assert!(header.contains("<svg class=\"brand-wordmark\""));
+        assert!(header.contains("aria-label=\"Mujina\""));
         assert!(header.contains("id=\"last-updated\""));
         assert!(header.contains("id=\"reboot-btn\""));
         // Embedded, self-contained wordmark: vector paths, no external references.
@@ -369,5 +384,119 @@ mod tests {
             .matches(r#"el("pool-reboot-prompt").hidden = true;"#)
             .count();
         assert_eq!(hides, 2);
+    }
+
+    /// The footer has a Light / Dark toggle button after the footer links.
+    #[test]
+    fn footer_has_theme_toggle() {
+        let footer = INDEX_HTML
+            .split("<footer class=\"footer\">")
+            .nth(1)
+            .and_then(|rest| rest.split("</footer>").next())
+            .expect("footer");
+        let foundation = footer.find("footer-foundation").expect("foundation link");
+        let toggle = footer.find(r#"id="theme-toggle""#).expect("theme toggle");
+        assert!(foundation < toggle);
+        assert!(footer.contains(r#"<button id="theme-toggle" type="button" class="theme-toggle""#));
+        assert!(footer.contains(r#"aria-pressed="false""#));
+        assert!(footer.contains(r#"<span id="theme-toggle-label">Light mode</span>"#));
+    }
+
+    /// The theme script is an external same-origin file loaded in <head>
+    /// before the stylesheet, and the page has no inline script (strict CSP).
+    #[test]
+    fn theme_script_loads_before_css_and_no_inline_scripts() {
+        let theme = INDEX_HTML
+            .find(r#"<script src="/ui/theme.js"></script>"#)
+            .expect("theme.js");
+        let css = INDEX_HTML
+            .find(r#"href="/ui/style.css""#)
+            .expect("style.css");
+        let head_end = INDEX_HTML.find("</head>").expect("head end");
+        assert!(theme < css && css < head_end);
+        // Every script tag references an external src.
+        for tag in INDEX_HTML.split("<script").skip(1) {
+            let open = tag.split('>').next().unwrap_or("");
+            assert!(open.contains("src="), "inline script: {open}");
+        }
+        assert!(!INDEX_HTML.contains("onclick"));
+        assert!(!INDEX_HTML.contains("style="));
+    }
+
+    /// Dark is the default: only a stored "light" value selects light, and
+    /// the system color scheme is never consulted.
+    #[test]
+    fn theme_defaults_to_dark_unless_light_is_stored() {
+        assert!(THEME_JS.contains(r#"const STORAGE_KEY = "mujina-theme";"#));
+        assert!(THEME_JS.contains(
+            r#"window.localStorage.getItem(STORAGE_KEY) === "light" ? "light" : "dark""#
+        ));
+        assert!(!THEME_JS.contains("prefers-color-scheme"));
+        assert!(!THEME_JS.contains("matchMedia"));
+        assert!(THEME_JS.contains("root.dataset.theme = theme;"));
+        // Runs immediately, not deferred until DOMContentLoaded.
+        let immediate = THEME_JS
+            .find("applyTheme(readStoredTheme());")
+            .expect("apply");
+        let ready = THEME_JS.find("DOMContentLoaded").expect("ready");
+        assert!(immediate < ready);
+        assert!(!INDEX_HTML.contains("data-theme="));
+    }
+
+    /// Clicking the toggle flips the theme, persists it, and updates the
+    /// button label and aria-pressed; storage access is wrapped in try/catch.
+    #[test]
+    fn theme_toggle_persists_and_updates_button() {
+        assert!(THEME_JS.contains(r#"document.getElementById("theme-toggle")"#));
+        assert!(THEME_JS.contains(r#"root.dataset.theme === "light" ? "dark" : "light""#));
+        assert!(THEME_JS.contains("storeTheme(next);"));
+        assert!(THEME_JS.contains("window.localStorage.setItem(STORAGE_KEY, theme);"));
+        assert!(
+            THEME_JS.contains(r#"btn.setAttribute("aria-pressed", light ? "true" : "false");"#)
+        );
+        assert!(THEME_JS.contains(r#"light ? "Dark mode" : "Light mode""#));
+        assert_eq!(THEME_JS.matches("try {").count(), 2);
+        assert_eq!(THEME_JS.matches("catch (err)").count(), 2);
+        assert!(!THEME_JS.contains("innerHTML"));
+        assert!(!THEME_JS.contains("eval("));
+    }
+
+    /// Light theme overrides exist for the palette, status colors and the
+    /// Mujina wordmark brand reds; the wordmark is inline and uses currentColor.
+    #[test]
+    fn light_theme_css_overrides_and_wordmark_colors() {
+        let light = STYLE_CSS
+            .split(r#":root[data-theme="light"] {"#)
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("light theme block");
+        for decl in [
+            "--bg: #f6f8fa;",
+            "--panel: #ffffff;",
+            "--text: #1f2328;",
+            "--muted: #59636e;",
+            "--border: #d0d7de;",
+            "--status-green: #1a7f37;",
+            "--status-red: #cf222e;",
+            "--brand: #8e332b;",
+            "color-scheme: light;",
+        ] {
+            assert!(light.contains(decl), "missing {decl}");
+        }
+        assert!(STYLE_CSS.contains("--brand: #d05555;"));
+        assert!(STYLE_CSS.contains("fill: var(--brand);"));
+        assert!(!STYLE_CSS.contains("prefers-color-scheme"));
+        // Inline wordmark: no fill attribute, so CSS controls its color.
+        assert!(INDEX_HTML.contains(r#"class="brand-wordmark""#));
+        assert!(!INDEX_HTML.contains("#d05555"));
+        // Dark-only hardcoded status colors now go through variables.
+        for old in [
+            "color: #56d364;",
+            "color: #79c0ff;",
+            "color: #ff7b72;",
+            "color: #e3b341;",
+        ] {
+            assert!(!STYLE_CSS.contains(old), "hardcoded {old}");
+        }
     }
 }

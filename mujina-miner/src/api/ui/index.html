@@ -6,6 +6,8 @@
   <title>Mujina S9 — Miner Status</title>
   <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=4">
   <link rel="alternate icon" href="/favicon.ico?v=4">
+  <!-- Applies the saved theme before the stylesheet paints (dark by default). -->
+  <script src="/ui/theme.js"></script>
   <link rel="stylesheet" href="/ui/style.css">
 </head>
 <body>
@@ -13,7 +15,10 @@
     <header class="topbar">
       <!-- Top left: official Mujina wordmark, opens mujina.org in a new tab. -->
       <a class="brand-logo" href="https://mujina.org/" target="_blank" rel="noopener noreferrer" aria-label="Mujina website (opens in a new tab)">
-        <img src="/ui/mujina-logo.svg" alt="Mujina" width="165" height="32">
+        <!-- Inline official Mujina wordmark; fill follows the theme via currentColor. -->
+        <svg class="brand-wordmark" viewBox="26 -814 5101 989" role="img" aria-label="Mujina" width="165" height="32" focusable="false">
+          <path d="M363 0H36L291 -600H1514L1259 0H932L1119 -440H997L810 0H485L672 -440H550Z M1913 -600 1726 -160H1935L2122 -600H2449L2194 0H1331L1586 -600Z M2934 -804 2875 -664H2548L2607 -804ZM2196 165 2521 -600H2848L2593 0Z M2920 -600H3247L2992 0H2665ZM3333 -804 3274 -664H2947L3006 -804Z M3578 -440 3391 0H3064L3319 -600H4036L4142 -507L3927 0H3600L3787 -440Z M4326 0 4415 -210H4624L4535 0H4862L5117 -600H4254L3999 0ZM4513 -440H4722L4692 -369H4483Z"/>
+        </svg>
       </a>
       <!-- Top center: live Current State. -->
       <div class="brand current-state" aria-live="polite">
@@ -277,6 +282,12 @@
       <a class="footer-repo" href="https://github.com/RealBusinessCat/mujina" target="_blank" rel="noopener noreferrer">github.com/RealBusinessCat/mujina</a>
       <span class="sep footer-repo-sep">|</span>
       <a class="footer-foundation" href="https://256foundation.org/" target="_blank" rel="noopener noreferrer">256 Foundation</a>
+      <!-- Light / Dark mode toggle; theme.js updates its label and state. -->
+      <button id="theme-toggle" type="button" class="theme-toggle" aria-pressed="false" aria-label="Switch to light mode">
+        <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
+        <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+        <span id="theme-toggle-label">Light mode</span>
+      </button>
     </footer>
   </div>
   <script src="/ui/app.js"></script>

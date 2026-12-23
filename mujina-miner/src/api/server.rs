@@ -215,6 +215,7 @@ pub(crate) fn build_router_with_state(state: SharedState) -> Router {
         .route("/", routing::get(ui::get_index))
         .route("/ui/style.css", routing::get(ui::get_style))
         .route("/ui/app.js", routing::get(ui::get_script))
+        .route("/ui/theme.js", routing::get(ui::get_theme_script))
         .route("/ui/mujina-logo.svg", routing::get(ui::get_logo))
         .route("/favicon.png", routing::get(ui::get_favicon_png))
         .route("/favicon.svg", routing::get(ui::get_favicon_ico))
