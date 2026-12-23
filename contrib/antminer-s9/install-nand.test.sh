@@ -145,7 +145,7 @@ EOF
 	printf 'NEW_KERNEL_FIT_PAYLOAD_v2' > "$envdir/boot/nand/fit.itb"
 	printf 'NEW_ROOTFS_UBI_PAYLOAD_v2' > "$envdir/boot/nand/rootfs.ubi"
 	(
-		cd "$envdir/boot/nand"
+		cd "$envdir/boot/nand" || exit 1
 		sha256sum boot.bin u-boot.img system.bit.gz fit.itb rootfs.ubi > SHA256SUMS
 	)
 
