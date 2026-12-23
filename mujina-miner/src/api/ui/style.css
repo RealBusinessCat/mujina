@@ -1002,15 +1002,19 @@ tbody tr:last-child td {
 /* Pool & Shares read-only view: one horizontal row per pool, with the
    connection status badge on the left. Both rows share the same columns,
    so the fallback row lines up directly under the primary row. */
+/* Every column is at least its minimum and at most its content's width
+   ("auto"); spare width is shared evenly between the columns instead of
+   all going to one of them. The fallback row uses the same columns
+   (subgrid), so it stays lined up with the primary. */
 .pool-rows {
   display: grid;
   grid-template-columns:
-    minmax(6.5rem, max-content)
-    minmax(6rem, max-content)
-    minmax(17rem, max-content)
-    minmax(6rem, 1fr)
-    minmax(4.5rem, max-content)
-    minmax(9rem, max-content);
+    minmax(6.5rem, auto)
+    minmax(6rem, auto)
+    minmax(17rem, auto)
+    minmax(8rem, auto)
+    minmax(4.5rem, auto)
+    minmax(9rem, auto);
   gap: 12px 20px;
   align-items: start;
 }

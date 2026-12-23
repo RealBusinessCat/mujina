@@ -557,6 +557,31 @@ mod tests {
         assert!(!APP_JS.contains("hashrate_ths).toFixed"));
     }
 
+    /// Pool & Shares columns share spare width evenly (every track is
+    /// minmax(min, auto)); no single column takes it all.
+    #[test]
+    fn pool_columns_share_spare_width_evenly() {
+        let rule = STYLE_CSS
+            .split(
+                ".pool-rows {
+  display: grid;
+  grid-template-columns:",
+            )
+            .nth(1)
+            .and_then(|r| r.split(';').next())
+            .expect("pool-rows columns");
+        let tracks: Vec<&str> = rule
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        assert_eq!(tracks.len(), 6, "{rule}");
+        for t in tracks {
+            assert!(t.starts_with("minmax(") && t.ends_with(", auto)"), "{t}");
+            assert!(!t.contains("fr"), "{t}");
+        }
+    }
+
     /// A fallback pool saved in the env file but not loaded by the running
     /// miner is still shown ("Not loaded", "Applies after reboot"); a saved
     /// one that differs or was cleared gets a note while the loaded one
