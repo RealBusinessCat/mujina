@@ -792,10 +792,17 @@ nonces for one-minute windows:
 A window fails on a burst of nonces below the chip ticket target (more
 than 50 a minute on a chain; healthy runs log a handful in hours), when
 the chain is below 85 % of its expected hashrate (beyond three sigma of
-counting noise), or when chips that were fine at the configured settings
-give under 40 % of their expected nonces. A slow chain can show any one
-of these without the others. Below-target nonces never count toward the
-measured hashrate.
+counting noise), or when at least 3 chips (about 5 % of a board) that
+were fine at the configured settings give under 40 % of their expected
+nonces in the same window. One or two weak chips do not fail a window:
+a marginal chip at about 55 % of normal dips under 40 % in roughly 8 %
+of windows by counting noise alone. Such chips are logged once each, with
+the chip number and voltage, and the walk goes on; the restart reason
+names the chips ("3 chips (12, 40, 60) went silent or far below
+expected"). The chips weak at the first clean check at the configured
+settings are logged too, one line per board with each chip's share of
+its expected nonces. A slow chain can show any one of these without the
+others. Below-target nonces never count toward the measured hashrate.
 
 Each hashboard is judged on its own; the others keep hashing, and fans
 and thermal protection stay on. When a board fails, that board alone is
@@ -817,11 +824,14 @@ board off in software has not been shown to equal a wall power cut. A
 board that is not hashing within 120 s of its supply coming back on
 counts as a failed restart. A stop or reboot during the off time ends
 the restart at once and leaves the supply off. A board that is not clean at the
-configured settings is restarted before it walks down. After a failed
-walk and a restart, it walks to 8.00 V instead, when 8.00 V lies between
-the saved and the configured voltage. After the second restart it stays
-at the configured settings, and a board still slow after it is left at
-its best working clock. Once a board holds the saved settings (or
+configured settings is restarted before it walks down. After the first
+restart it walks to the saved voltage again. After a second failure it
+gets the second (slow) restart, ramps its clock back up, and then walks
+to 8.00 V instead, when 8.00 V lies between the saved and the configured
+voltage. If 8.00 V fails too, or there is no fallback to try, it stays
+at the configured settings; there is no third restart. A board still
+slow after the clock ramp is left at its best working clock. Clocks are
+never raised at a lower voltage or above the saved clocks. Once a board holds the saved settings (or
 8.00 V), it is watched in 300 s windows. A sustained shortfall below
 90 % of the expected rate, or a burst of below-target nonces, counts as a
 failure. Time without work, a pool reconnect or a board that is off
