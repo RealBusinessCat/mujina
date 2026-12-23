@@ -1134,7 +1134,14 @@ The page at `/` refreshes every 5 s and shows:
 - **Chip Health Matrix:** one tile per chip, colored clean, trimmed,
   lagging or error. Duplicates count from the moment the autotuner
   locked, so duplicates provoked by the tuning sweep do not mark a
-  healthy chip.
+  healthy chip. A chip is lagging when, over about the last 10 minutes
+  of hashing, it returned under half the share of its expected nonces
+  that its board did (its clock, the ticket difficulty and time without
+  work are allowed for). A chip is judged only once it should have
+  returned 40 nonces in that span, and the span starts again when a
+  board restarts, so a chip that stops turns lagging within minutes and
+  one that recovers turns green again. The tile's tooltip shows the
+  recent share.
 - **Footer:** links to the data feeds, the Swagger UI and the source
   repository, and a light / dark theme toggle. Dark is the default; the
   choice is stored in the browser.

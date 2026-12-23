@@ -260,6 +260,11 @@ pub struct ChipFeed {
     /// `valid_nonces` (see the API's chip telemetry).
     #[serde(default)]
     pub expected_nonces: u64,
+    /// Share of its expected nonces this chip returned over about the last
+    /// 10 minutes of hashing (see [`super::chip_recent`]); `None` until
+    /// enough nonces are expected.
+    #[serde(default)]
+    pub recent_share: Option<f64>,
     /// "error", "lagging", "trimmed" or "clean", for the chip matrix
     /// colors.
     pub health: String,
@@ -970,23 +975,35 @@ pub(super) fn build_chain_feeds(
                 Some(0.0)
             };
 
-            let avg_nonces = if !chain.chips.is_empty() {
-                valid_nonces as f64 / chain.chips.len() as f64
-            } else {
-                0.0
-            };
+            // "Lagging" is judged on recent work: each chip's share of its
+            // own expected nonces against its board's, over about the last
+            // 10 minutes, starting fresh when the board is off or restarts.
+            let restarting = !chain.running
+                || auto_chain.and_then(|c| c.resume_state.as_deref()) == Some("restarting");
+            let counters: Vec<(u64, u64)> = chain
+                .chips
+                .iter()
+                .map(|c| (c.valid_nonces, c.expected_nonces))
+                .collect();
+            let recent = super::chip_recent::global_observe(
+                std::time::Instant::now(),
+                chain.chain,
+                restarting,
+                &counters,
+            );
 
             let chips: Vec<ChipFeed> = chain
                 .chips
                 .iter()
-                .map(|c| {
+                .enumerate()
+                .map(|(i, c)| {
                     let health = classify_chip_health(
                         c.freq_mhz,
                         chain.freq_mhz,
                         c.valid_nonces,
                         c.recent_duplicates,
                         c.hw_errors,
-                        avg_nonces,
+                        recent.lagging(i),
                     );
                     ChipFeed {
                         chip: c.chip,
@@ -997,6 +1014,7 @@ pub(super) fn build_chain_feeds(
                         hw_errors: c.hw_errors,
                         below_target: c.below_target,
                         expected_nonces: c.expected_nonces,
+                        recent_share: recent.chips.get(i).copied().flatten().map(round3),
                         health: health.to_string(),
                     }
                 })
@@ -1096,21 +1114,22 @@ fn find_temp(board: &BoardTelemetry, name: &str) -> Option<f32> {
 
 /// Health color of one chip in the chip matrix. `duplicates` is the
 /// post-lock (recent) count, so duplicates provoked by autotune sweeps do
-/// not paint a chip that is healthy now.
+/// not paint a chip that is healthy now. `lagging` comes from the chip's
+/// recent work ([`super::chip_recent::RecentYield::lagging`]).
 fn classify_chip_health(
     freq_mhz: u32,
     base_freq_mhz: u32,
     valid_nonces: u64,
     duplicates: u64,
     hw_errors: u64,
-    chain_avg_nonces: f64,
+    lagging: bool,
 ) -> &'static str {
     if hw_errors > 0
         || duplicates > 2
         || (valid_nonces > 0 && duplicates.saturating_mul(20) > valid_nonces)
     {
         "error"
-    } else if chain_avg_nonces >= 10.0 && (valid_nonces as f64) < chain_avg_nonces * 0.5 {
+    } else if lagging {
         "lagging"
     } else if freq_mhz > 0 && base_freq_mhz > 0 && freq_mhz != base_freq_mhz {
         "trimmed"

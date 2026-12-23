@@ -511,6 +511,11 @@
           fmtCount(chip.duplicates) +
           " hw_err=" +
           fmtCount(chip.hw_errors) +
+          // Share of its expected nonces over about the last 10 minutes,
+          // which is what "lagging" is judged on.
+          (typeof chip.recent_share === "number"
+            ? " recent=" + Math.round(chip.recent_share * 100) + "%"
+            : "") +
           " (" +
           health +
           ")";

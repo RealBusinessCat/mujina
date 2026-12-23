@@ -6,6 +6,7 @@
 //! localhost only by default.
 
 pub mod autotune_reset;
+pub mod chip_recent;
 pub mod commands;
 pub mod control;
 pub mod fan_control;
