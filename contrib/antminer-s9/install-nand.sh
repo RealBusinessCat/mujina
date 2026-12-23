@@ -13,12 +13,17 @@
 #   2. Verify required mtd-utils (flash_erase, nandwrite, nanddump) and
 #      sha256sum are installed.
 #   3. Parse /proc/mtd dynamically and verify every target partition exists
-#      and is large enough for its payload.
+#      and that each payload fits its usable space (bad and BBT blocks
+#      excluded) and, for the default map, the lengths U-Boot reads.
 #   4. Verify SHA-256 checksums of every payload file against SHA256SUMS.
-#   5. Back up existing NAND partitions (plus /boot/mac-address.txt and
-#      /boot/mujina.env if present) with free-space check and SHA256SUMS.
-#   6. Erase and flash each partition (flash_erase + nandwrite -p), then
-#      read back and verify SHA-256 unless --no-verify is passed.
+#   5. Check the backup directory and its free space, then ask for YES.
+#   6. Back up every NAND partition in /proc/mtd (plus /boot/mac-address.txt
+#      and /boot/mujina.env if present) with SHA256SUMS and a restore map,
+#      stopping on any uncorrectable ECC read.
+#   7. Print how to copy the backup off and check it, then ask for ERASE.
+#   8. Erase and flash each partition (flash_erase + nandwrite -p), then
+#      read back and verify SHA-256 unless --no-verify is passed. Any
+#      erase error or uncorrectable ECC read stops the install.
 
 set -eu
 umask 022
@@ -56,7 +61,17 @@ fpga:system.bit.gz
 kernel:fit.itb
 rootfs:rootfs.ubi'
 
+# Mujina's U-Boot reads fixed lengths from NAND (mujina_fpga_nand and
+# nandboot in u-boot/antminer-s9-nand-boot.patch): 2 MiB from the fpga
+# partition and 8 MiB from the kernel partition. A longer payload would
+# flash and verify but not boot, so the default map refuses it.
+UBOOT_READ_LIMITS='fpga:2097152
+kernel:8388608'
+
 TMPDIR_WORK=""
+
+# Progress through the destructive step, for the failure message.
+FLASH_DONE=""
 
 cleanup() {
 	if [ -n "$TMPDIR_WORK" ] && [ -d "$TMPDIR_WORK" ]; then
@@ -88,14 +103,17 @@ Options:
   --boot-dir <dir>      Mounted SD BOOT partition for default backups and
                         preserving mac-address.txt / mujina.env
                         (default: /boot).
-  --backup-dir <dir>    Directory for pre-flash NAND backups
+  --backup-dir <dir>    Directory for pre-flash NAND backups; it must not
+                        exist yet, but its parent must
                         (default: <boot-dir>/nand-backup-<YYYYMMDD-HHMMSS>).
   --skip-backup         Skip pre-flash nanddump backup (not recommended).
+                        There is then no second (ERASE) confirmation.
   --no-verify           Skip post-write nanddump readback verification.
   --allow-weak-ecc      Allow flashing even if kernel reports <4-bit NAND ECC.
   --dry-run             Run all checks and print the exact flash plan
                         without writing backups or modifying NAND.
-  --yes                 Skip the interactive 'YES' confirmation prompt.
+  --yes                 Skip both confirmation prompts (YES before the
+                        backup, ERASE after it). Every check still runs.
   -h, --help            Show this help message.
 EOF
 }
@@ -441,6 +459,19 @@ build_and_verify_plan() {
 		if [ "$payload_size" -gt "$part_size" ]; then
 			die "payload '$fname' ($payload_size bytes) exceeds partition '$part_name' ($mtd_dev, $part_size bytes)"
 		fi
+		# nandwrite -p skips bad blocks and the kernel keeps the bad-block
+		# table (BBT) blocks, so only the rest can hold the payload.
+		usable=$(usable_bytes "$mtd_dev" "$part_size" "$erase_size")
+		if [ "$payload_size" -gt "$usable" ]; then
+			die "payload '$fname' ($payload_size bytes) exceeds the usable space of partition '$part_name' ($mtd_dev, $usable bytes after bad and BBT blocks)"
+		fi
+		# Restores (--map) write back stock dumps, which our U-Boot never reads.
+		if [ -z "$MAP_FILE" ]; then
+			limit=$(printf '%s\n' "$UBOOT_READ_LIMITS" | awk -F: -v p="$part_name" '$1 == p { print $2 }')
+			if [ -n "$limit" ] && [ "$payload_size" -gt "$limit" ]; then
+				die "payload '$fname' ($payload_size bytes) is longer than the $limit bytes U-Boot reads from '$part_name'; it would not boot"
+			fi
+		fi
 
 		expected_sha=$(awk -F '\t' -v f="$fname" '$1 == f { print $2; exit }' "$TMPDIR_WORK/checksums.tsv")
 		if [ -z "$expected_sha" ]; then
@@ -485,6 +516,33 @@ print_plan() {
 	printf '\n'
 }
 
+# Step 5: check the backup target before the first prompt, so a bad
+# --backup-dir stops the run before anyone types YES.
+check_backup_target() {
+	[ "$SKIP_BACKUP" -eq 0 ] || return 0
+
+	if [ -L "$BACKUP_DIR" ]; then
+		die "backup directory is a symlink: $BACKUP_DIR"
+	fi
+	if [ -e "$BACKUP_DIR" ]; then
+		die "backup directory already exists (refusing to overwrite): $BACKUP_DIR"
+	fi
+	parent_dir=$(dirname "$BACKUP_DIR")
+	check_safe_dir "backup parent directory" "$parent_dir"
+	[ -w "$parent_dir" ] || die "backup parent directory is not writable: $parent_dir"
+
+	# Every partition is backed up: sum their sizes, plus 1 MiB margin.
+	total_bytes=$(awk -F '\t' '{ t += $2 } END { printf "%d\n", t + 1048576 }' "$TMPDIR_WORK/mtd.tsv")
+	avail_kb=$(df -Pk "$parent_dir" | awk 'NR==2 { print $4 }')
+	case "$avail_kb" in
+		""|*[!0-9]*) die "could not determine free disk space on $parent_dir" ;;
+	esac
+	avail_bytes=$((avail_kb * 1024))
+	if [ "$avail_bytes" -lt "$total_bytes" ]; then
+		die "insufficient free space in $parent_dir for NAND backup (need $total_bytes bytes, have $avail_bytes bytes; pass --backup-dir on a larger volume or --skip-backup)"
+	fi
+}
+
 confirm_flash() {
 	if [ "$ASSUME_YES" -eq 1 ]; then
 		return 0
@@ -499,47 +557,46 @@ confirm_flash() {
 	fi
 }
 
-# Step 5: Pre-flash NAND backup with free-space check and SHA256SUMS manifest.
+# Step 6: back up every NAND partition (not only the ones being written,
+# so u-boot-env is kept too), with a SHA256SUMS manifest and a restore map.
+# nanddump exits 0 even when it hits uncorrectable ECC errors, so each
+# dump's messages and ECC counter are checked, and any uncorrectable read
+# stops the install before anything is erased (CWE-252, CWE-354).
 backup_nand() {
+	BACKUP_UNCORRECTABLE=0
+	BACKUP_CORRECTED=0
 	if [ "$SKIP_BACKUP" -eq 1 ]; then
 		warn "skipping pre-flash NAND backup (--skip-backup)"
 		return 0
 	fi
 
-	# Calculate total bytes needed (sum of target partition sizes + 1 MiB margin).
-	total_bytes=1048576
-	while IFS="$(printf '\t')" read -r mtd_dev part_name part_size _rest; do
-		total_bytes=$((total_bytes + part_size))
-	done < "$TMPDIR_WORK/plan.tsv"
-
-	if [ -L "$BACKUP_DIR" ]; then
-		die "backup directory is a symlink: $BACKUP_DIR"
-	fi
-	if [ -e "$BACKUP_DIR" ]; then
-		die "backup directory already exists (refusing to overwrite): $BACKUP_DIR"
-	fi
-
-	parent_dir=$(dirname "$BACKUP_DIR")
-	check_safe_dir "backup parent directory" "$parent_dir"
-	[ -w "$parent_dir" ] || die "backup parent directory is not writable: $parent_dir"
-
-	avail_kb=$(df -Pk "$parent_dir" | awk 'NR==2 { print $4 }')
-	case "$avail_kb" in
-		""|*[!0-9]*) die "could not determine free disk space on $parent_dir" ;;
-	esac
-	avail_bytes=$((avail_kb * 1024))
-	if [ "$avail_bytes" -lt "$total_bytes" ]; then
-		die "insufficient free space in $parent_dir for NAND backup (need $total_bytes bytes, have $avail_bytes bytes; pass --backup-dir on a larger volume or --skip-backup)"
-	fi
-
 	mkdir -m 0755 "$BACKUP_DIR" || die "failed to create backup directory: $BACKUP_DIR"
+	restore_map="$BACKUP_DIR/RESTORE-MAP.txt"
+	{
+		printf '# Restore map: <partition>:<file> for install-nand.sh --map.\n'
+		printf '# Each file is a nanddump of the partition named above it.\n'
+		printf '# Check it against proc-mtd.txt before restoring.\n'
+	} > "$restore_map"
 
-	info "backing up target NAND partitions to $BACKUP_DIR ..."
-	while IFS="$(printf '\t')" read -r mtd_dev part_name _rest; do
-		out_bin="$BACKUP_DIR/${mtd_dev}-${part_name}.bin"
-		info "  nanddump $DEV_DIR/$mtd_dev -> $out_bin"
-		nanddump -f "$out_bin" "$DEV_DIR/$mtd_dev" || die "nanddump failed for $mtd_dev ($part_name)"
-	done < "$TMPDIR_WORK/plan.tsv"
+	info "backing up all NAND partitions to $BACKUP_DIR ..."
+	while IFS="$(printf '\t')" read -r mtd_dev part_size _erase part_name; do
+		out_name="${mtd_dev}-${part_name}.bin"
+		log="$BACKUP_DIR/nanddump-${mtd_dev}.log"
+		info "  nanddump $DEV_DIR/$mtd_dev -> $BACKUP_DIR/$out_name"
+		before=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_failures")
+		if ! nanddump -f "$BACKUP_DIR/$out_name" "$DEV_DIR/$mtd_dev" </dev/null 2>"$log"; then
+			cat "$log" >&2
+			die "nanddump failed for $mtd_dev ($part_name)"
+		fi
+		bad=$(count_uncorrectable "$mtd_dev" "$before" "$log")
+		fixed=$(grep -ci 'corrected bitflip' "$log" || true)
+		if [ "$bad" -gt 0 ]; then
+			warn "$mtd_dev ($part_name): $bad uncorrectable ECC read(s) during backup (see $log)"
+		fi
+		BACKUP_UNCORRECTABLE=$((BACKUP_UNCORRECTABLE + bad))
+		BACKUP_CORRECTED=$((BACKUP_CORRECTED + fixed))
+		printf '# %s, %s bytes\n%s:%s\n' "$mtd_dev" "$part_size" "$part_name" "$out_name" >> "$restore_map"
+	done < "$TMPDIR_WORK/mtd.tsv"
 
 	cp "$PROC_MTD" "$BACKUP_DIR/proc-mtd.txt"
 
@@ -558,12 +615,64 @@ backup_nand() {
 	(
 		cd "$BACKUP_DIR"
 		: > SHA256SUMS
-		for f in *.bin proc-mtd.txt mac-address.txt mujina.env; do
+		for f in *.bin *.log RESTORE-MAP.txt proc-mtd.txt mac-address.txt mujina.env; do
 			[ -f "$f" ] || continue
 			sha256sum "$f" >> SHA256SUMS
 		done
 	)
 	info "backup complete; manifest written to $BACKUP_DIR/SHA256SUMS"
+
+	if [ "$BACKUP_UNCORRECTABLE" -gt 0 ]; then
+		die "the backup hit $BACKUP_UNCORRECTABLE uncorrectable ECC read(s), so parts of it are damaged. NAND has not been changed. The backup and its nanddump logs are in $BACKUP_DIR. Check the kernel NAND ECC setting first; to install without a trustworthy backup, re-run with --skip-backup."
+	fi
+}
+
+# Step 7: after the backup, show how to copy it off and check it, and ask
+# again before the first erase. --yes skips the question, not the message;
+# with --skip-backup there is nothing to copy, so this step is skipped.
+confirm_erase() {
+	[ "$SKIP_BACKUP" -eq 0 ] || return 0
+	backup_name=$(basename "$BACKUP_DIR")
+	printf '\nBackup finished: %s\n' "$BACKUP_DIR"
+	printf 'ECC during backup: %s uncorrectable, %s corrected bitflip(s) (nanddump-*.log).\n' \
+		"$BACKUP_UNCORRECTABLE" "$BACKUP_CORRECTED"
+	printf 'Copy it to your computer and check it before NAND is erased, for example:\n'
+	printf '  scp -r root@<miner>:%s ./%s\n' "$BACKUP_DIR" "$backup_name"
+	printf '  cd %s && sha256sum -c SHA256SUMS\n' "$backup_name"
+	printf 'RESTORE-MAP.txt in the backup lists which file belongs to which partition.\n\n'
+	if [ "$ASSUME_YES" -eq 1 ]; then
+		return 0
+	fi
+	printf 'Type ERASE to erase NAND and install, or anything else to stop (the backup is kept): '
+	if ! IFS= read -r answer; then
+		die "aborted before erasing (no answer); NAND has not been changed"
+	fi
+	if [ "$answer" != "ERASE" ]; then
+		die "aborted by user before erasing; NAND has not been changed"
+	fi
+}
+
+# Usable bytes in a partition: its eraseblocks minus the bad and BBT blocks
+# the kernel reports (each counts as 0 when sysfs does not report it).
+usable_bytes() {
+	bad=$(read_sysfs_uint "$SYSFS_MTD_DIR/$1/bad_blocks")
+	bbt=$(read_sysfs_uint "$SYSFS_MTD_DIR/$1/bbt_blocks")
+	blocks=$(($2 / $3 - ${bad:-0} - ${bbt:-0}))
+	[ "$blocks" -gt 0 ] || blocks=0
+	printf '%s\n' $((blocks * $3))
+}
+
+# Uncorrectable ECC reads during one nanddump ($3 is its stderr log): the
+# rise in the kernel's ecc_failures counter since $2, or the number of
+# "uncorrectable" lines nanddump printed, whichever is larger. The counter
+# is missing on some kernels; the messages are not.
+count_uncorrectable() {
+	after=$(read_sysfs_uint "$SYSFS_MTD_DIR/$1/ecc_failures")
+	lines=$(grep -ci 'uncorrectable' "$3" || true)
+	if [ -n "$2" ] && [ -n "$after" ] && [ $((after - $2)) -gt "$lines" ]; then
+		lines=$((after - $2))
+	fi
+	printf '%s\n' "$lines"
 }
 
 # Read an integer sysfs attribute, printing empty string if unavailable.
@@ -597,50 +706,72 @@ check_nand_ecc() {
 			ecc_logged=1
 		fi
 	done < "$TMPDIR_WORK/plan.tsv"
+	if [ "$ecc_logged" -eq 0 ]; then
+		warn "the kernel does not report NAND ECC strength in $SYSFS_MTD_DIR; cannot confirm 4-bit ECC"
+	fi
 }
 
-# Step 6: Erase, flash, and optionally verify each partition.
+# Stop after NAND has been changed: say what was done, what was not, and
+# how to recover. Nothing after this prints success.
+fail_flash() {
+	printf '%s: error: %s\n' "$PROG" "$*" >&2
+	printf '%s: NAND IS NOT SAFE TO BOOT. Installed and verified:%s; failed on: %s; later partitions were not written.\n' \
+		"$PROG" "${FLASH_DONE:- none}" "$mtd_dev ($part_name)" >&2
+	printf '%s: Keep JP4 in the SD position and the microSD card in, and do not boot from NAND.\n' "$PROG" >&2
+	printf '%s: Run the installer again, or restore your backup with its RESTORE-MAP.txt (see the guide).\n' "$PROG" >&2
+	if [ "$SKIP_BACKUP" -eq 0 ]; then
+		printf '%s: Your backup is in %s.\n' "$PROG" "$BACKUP_DIR" >&2
+	fi
+	printf '%s: If erase or ECC errors repeat, the NAND may be failing; keep booting from microSD.\n' "$PROG" >&2
+	exit 1
+}
+
+# Step 8: Erase, flash, and optionally verify each partition.
 flash_nand() {
 	while IFS="$(printf '\t')" read -r mtd_dev part_name part_size erase_size fname payload_path payload_size expected_sha; do
 		dev_path="$DEV_DIR/$mtd_dev"
+		# Always pass an explicit block count: it keeps the kernel's BBT
+		# blocks at the end of the chip, and avoids flash_erase's
+		# whole-chip path, which fails with I/O errors when BBT blocks exist.
 		bbt_blocks=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/bbt_blocks")
-		erase_count=0
-		if [ -n "$bbt_blocks" ] && [ "$bbt_blocks" -gt 0 ] && [ "$erase_size" -gt 0 ]; then
-			total_blocks=$((part_size / erase_size))
-			usable_blocks=$((total_blocks - bbt_blocks))
-			[ "$usable_blocks" -gt 0 ] || die "no usable eraseblocks left on $dev_path ($part_name) after reserving $bbt_blocks BBT blocks"
-			usable_bytes=$((usable_blocks * erase_size))
-			if [ "$payload_size" -gt "$usable_bytes" ]; then
-				die "payload $fname ($payload_size bytes) exceeds usable size of $dev_path ($usable_bytes bytes after $bbt_blocks BBT blocks)"
-			fi
-			erase_count=$usable_blocks
-			info "erasing $dev_path ($part_name): $erase_count blocks (preserving $bbt_blocks BBT tail blocks) ..."
-		else
-			info "erasing $dev_path ($part_name) ..."
+		erase_count=$((part_size / erase_size - ${bbt_blocks:-0}))
+		[ "$erase_count" -gt 0 ] || fail_flash "no usable eraseblocks on $dev_path ($part_name)"
+		info "erasing $dev_path ($part_name): $erase_count blocks (keeping ${bbt_blocks:-0} BBT blocks) ..."
+		# flash_erase reports a failed block on stderr and carries on, still
+		# exiting 0, so any "error" line counts as a failure. Skipped bad
+		# blocks are not errors.
+		erase_log="$TMPDIR_WORK/erase-${mtd_dev}.log"
+		if ! flash_erase -q "$dev_path" 0 "$erase_count" </dev/null 2>"$erase_log" \
+			|| grep -qi 'error' "$erase_log"; then
+			cat "$erase_log" >&2
+			fail_flash "flash_erase failed on $dev_path ($part_name)"
 		fi
-		flash_erase -q "$dev_path" 0 "$erase_count" || die "flash_erase failed on $dev_path ($part_name)"
 
 		info "writing $fname ($payload_size bytes) -> $dev_path ($part_name) ..."
-		nandwrite -p -q "$dev_path" "$payload_path" || die "nandwrite failed on $dev_path ($part_name)"
+		nandwrite -p -q "$dev_path" "$payload_path" </dev/null || fail_flash "nandwrite failed on $dev_path ($part_name)"
 
 		if [ "$NO_VERIFY" -eq 0 ]; then
 			info "verifying readback of $dev_path ($part_name) ..."
-			ecc_fail_before=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_failures")
 			verify_bin="$TMPDIR_WORK/verify-${mtd_dev}.bin"
-			nanddump -l "$payload_size" -f "$verify_bin" "$dev_path" \
-				|| die "nanddump readback failed on $dev_path ($part_name)"
-			ecc_fail_after=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_failures")
-			if [ -n "$ecc_fail_before" ] && [ -n "$ecc_fail_after" ] && [ "$ecc_fail_after" -gt "$ecc_fail_before" ]; then
+			verify_log="$TMPDIR_WORK/verify-${mtd_dev}.log"
+			ecc_fail_before=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_failures")
+			if ! nanddump -l "$payload_size" -f "$verify_bin" "$dev_path" </dev/null 2>"$verify_log"; then
+				cat "$verify_log" >&2
+				fail_flash "nanddump readback failed on $dev_path ($part_name)"
+			fi
+			bad=$(count_uncorrectable "$mtd_dev" "$ecc_fail_before" "$verify_log")
+			if [ "$bad" -gt 0 ]; then
 				rm -f "$verify_bin"
-				die "POST-WRITE ECC FAILURE on $dev_path ($part_name): ecc_failures increased from $ecc_fail_before to $ecc_fail_after"
+				fail_flash "POST-WRITE ECC FAILURE on $dev_path ($part_name): $bad uncorrectable ECC read(s), even if the hash would match"
 			fi
 			actual_sha=$(head -c "$payload_size" "$verify_bin" | sha256sum | awk '{print tolower($1)}')
 			rm -f "$verify_bin"
 			if [ "$actual_sha" != "$expected_sha" ]; then
-				die "POST-WRITE VERIFICATION FAILED on $dev_path ($part_name): expected $expected_sha, got $actual_sha (backup is in $BACKUP_DIR)"
+				fail_flash "POST-WRITE VERIFICATION FAILED on $dev_path ($part_name): expected $expected_sha, got $actual_sha"
 			fi
 			info "  verified $dev_path ($part_name): OK"
 		fi
+		FLASH_DONE="$FLASH_DONE $mtd_dev"
 	done < "$TMPDIR_WORK/plan.tsv"
 }
 
@@ -652,6 +783,7 @@ main() {
 	parse_proc_mtd
 	build_and_verify_plan
 	check_nand_ecc
+	check_backup_target
 	print_plan
 
 	if [ "$DRY_RUN" -eq 1 ]; then
@@ -661,6 +793,7 @@ main() {
 
 	confirm_flash
 	backup_nand
+	confirm_erase
 	flash_nand
 	sync
 

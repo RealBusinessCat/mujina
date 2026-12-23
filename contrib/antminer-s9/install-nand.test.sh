@@ -22,9 +22,13 @@ cat > "$T/bin/flash_erase" <<'EOF'
 set -eu
 log="${MOCK_LOG:?}"
 printf 'flash_erase %s\n' "$*" >> "$log"
-# Expect: flash_erase [-q] <dev> 0 0
+# Expect: flash_erase [-q] <dev> 0 <count>
 if [ "$1" = "-q" ]; then shift; fi
 dev=$1
+# Like the real tool: report a failed block on stderr, carry on, exit 0.
+if [ -n "${MOCK_ERASE_ERROR:-}" ]; then
+	printf 'libmtd: error!: MEMERASE64 ioctl failed for eraseblock 0 (mtd5)\n        error 5 (I/O error)\n' >&2
+fi
 : > "$dev"
 EOF
 
@@ -60,6 +64,12 @@ while [ $# -gt 0 ]; do
 	esac
 done
 dev=$1
+# Like the real tool: report uncorrectable reads on stderr and exit 0.
+# MOCK_UNCORRECTABLE=backup hits full dumps, =readback hits -l reads.
+case "${MOCK_UNCORRECTABLE:-}:$length" in
+	backup:|readback:?*)
+		printf 'ECC: 4 uncorrectable bitflip(s) at offset 0x00000000\n' >&2 ;;
+esac
 if [ -n "${MOCK_CORRUPT_READBACK:-}" ] && [ -n "$length" ]; then
 	printf 'CORRUPTED_DATA' > "$out"
 	exit 0
@@ -92,17 +102,19 @@ EOF
 dev:    size   erasesize  name
 mtd0: 00100000 00020000 "boot"
 mtd1: 00200000 00020000 "uboot"
-mtd2: 00100000 00020000 "fpga"
-mtd3: 00800000 00020000 "kernel"
-mtd4: 01000000 00020000 "rootfs"
+mtd2: 00100000 00020000 "u-boot-env"
+mtd3: 00400000 00020000 "fpga"
+mtd4: 01000000 00020000 "kernel"
+mtd5: 01000000 00020000 "rootfs"
 EOF
 
 	# Seed original NAND contents.
 	printf 'ORIG_BOOT_BIN_DATA_000' > "$envdir/dev/mtd0"
 	printf 'ORIG_UBOOT_IMG_DATA_111' > "$envdir/dev/mtd1"
-	printf 'ORIG_FPGA_BIT_DATA_222' > "$envdir/dev/mtd2"
-	printf 'ORIG_KERNEL_FIT_DATA_333' > "$envdir/dev/mtd3"
-	printf 'ORIG_ROOTFS_UBI_DATA_444' > "$envdir/dev/mtd4"
+	printf 'ORIG_UBOOT_ENV_DATA_ENV' > "$envdir/dev/mtd2"
+	printf 'ORIG_FPGA_BIT_DATA_222' > "$envdir/dev/mtd3"
+	printf 'ORIG_KERNEL_FIT_DATA_333' > "$envdir/dev/mtd4"
+	printf 'ORIG_ROOTFS_UBI_DATA_444' > "$envdir/dev/mtd5"
 	cp "$envdir/dev"/mtd* "$envdir/orig/"
 
 	# Seed SD /boot config files.
@@ -143,27 +155,25 @@ if run_inst "$E" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then ok;
 [ -f "$E/boot/bak/SHA256SUMS" ] && ok || bad "backup SHA256SUMS missing"
 (cd "$E/boot/bak" && sha256sum -c SHA256SUMS >/dev/null 2>&1) && ok || bad "backup SHA256SUMS check failed"
 cmp -s "$E/boot/bak/mtd0-boot.bin" "$E/orig/mtd0" && ok || bad "backup mtd0 mismatch"
-cmp -s "$E/boot/bak/mtd4-rootfs.bin" "$E/orig/mtd4" && ok || bad "backup mtd4 mismatch"
+cmp -s "$E/boot/bak/mtd5-rootfs.bin" "$E/orig/mtd5" && ok || bad "backup mtd5 mismatch"
+cmp -s "$E/boot/bak/mtd2-u-boot-env.bin" "$E/orig/mtd2" && ok || bad "u-boot-env (mtd2) not backed up"
+grep -qx 'u-boot-env:mtd2-u-boot-env.bin' "$E/boot/bak/RESTORE-MAP.txt" && ok || bad "restore map missing u-boot-env"
+[ "$(grep -c '^[a-z]' "$E/boot/bak/RESTORE-MAP.txt")" -eq 6 ] && ok || bad "restore map should list 6 partitions"
+grep -q 'sha256sum -c SHA256SUMS' "$E/out" && ok || bad "copy-off and checksum commands not printed"
+grep -q 'ECC during backup: 0 uncorrectable' "$E/out" && ok || bad "backup ECC summary missing"
 cmp -s "$E/boot/bak/mac-address.txt" "$E/boot/mac-address.txt" && ok || bad "mac-address.txt not preserved"
 cmp -s "$E/boot/bak/mujina.env" "$E/boot/mujina.env" && ok || bad "mujina.env not preserved"
 cmp -s "$E/boot/bak/proc-mtd.txt" "$E/proc/mtd" && ok || bad "proc-mtd.txt not preserved"
 cmp -s "$E/dev/mtd0" "$E/boot/nand/boot.bin" && ok || bad "mtd0 not flashed"
 cmp -s "$E/dev/mtd1" "$E/boot/nand/u-boot.img" && ok || bad "mtd1 not flashed"
-cmp -s "$E/dev/mtd2" "$E/boot/nand/system.bit.gz" && ok || bad "mtd2 not flashed"
-cmp -s "$E/dev/mtd3" "$E/boot/nand/fit.itb" && ok || bad "mtd3 not flashed"
-cmp -s "$E/dev/mtd4" "$E/boot/nand/rootfs.ubi" && ok || bad "mtd4 not flashed"
+cmp -s "$E/dev/mtd2" "$E/orig/mtd2" && ok || bad "u-boot-env (mtd2) was changed"
+cmp -s "$E/dev/mtd3" "$E/boot/nand/system.bit.gz" && ok || bad "mtd3 not flashed"
+cmp -s "$E/dev/mtd4" "$E/boot/nand/fit.itb" && ok || bad "mtd4 not flashed"
+cmp -s "$E/dev/mtd5" "$E/boot/nand/rootfs.ubi" && ok || bad "mtd5 not flashed"
 [ "$(grep -c '^flash_erase ' "$E/mock.log")" -eq 5 ] && ok || bad "expected 5 flash_erase calls"
 [ "$(grep -c '^nandwrite ' "$E/mock.log")" -eq 5 ] && ok || bad "expected 5 nandwrite calls"
 
 # 2. Rollback from backup using --map + backup's own SHA256SUMS
-cat > "$E/rollback.map" <<'EOF'
-# Restore original NAND from backup
-boot:mtd0-boot.bin
-uboot:mtd1-uboot.bin
-fpga:mtd2-fpga.bin
-kernel:mtd3-kernel.bin
-rootfs:mtd4-rootfs.bin
-EOF
 if PATH="$T/bin:$PATH" \
 	MOCK_LOG="$E/mock.log" \
 	MUJINA_NAND_PROC_MTD="$E/proc/mtd" \
@@ -171,8 +181,8 @@ if PATH="$T/bin:$PATH" \
 	MUJINA_NAND_PROC_MOUNTS="$E/proc/mounts" \
 	MUJINA_NAND_DT_COMPAT="$E/proc/compatible" \
 	MUJINA_NAND_DEV_DIR="$E/dev" \
-	sh "$INST" --payload-dir "$E/boot/bak" --map "$E/rollback.map" --skip-backup --yes >"$E/rb.out" 2>"$E/rb.err"; then ok; else bad "rollback failed: $(cat "$E/rb.err")"; fi
-cmp -s "$E/dev/mtd0" "$E/orig/mtd0" && cmp -s "$E/dev/mtd4" "$E/orig/mtd4" && ok || bad "rollback content mismatch"
+	sh "$INST" --payload-dir "$E/boot/bak" --map "$E/boot/bak/RESTORE-MAP.txt" --skip-backup --yes >"$E/rb.out" 2>"$E/rb.err"; then ok; else bad "rollback failed: $(cat "$E/rb.err")"; fi
+cmp -s "$E/dev/mtd0" "$E/orig/mtd0" && cmp -s "$E/dev/mtd5" "$E/orig/mtd5" && ok || bad "rollback content mismatch"
 
 # 3. --dry-run: zero destructive writes, no backup dir created
 E=$(setup_env dryrun)
@@ -291,7 +301,15 @@ if printf 'no\n' | run_inst "$E" --backup-dir "$E/boot/bak" >"$E/out" 2>"$E/err"
 fi
 
 E=$(setup_env confirm_yes)
-if printf 'YES\n' | run_inst "$E" --backup-dir "$E/boot/bak" >"$E/out" 2>"$E/err"; then ok; else bad "confirm 'YES' failed: $(cat "$E/err")"; fi
+if printf 'YES\nERASE\n' | run_inst "$E" --backup-dir "$E/boot/bak" >"$E/out" 2>"$E/err"; then ok; else bad "confirm 'YES' + 'ERASE' failed: $(cat "$E/err")"; fi
+
+# 11b. Second confirmation: anything but ERASE after the backup stops
+# before the first erase and keeps the backup.
+E=$(setup_env confirm_erase_no)
+if printf 'YES\nno\n' | run_inst "$E" --backup-dir "$E/boot/bak" >"$E/out" 2>"$E/err"; then bad "second confirm 'no' accepted"; else
+	grep -q 'before erasing' "$E/err" && ! grep -q '^flash_erase ' "$E/mock.log" && [ -f "$E/boot/bak/SHA256SUMS" ] \
+		&& ok || bad "second confirm no wrong result: $(cat "$E/err")"
+fi
 
 # 12. Post-write readback verification failure aborts and points to backup
 E=$(setup_env badverify)
@@ -370,19 +388,20 @@ fi
 
 # 17. 4-bit on-die ECC passes and BBT tail blocks are preserved on rootfs (mtd4)
 E=$(setup_env bbt)
-for m in mtd0 mtd1 mtd2 mtd3 mtd4; do
+for m in mtd0 mtd1 mtd2 mtd3 mtd4 mtd5; do
 	mkdir -p "$E/sys/$m"
 	printf '4\n' > "$E/sys/$m/ecc_strength"
 	printf '512\n' > "$E/sys/$m/ecc_step_size"
 	printf '0\n' > "$E/sys/$m/ecc_failures"
 	printf '0\n' > "$E/sys/$m/bbt_blocks"
 done
-printf '4\n' > "$E/sys/mtd4/bbt_blocks"
+printf '4\n' > "$E/sys/mtd5/bbt_blocks"
 if MUJINA_NAND_SYSFS_MTD="$E/sys" run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
 	grep -q 'NAND ECC verified: 4-bit / 512 B' "$E/out" && ok || bad "missing ECC verified log"
-	# mtd4 in mock proc/mtd is 0x01000000 / 0x00020000 = 128 blocks; minus 4 BBT = 124
-	grep -q "flash_erase -q $E/dev/mtd4 0 124$" "$E/mock.log" && ok || bad "mtd4 BBT tail not preserved: $(cat "$E/mock.log")"
-	grep -q "flash_erase -q $E/dev/mtd0 0 0$" "$E/mock.log" && ok || bad "mtd0 should erase 0 0"
+	# mtd5 in mock proc/mtd is 0x01000000 / 0x00020000 = 128 blocks; minus 4 BBT = 124
+	grep -q "flash_erase -q $E/dev/mtd5 0 124$" "$E/mock.log" && ok || bad "mtd5 BBT tail not preserved: $(cat "$E/mock.log")"
+	# mtd0 is 1 MiB = 8 blocks: an explicit count, never the whole-chip "0 0".
+	grep -q "flash_erase -q $E/dev/mtd0 0 8$" "$E/mock.log" && ok || bad "mtd0 should erase 0 8"
 else
 	bad "4-bit ECC + BBT run failed: $(cat "$E/err")"
 fi
@@ -413,6 +432,62 @@ if PATH="$E/eccbin:$T/bin:$PATH" \
 	bad "post-write ECC failure delta accepted"
 else
 	grep -q 'POST-WRITE ECC FAILURE' "$E/err" && ok || bad "eccfail wrong err: $(cat "$E/err")"
+fi
+
+# 19. Uncorrectable ECC while taking the backup stops before any erase
+E=$(setup_env eccbackup)
+if MOCK_UNCORRECTABLE=backup run_inst "$E" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then
+	bad "uncorrectable ECC during backup accepted"
+else
+	grep -q 'uncorrectable ECC read' "$E/err" && grep -q 'NAND has not been changed' "$E/err" \
+		&& ! grep -q '^flash_erase ' "$E/mock.log" && [ -s "$E/boot/bak/nanddump-mtd0.log" ] \
+		&& ok || bad "eccbackup wrong result: $(cat "$E/err")"
+fi
+
+# 20. Uncorrectable ECC on readback is caught from nanddump's messages when
+# the kernel has no ecc_failures counter, even though the hash matches
+E=$(setup_env eccreadback)
+if MOCK_UNCORRECTABLE=readback run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+	bad "uncorrectable ECC on readback accepted"
+else
+	grep -q 'POST-WRITE ECC FAILURE' "$E/err" && grep -q 'NAND IS NOT SAFE TO BOOT' "$E/err" \
+		&& ! grep -q 'verified OK\|installation complete' "$E/out" \
+		&& ok || bad "eccreadback wrong result: $(cat "$E/err")"
+fi
+
+# 21. flash_erase error lines stop the install even though it exits 0
+E=$(setup_env eraseerr)
+if MOCK_ERASE_ERROR=1 run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+	bad "flash_erase error accepted"
+else
+	grep -q 'flash_erase failed' "$E/err" && grep -q 'NAND IS NOT SAFE TO BOOT' "$E/err" \
+		&& ! grep -q '^nandwrite ' "$E/mock.log" && ! grep -q 'installation complete' "$E/out" \
+		&& ok || bad "eraseerr wrong result: $(cat "$E/err")"
+fi
+
+# 22. A --backup-dir whose parent is missing stops before the first prompt
+E=$(setup_env noparent)
+if printf '' | run_inst "$E" --backup-dir "$E/missing/bak" >"$E/out" 2>"$E/err"; then bad "missing backup parent accepted"; else
+	grep -q 'backup parent directory is not a directory' "$E/err" && ! grep -q 'Type YES' "$E/out" \
+		&& [ ! -s "$E/mock.log" ] && ok || bad "noparent wrong result: $(cat "$E/err")"
+fi
+
+# 23. Payload longer than U-Boot reads from fpga (2 MiB) is refused
+E=$(setup_env ubootlimit)
+head -c 2097153 /dev/zero > "$E/boot/nand/system.bit.gz"
+(cd "$E/boot/nand" && sha256sum boot.bin u-boot.img system.bit.gz fit.itb rootfs.ubi > SHA256SUMS)
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then bad "over-long fpga payload accepted"; else
+	grep -q 'U-Boot reads' "$E/err" && ok || bad "ubootlimit wrong err: $(cat "$E/err")"
+fi
+
+# 24. Bad blocks reduce the usable space and are checked before any erase
+E=$(setup_env badblocks)
+mkdir -p "$E/sys/mtd0"
+printf '8\n' > "$E/sys/mtd0/bad_blocks"
+if MUJINA_NAND_SYSFS_MTD="$E/sys" run_inst "$E" --skip-backup --allow-weak-ecc --yes >"$E/out" 2>"$E/err"; then
+	bad "payload larger than usable space accepted"
+else
+	grep -q 'usable space' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "badblocks wrong err: $(cat "$E/err")"
 fi
 
 printf '%d passed, %d failed\n' "$pass" "$fail"

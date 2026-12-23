@@ -307,8 +307,8 @@ so the miner boots Mujina without a microSD card inserted.
 > it has been run once on one live S9i, with a separately taken backup
 > and `--skip-backup`; the partitions verified and the unit booted from
 > NAND. Its built-in backup, rollback and restore have only been tested
-> with mocks. It backs up only the partitions it is about to write, not
-> the whole NAND chip (for example, not the `u-boot-env` partition).
+> with mocks. It backs up every partition listed in `/proc/mtd`,
+> including `u-boot-env`.
 > A power cut, a bad payload or a bug during the write can leave NAND
 > unbootable. Booting from microSD (JP4 in the SD position) does not
 > depend on NAND and is the recovery path. Continue only if you accept
@@ -347,30 +347,42 @@ so the miner boots Mujina without a microSD card inserted.
    partition, and verifies every SHA-256 checksum without writing
    backups or touching NAND.
 
-2. Run the live install (choose a `--backup-dir` on a partition with
-   enough free space for the existing NAND dumps):
+2. Run the live install. By default the backup goes to
+   `/boot/nand-backup-<timestamp>` on the SD card, which needs about
+   260 MB free. To put it somewhere else, pass `--backup-dir <dir>`;
+   its parent directory must already exist on a mounted partition. The
+   installer checks this and the free space before it asks anything:
 
    ```sh
-   mujina-install-nand --payload-dir /boot/nand --backup-dir /mnt/backup/nand-orig
+   mujina-install-nand --payload-dir /boot/nand
    ```
 
-   Review the printed table and type `YES` to proceed (or pass
-   `--yes` for non-interactive runs). Before erasing any NAND block,
-   the script dumps the existing target partitions with `nanddump`,
-   saves `/proc/mtd`, preserves `/boot/mac-address.txt` and
-   `/boot/mujina.env` if present, and writes a `SHA256SUMS` manifest
-   into the backup directory. After each `flash_erase` +
-   `nandwrite -p`, it reads the partition back with `nanddump` and
-   verifies the SHA-256 hash.
+   Review the printed table and type `YES`. The script then dumps every
+   NAND partition with `nanddump` into the backup directory, together
+   with `/proc/mtd`, `/boot/mac-address.txt` and `/boot/mujina.env`
+   if present, each dump's `nanddump` messages, a `RESTORE-MAP.txt`
+   and a `SHA256SUMS` manifest. `nanddump` exits 0 even when it hits
+   uncorrectable ECC errors, so the installer checks its messages and
+   the kernel's ECC counter, and stops before erasing anything if any
+   read was uncorrectable.
 
-   After the install, and before you remove or re-flash the card, copy
-   the backup directory off the SD card to your computer and check it
-   there, for example:
+   It then prints the ECC summary and the commands to copy the backup
+   off and check it, and waits for you to type `ERASE`. Copy and check
+   the backup on your computer before you do:
 
    ```sh
-   scp -r root@<miner>:/boot/nand-backup-<timestamp> ./nand-backup
-   cd nand-backup && sha256sum -c SHA256SUMS
+   scp -r root@<miner>:/boot/nand-backup-<timestamp> ./nand-backup-<timestamp>
+   cd nand-backup-<timestamp> && sha256sum -c SHA256SUMS
    ```
+
+   After `ERASE`, each partition is erased, written with
+   `nandwrite -p`, read back with `nanddump` and checked against its
+   SHA-256. An erase error, an uncorrectable ECC read or a hash mismatch
+   stops the install with a message naming the partitions already
+   written. NAND is then not safe to boot: keep JP4 in the SD position
+   and run the installer again or restore the backup. `--yes` answers
+   both questions (the summary still prints). With `--skip-backup`
+   there is no backup, so there is no `ERASE` question.
 
    The backup stays on the SD card unless you chose another
    `--backup-dir`, and removing or re-flashing the card loses it.
@@ -393,28 +405,27 @@ firmware:
 1. Move jumper **JP4** to the SD position, insert the NAND-capable
    microSD card, and boot the miner.
 2. Copy the backup directory onto the miner (for example
-   `/tmp/nand-orig`) and create a partition map file listing each
-   `<mtd-name>:<dump-file>` pair from `proc-mtd.txt`, e.g.:
-
-   On the tested S9i the partitions are `mtd0` boot, `mtd1` uboot,
-   `mtd2` u-boot-env, `mtd3` fpga, `mtd4` kernel and `mtd5` rootfs, and
-   the installer names each backup file `<device>-<partition>.bin`:
+   `/tmp/nand-orig`). Its `RESTORE-MAP.txt` lists each
+   `<mtd-name>:<dump-file>` pair. On the tested S9i the partitions are
+   `mtd0` boot, `mtd1` uboot, `mtd2` u-boot-env, `mtd3` fpga,
+   `mtd4` kernel and `mtd5` rootfs, and each backup file is named
+   `<device>-<partition>.bin`:
 
    ```text
    boot:mtd0-boot.bin
    uboot:mtd1-uboot.bin
+   u-boot-env:mtd2-u-boot-env.bin
    fpga:mtd3-fpga.bin
    kernel:mtd4-kernel.bin
    rootfs:mtd5-rootfs.bin
    ```
 
-   Check the names against your backup's `proc-mtd.txt` and file list.
-   The default backup does not include `mtd2` (`u-boot-env`).
+   Check the names against the backup's `proc-mtd.txt`.
 
 3. Re-flash the original dumps using the backup's own `SHA256SUMS`:
 
    ```sh
-   mujina-install-nand --payload-dir /tmp/nand-orig --map /tmp/rollback.map --skip-backup
+   mujina-install-nand --payload-dir /tmp/nand-orig --map /tmp/nand-orig/RESTORE-MAP.txt --skip-backup
    ```
 
 4. Power off, move **JP4** back to NAND, remove the microSD card, and
