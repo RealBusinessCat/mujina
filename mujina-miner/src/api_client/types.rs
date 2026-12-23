@@ -135,6 +135,10 @@ pub struct ChainChipsTelemetry {
     pub running: bool,
     /// Chain broadcast PLL frequency in MHz.
     pub freq_mhz: u32,
+    /// The board is in its start ramp: the clock is being stepped up to
+    /// the configured one after a start or a restart.
+    #[serde(default)]
+    pub ramping: bool,
     /// Configured chain voltage in volts (0.0 when stopped).
     pub voltage_v: f32,
     /// Hashrate measured from this chain's own verified nonces over the

@@ -15,7 +15,8 @@
 //! 4. reads the temperature sensor every couple of seconds and runs the
 //!    [`ThermalGuard`]; a trip stops work, powers the board off and
 //!    latches the fans at 100 %,
-//! 5. publishes status (hashrate from verified nonces, errors, temps).
+//! 5. publishes status (hashrate from verified nonces, errors, temps),
+//! 6. ramps the clock after every bring-up (see [`RAMP_START_MHZ`]).
 //!
 //! Polling MMIO from a plain thread keeps the hot path away from the
 //! async runtime. The [`S9HashThread`] handle only forwards commands. When
@@ -64,6 +65,42 @@ const MEASURED_HASHRATE_MIN_SPAN: Duration = Duration::from_secs(30);
 /// How often the hashrate in the telemetry and thread status is refreshed
 /// between status log lines.
 const HASHRATE_UPDATE: Duration = Duration::from_secs(2);
+
+/// Every board start (program start and every restart) begins work at
+/// this clock, or at the clock it is brought up for when that is lower,
+/// then steps up by [`RAMP_STEP_MHZ`], holding each step for
+/// [`RAMP_HOLD`] of hashing: 300 to 450 MHz takes about 30 s. This is a
+/// precaution, not a proven cure: starting work at full clock is one large
+/// load step. On the test miner a board that started slow was fine after
+/// a restart that began at 300 MHz, but another slow start (after a
+/// service restart, not a cold start) was also fixed by an ordinary
+/// restart at 450 MHz.
+pub const RAMP_START_MHZ: u32 = 300;
+/// Clock step of the start ramp.
+pub const RAMP_STEP_MHZ: u32 = 50;
+/// Hashing time held at each clock of the start ramp before the next step
+/// (the board passes it in [`ChainParams::ramp_hold`]).
+pub const RAMP_HOLD: Duration = Duration::from_secs(10);
+
+/// Broadcast clock a board is brought up at when it should run at
+/// `target_hz`: the start of the ramp, or the target when that is lower.
+pub fn ramp_start_hz(target_hz: u32) -> u32 {
+    target_hz.min(RAMP_START_MHZ * 1_000_000)
+}
+
+/// A start ramp in progress.
+#[derive(Debug, Clone, Copy)]
+struct ClockRamp {
+    /// Clock asked for now and the clock to reach, in Hz (before PLL rounding).
+    now_hz: u32,
+    target_hz: u32,
+    /// When the next step is due; None while the board has no work, so
+    /// only hashing time counts toward a hold.
+    step_at: Option<Instant>,
+    /// Apply the per-chip overrides at the end (the target is the
+    /// configured clock).
+    overrides: bool,
+}
 
 /// Whether `new` is the same mining job as `current`: same template,
 /// extranonce allocation and ntime. The share target and share channel
@@ -149,7 +186,13 @@ pub struct ChainParams {
     /// Connector number (6, 7, 8).
     pub chain: u8,
     pub chips: usize,
+    /// Broadcast clock running now, in Hz.
     pub pll_hz: u32,
+    /// Configured broadcast clock (the end of every start ramp), in Hz.
+    pub configured_pll_hz: u32,
+    /// Configured per-chip clocks `(chip, Hz)`, applied once the board is
+    /// at its configured clock.
+    pub chip_overrides: Vec<(u8, u32)>,
     pub midstates: MidstateCount,
     /// Power-of-two difficulty programmed into the chips' ticket mask.
     pub chip_difficulty: u32,
@@ -158,6 +201,8 @@ pub struct ChainParams {
     pub thermal: ThermalLimits,
     pub temp_interval: Duration,
     pub status_interval: Duration,
+    /// Hashing time at each step of the start ramp ([`RAMP_HOLD`]).
+    pub ramp_hold: Duration,
 }
 
 impl ChainParams {
@@ -199,6 +244,10 @@ pub struct ChainTelemetry {
     pub chip_difficulty: u32,
     /// Per-chip counters for chips `0..63`, synced from the hash loop.
     pub chips: [ChipStats; EXPECTED_CHIPS_ON_CHAIN],
+    /// The broadcast clock in MHz while the start ramp runs (every chip
+    /// runs it then); None once the board is at the clock it was brought
+    /// up for.
+    pub ramp_mhz: Option<u32>,
 }
 
 impl Default for ChainTelemetry {
@@ -216,6 +265,7 @@ impl Default for ChainTelemetry {
             fault: None,
             chip_difficulty: 1,
             chips: [ChipStats::default(); EXPECTED_CHIPS_ON_CHAIN],
+            ramp_mhz: None,
         }
     }
 }
@@ -310,6 +360,16 @@ impl S9HashThread {
             t.running = true;
             t.chip_difficulty = params.chip_difficulty;
         }
+        // The board was brought up at the start of its ramp (see
+        // `ramp_start_hz`); the loop steps it up to the configured clock.
+        let start_hz = ramp_start_hz(params.configured_pll_hz);
+        let ramp = (start_hz < params.configured_pll_hz).then_some(ClockRamp {
+            now_hz: start_hz,
+            target_hz: params.configured_pll_hz,
+            step_at: None,
+            overrides: true,
+        });
+        telemetry.lock().ramp_mhz = ramp.map(|r| r.now_hz / 1_000_000);
         let hash_loop = HashLoop {
             registry: WorkRegistry::new(params.midstates, params.first_work_id),
             chip_target: Difficulty::from(u64::from(params.chip_difficulty)).to_target(),
@@ -328,6 +388,7 @@ impl S9HashThread {
             rate_base: None,
             counters: Counters::default(),
             last_crc_errors: 0,
+            ramp,
         };
         let join = thread::Builder::new()
             .name(format!("s9-j{}-hash", hash_loop.params.chain))
@@ -473,6 +534,8 @@ struct HashLoop<H: ChainHardware> {
     rate_base: Option<(Instant, u64)>,
     counters: Counters,
     last_crc_errors: u32,
+    /// The start ramp, while it runs.
+    ramp: Option<ClockRamp>,
 }
 
 impl<H: ChainHardware> HashLoop<H> {
@@ -494,6 +557,7 @@ impl<H: ChainHardware> HashLoop<H> {
             let mut t = self.telemetry.lock();
             t.running = false;
             t.hashing = false;
+            t.ramp_mhz = None;
         }
         match exit {
             Exit::Stop => info!(chain, "Hash loop stopped; hashboard powered off."),
@@ -562,6 +626,7 @@ impl<H: ChainHardware> HashLoop<H> {
             if let Err(e) = self.feed_work() {
                 return Exit::Fault(format!("work FIFO stopped accepting work: {e:#}"));
             }
+            self.step_ramp(now);
             self.drain_nonces();
             if now >= next_status {
                 next_status = now + self.params.status_interval;
@@ -611,6 +676,19 @@ impl<H: ChainHardware> HashLoop<H> {
 
     fn handle_tune(&mut self, tune: TuneCommand) {
         let chain = self.params.chain;
+        // The autotuner waits for the ramp to end before it changes a
+        // clock; if it does change one, it is in charge from here.
+        if matches!(
+            tune,
+            TuneCommand::SetChainFreq { .. } | TuneCommand::SetChipFreq { .. }
+        ) && self.ramp.is_some()
+        {
+            warn!(
+                chain,
+                "Start ramp ended early by a clock change from the autotuner."
+            );
+            self.end_ramp();
+        }
         match tune {
             TuneCommand::SetVoltage(voltage) => {
                 if let Err(e) = self.hw.set_voltage(voltage) {
@@ -673,8 +751,8 @@ impl<H: ChainHardware> HashLoop<H> {
 
     /// Restarts this hashboard in place: work stops, the supply stays off
     /// for `off`, the chain is brought up again at its configured voltage
-    /// and the clock `pll_hz`, and the
-    /// current job resumes. Fans and the other boards are not touched; the
+    /// at the start of a ramp to the clock `pll_hz` (never above the
+    /// configured one), and the current job resumes. Fans and the other boards are not touched; the
     /// thermal guard keeps checking this board's sensor afterwards.
     fn restart_chain(&mut self, off: Duration, pll_hz: u32) -> Result<()> {
         let chain = self.params.chain;
@@ -687,7 +765,17 @@ impl<H: ChainHardware> HashLoop<H> {
         self.registry.clear();
         self.set_active(false);
         self.telemetry.lock().hashing = false;
-        let restarted = self.hw.restart(&self.stop, off, pll_hz)?;
+        self.end_ramp();
+        let target_hz = pll_hz.min(self.params.configured_pll_hz);
+        let start_hz = ramp_start_hz(target_hz);
+        let restarted = self.hw.restart(&self.stop, off, start_hz)?;
+        self.ramp = (start_hz < target_hz).then_some(ClockRamp {
+            now_hz: start_hz,
+            target_hz,
+            step_at: None,
+            overrides: target_hz == self.params.configured_pll_hz,
+        });
+        self.telemetry.lock().ramp_mhz = self.ramp.map(|r| r.now_hz / 1_000_000);
         self.params.pll_hz = restarted.pll_hz;
         self.params.chip_difficulty = restarted.chip_difficulty;
         self.chip_target = Difficulty::from(u64::from(restarted.chip_difficulty)).to_target();
@@ -701,6 +789,101 @@ impl<H: ChainHardware> HashLoop<H> {
             self.start_task(task, true)?;
         }
         Ok(())
+    }
+
+    /// Advances the start ramp: one clock step after each
+    /// [`ChainParams::ramp_hold`] of hashing. Never blocks, so commands, the thermal guard and a stop
+    /// are handled as usual meanwhile. The FPGA work pacing follows each
+    /// step (`set_chain_freq`), and the per-chip overrides are applied
+    /// only once the board is at its configured clock.
+    fn step_ramp(&mut self, now: Instant) {
+        let Some(mut ramp) = self.ramp else {
+            return;
+        };
+        if self.generator.is_none() {
+            // No work: the hold starts again when work comes.
+            ramp.step_at = None;
+            self.ramp = Some(ramp);
+            return;
+        }
+        let Some(step_at) = ramp.step_at else {
+            ramp.step_at = Some(now + self.params.ramp_hold);
+            self.ramp = Some(ramp);
+            return;
+        };
+        if now < step_at {
+            return;
+        }
+        let chain = self.params.chain;
+        let next_hz = (ramp.now_hz + RAMP_STEP_MHZ * 1_000_000).min(ramp.target_hz);
+        match self.hw.set_chain_freq(next_hz) {
+            Ok(actual_hz) => self.params.pll_hz = actual_hz,
+            Err(e) => {
+                // Left at the clock it has; the autotuner's checks judge it.
+                error!(
+                    chain,
+                    error = format!("{e:#}"),
+                    "Start ramp clock step failed; the board stays at {} MHz.",
+                    ramp.now_hz / 1_000_000
+                );
+                self.end_ramp();
+                return;
+            }
+        }
+        ramp.now_hz = next_hz;
+        ramp.step_at = Some(now + self.params.ramp_hold);
+        self.ramp = Some(ramp);
+        self.telemetry.lock().ramp_mhz = Some(next_hz / 1_000_000);
+        if next_hz < ramp.target_hz {
+            debug!(chain, mhz = next_hz / 1_000_000, "Start ramp step.");
+            return;
+        }
+        if ramp.overrides {
+            self.apply_chip_overrides();
+        }
+        info!(
+            chain,
+            mhz = ramp.target_hz / 1_000_000,
+            "Start ramp done; the board is at its clock."
+        );
+        self.end_ramp();
+        // Measure the hashrate from here, so the low ramp clocks do not
+        // pull the first minute's figure under the expected speed.
+        self.window.clear();
+        self.rate_base = Some((now, self.counters.valid_work));
+    }
+
+    /// Ends the start ramp where it is.
+    fn end_ramp(&mut self) {
+        self.ramp = None;
+        self.telemetry.lock().ramp_mhz = None;
+    }
+
+    /// Sets the configured per-chip clocks, pacing the FPGA work for the
+    /// fastest chip.
+    fn apply_chip_overrides(&mut self) {
+        let chain = self.params.chain;
+        let overrides: Vec<(u8, u32)> = self
+            .params
+            .chip_overrides
+            .iter()
+            .copied()
+            .filter(|&(chip, _)| usize::from(chip) < self.params.chips)
+            .collect();
+        let max_hz = overrides
+            .iter()
+            .map(|&(_, hz)| hz)
+            .fold(self.params.pll_hz, u32::max);
+        for (chip, hz) in overrides {
+            if let Err(e) = self.hw.set_chip_freq(chip, hz, max_hz) {
+                warn!(
+                    chain,
+                    chip,
+                    error = format!("{e:#}"),
+                    "Per-chip clock override failed after the start ramp."
+                );
+            }
+        }
     }
 
     /// Programs a new chip ticket difficulty and verifies nonces against it.
@@ -1157,6 +1340,8 @@ mod tests {
         restarts: Arc<Mutex<Vec<(Duration, u32)>>>,
         /// Make restarts fail.
         fail_restart: bool,
+        /// Clock writes in order: (None, Hz) broadcast, (Some(chip), Hz) one chip.
+        clocks: Arc<Mutex<Vec<(Option<u8>, u32)>>>,
     }
 
     fn cool() -> Temperature {
@@ -1213,6 +1398,18 @@ mod tests {
             self.masks.lock().push(mask);
             Ok(())
         }
+        fn set_chain_freq(&mut self, pll_hz: u32) -> Result<u32> {
+            self.clocks.lock().push((None, pll_hz));
+            Ok(pll_hz)
+        }
+        fn set_chip_freq(&mut self, chip: u8, pll_hz: u32, max_chain_pll_hz: u32) -> Result<u32> {
+            assert!(
+                max_chain_pll_hz >= pll_hz,
+                "work pacing below a chip's clock"
+            );
+            self.clocks.lock().push((Some(chip), pll_hz));
+            Ok(pll_hz)
+        }
     }
 
     fn params() -> ChainParams {
@@ -1226,7 +1423,33 @@ mod tests {
             thermal: ThermalLimits::default(),
             temp_interval: Duration::from_millis(5),
             status_interval: Duration::from_millis(20),
+            // 250 MHz is below the ramp start: no ramp.
+            configured_pll_hz: 250_000_000,
+            chip_overrides: Vec::new(),
+            ramp_hold: Duration::from_millis(20),
         }
+    }
+
+    /// A 450 MHz board with chip 5 at 475 MHz, brought up at 300 MHz.
+    fn ramp_params(hold: Duration) -> ChainParams {
+        ChainParams {
+            pll_hz: 300_000_000,
+            configured_pll_hz: 450_000_000,
+            chip_overrides: vec![(5, 475_000_000)],
+            ramp_hold: hold,
+            ..params()
+        }
+    }
+
+    const MHZ: u32 = 1_000_000;
+    /// The clock writes of one full ramp from 300 to 450 MHz.
+    fn full_ramp() -> Vec<(Option<u8>, u32)> {
+        vec![
+            (None, 350 * MHZ),
+            (None, 400 * MHZ),
+            (None, 450 * MHZ),
+            (Some(5), 475 * MHZ),
+        ]
     }
 
     struct Rig {
@@ -1239,13 +1462,17 @@ mod tests {
     }
 
     fn rig(sim: Sim) -> Rig {
+        rig_with(params(), sim)
+    }
+
+    fn rig_with(params: ChainParams, sim: Sim) -> Rig {
         *sim.last_temp.lock() = Some(cool());
         let telemetry = Arc::new(Mutex::new(ChainTelemetry::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let faults = Arc::new(Mutex::new(Vec::new()));
         let f = Arc::clone(&faults);
         let (thread, join) = S9HashThread::spawn(
-            params(),
+            params,
             sim.clone(),
             Arc::clone(&telemetry),
             Arc::clone(&stop),
@@ -1307,15 +1534,151 @@ mod tests {
         .unwrap();
         // It comes back at the difficulty the restart programmed.
         wait_for("difficulty 64", || telemetry.lock().chip_difficulty == 64).await;
+        // Never above the configured clock (250 MHz here), so no ramp.
         assert_eq!(
             *rig.sim.restarts.lock(),
-            vec![(Duration::from_millis(10), 300_000_000)]
+            vec![(Duration::from_millis(10), 250_000_000)]
         );
+        assert!(rig.sim.clocks.lock().is_empty());
         assert!(!rig.sim.powered_off.load(Ordering::SeqCst));
         assert!(telemetry.lock().running);
         assert!(rig.faults.lock().is_empty());
         rig.stop.store(true, Ordering::SeqCst);
         rig.join.join().unwrap();
+    }
+
+    /// Starts work on `rig` once its sensor has been read.
+    async fn start_work(rig: &mut Rig) {
+        wait_for("first temperature", || {
+            rig.telemetry.lock().temperature.is_some()
+        })
+        .await;
+        let (task, _shares) = block_task(MASK2, 1);
+        rig.thread.update_task(task).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_board_start_ramps_its_clock_and_sets_chip_overrides_only_at_the_end() {
+        let mut rig = rig_with(
+            ramp_params(Duration::from_millis(20)),
+            Sim {
+                max_works: 1000,
+                ..Default::default()
+            },
+        );
+        assert_eq!(rig.telemetry.lock().ramp_mhz, Some(300));
+        // No work, no steps: only hashing time counts.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(rig.sim.clocks.lock().is_empty());
+        start_work(&mut rig).await;
+        let telemetry = Arc::clone(&rig.telemetry);
+        wait_for("ramp done", || telemetry.lock().ramp_mhz.is_none()).await;
+        // 50 MHz steps at the configured voltage, the override last.
+        assert_eq!(*rig.sim.clocks.lock(), full_ramp());
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_restart_comes_back_at_300_mhz_and_ramps_again() {
+        let mut rig = rig_with(
+            ramp_params(Duration::from_millis(20)),
+            Sim {
+                max_works: 1000,
+                ..Default::default()
+            },
+        );
+        start_work(&mut rig).await;
+        let telemetry = Arc::clone(&rig.telemetry);
+        wait_for("first ramp", || telemetry.lock().ramp_mhz.is_none()).await;
+        rig.sim.clocks.lock().clear();
+        rig.thread
+            .tune_handle()
+            .send(TuneCommand::Restart {
+                off: Duration::from_millis(10),
+                pll_hz: 450 * MHZ,
+            })
+            .unwrap();
+        let sim = rig.sim.clone();
+        wait_for("restart", || !sim.restarts.lock().is_empty()).await;
+        wait_for("second ramp", || sim.clocks.lock().len() == 4).await;
+        assert_eq!(
+            *rig.sim.restarts.lock(),
+            vec![(Duration::from_millis(10), 300 * MHZ)]
+        );
+        assert_eq!(*rig.sim.clocks.lock(), full_ramp());
+        assert_eq!(telemetry.lock().ramp_mhz, None);
+        // The slow restart asks for 300 MHz: no ramp, no overrides (the
+        // autotuner steps it up with checked windows).
+        rig.sim.clocks.lock().clear();
+        rig.thread
+            .tune_handle()
+            .send(TuneCommand::Restart {
+                off: Duration::from_millis(10),
+                pll_hz: 300 * MHZ,
+            })
+            .unwrap();
+        wait_for("slow restart", || sim.restarts.lock().len() == 2).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(rig.sim.clocks.lock().is_empty());
+        assert_eq!(telemetry.lock().ramp_mhz, None);
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_board_configured_at_300_mhz_or_less_has_no_ramp() {
+        let mut rig = rig(Sim {
+            max_works: 1000,
+            ..Default::default()
+        });
+        assert_eq!(rig.telemetry.lock().ramp_mhz, None);
+        start_work(&mut rig).await;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(rig.sim.clocks.lock().is_empty());
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stop_during_the_ramp_powers_the_board_off_promptly() {
+        let mut rig = rig_with(
+            ramp_params(Duration::from_secs(10)),
+            Sim {
+                max_works: 1000,
+                ..Default::default()
+            },
+        );
+        start_work(&mut rig).await;
+        assert_eq!(rig.telemetry.lock().ramp_mhz, Some(300));
+        let asked = Instant::now();
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        assert!(rig.sim.powered_off.load(Ordering::SeqCst));
+        assert!(rig.sim.clocks.lock().is_empty());
+        assert_eq!(rig.telemetry.lock().ramp_mhz, None);
+    }
+
+    #[tokio::test]
+    async fn an_overheating_board_shuts_down_during_the_ramp() {
+        let mut rig = rig_with(
+            ramp_params(Duration::from_secs(10)),
+            Sim {
+                max_works: 1000,
+                ..Default::default()
+            },
+        );
+        start_work(&mut rig).await;
+        rig.sim.temps.lock().push_back(Some(Temperature {
+            local: Measurement::Ok(50.0),
+            remote: Measurement::Ok(86.0),
+            die_estimated: false,
+        }));
+        rig.join.join().unwrap();
+        assert!(rig.sim.powered_off.load(Ordering::SeqCst));
+        assert_eq!(rig.faults.lock().len(), 1);
+        assert!(rig.sim.clocks.lock().is_empty());
     }
 
     #[tokio::test]

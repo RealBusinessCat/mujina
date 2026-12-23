@@ -242,6 +242,10 @@ pub struct ChainSnapshot {
     pub chip_difficulty: u32,
     /// Cumulative per-chip nonce counters.
     pub chips: [ChipStats; EXPECTED_CHIPS_ON_CHAIN],
+    /// The board is in its start ramp (see `thread::RAMP_START_MHZ`).
+    /// The autotuner counts it as not hashing yet: no window starts and a
+    /// restart is not back until the ramp is done.
+    pub ramping: bool,
 }
 
 /// Configuration for the two-stage autotuner.
@@ -1220,6 +1224,16 @@ impl Autotuner {
     /// Returns any hardware actions to apply. Once [`AutotunerStage::Locked`]
     /// or [`AutotunerStage::Disabled`], always returns an empty `Vec`.
     pub fn tick(&mut self, elapsed: Duration, snapshots: &[ChainSnapshot]) -> Vec<TuneAction> {
+        // A board still ramping its clock is not hashing yet as far as
+        // every stage is concerned (windows, restarts, inactivity).
+        let ramped: Vec<ChainSnapshot> = snapshots
+            .iter()
+            .map(|s| ChainSnapshot {
+                hashing: s.hashing && !s.ramping,
+                ..s.clone()
+            })
+            .collect();
+        let snapshots = ramped.as_slice();
         // A locked tuner only keeps watching chains that resumed a saved
         // profile.
         let watching = self.chains.values().any(|st| st.resume.is_some());
@@ -4609,6 +4623,7 @@ mod tests {
         ChainSnapshot {
             chain,
             running: true,
+            ramping: false,
             hashing: true,
             chip_count: EXPECTED_CHIPS_ON_CHAIN,
             chip_difficulty,
@@ -5493,6 +5508,12 @@ mod tests {
         /// From this restart on (counting from 1) the board never comes
         /// back; 0 = always comes back.
         never_back_from: usize,
+        /// Model the hash loop's start ramp: every start and restart begins
+        /// at 300 MHz and steps 50 MHz per 10 s (5 ticks) to its clock.
+        ramp: bool,
+        /// Clock the running ramp goes to, and ticks held at this step.
+        ramp_target: Option<u32>,
+        ramp_held: u32,
         v: u32,
         freqs: [u32; EXPECTED_CHIPS_ON_CHAIN],
         difficulty: u32,
@@ -5520,6 +5541,9 @@ mod tests {
             restarts: Vec::new(),
             restart_mv: 8_200,
             never_back_from: 0,
+            ramp: false,
+            ramp_target: None,
+            ramp_held: 0,
             v: 8_200,
             freqs: [450; EXPECTED_CHIPS_ON_CHAIN],
             difficulty: 64,
@@ -5534,6 +5558,7 @@ mod tests {
         fn snapshot(&self, t: usize) -> ChainSnapshot {
             let mut s = make_snap(self.chain, self.difficulty, self.chips);
             s.hashing = self.down_ticks == 0 && !(self.idle)(t);
+            s.ramping = self.ramp_target.is_some();
             s
         }
 
@@ -5560,6 +5585,9 @@ mod tests {
                     }
                     self.v = self.restart_mv;
                     self.freqs = [start_freq_mhz; EXPECTED_CHIPS_ON_CHAIN];
+                    if self.ramp {
+                        self.start_ramp(start_freq_mhz);
+                    }
                     self.difficulty = 64;
                     if self.cure_at > 0 && self.restarts.len() >= usize::from(self.cure_at) {
                         self.stuck = false;
@@ -5567,6 +5595,14 @@ mod tests {
                 }
             }
             self.log.push((t, a));
+        }
+
+        /// Starts the hash loop's ramp to `target` MHz.
+        fn start_ramp(&mut self, target: u32) {
+            let start = target.min(super::super::thread::RAMP_START_MHZ);
+            self.freqs = [start; EXPECTED_CHIPS_ON_CHAIN];
+            self.ramp_target = (start < target).then_some(target);
+            self.ramp_held = 0;
         }
 
         /// One 2 s tick of hashing.
@@ -5577,6 +5613,17 @@ mod tests {
             }
             if (self.idle)(t) {
                 return;
+            }
+            if let Some(target) = self.ramp_target {
+                self.ramp_held += 1;
+                if self.ramp_held >= 5 {
+                    let next = (self.freqs[0] + 50).min(target);
+                    self.freqs = [next; EXPECTED_CHIPS_ON_CHAIN];
+                    self.ramp_held = 0;
+                    if next == target {
+                        self.ramp_target = None;
+                    }
+                }
             }
             if self.v < self.fails_below_mv
                 || (t == self.stuck_from_tick && self.restarts.is_empty())
@@ -5639,6 +5686,14 @@ mod tests {
                 })
                 .collect()
         }
+    }
+
+    /// A board that models the start ramp, starting at program start.
+    fn ramped(chain: u8, mhz: u32) -> MockBoard {
+        let mut b = board(chain);
+        b.ramp = true;
+        b.start_ramp(mhz);
+        b
     }
 
     /// Ticks the tuner over `boards` for `ticks` 2 s ticks from tick
@@ -5891,6 +5946,20 @@ mod tests {
         boards[0].down_ticks = (60 + 110) / 2;
         drive(&mut tuner, &mut boards, t, 600);
         assert_eq!(boards[0].restarts.len(), 1);
+        assert_eq!(state_of(&tuner, 6), "held");
+    }
+
+    #[test]
+    fn the_walk_starts_no_window_until_the_start_ramp_is_done() {
+        let (_dir, _path, mut tuner) = resume_tuner_for("resume-ramp", &[6]);
+        let mut boards = [ramped(6, 450)];
+        // 300, 350 and 400 MHz for 10 s each: the ramp ends at tick 14.
+        drive(&mut tuner, &mut boards, 0, 15);
+        assert!(boards[0].ramp_target.is_none());
+        assert!(boards[0].log.is_empty(), "{:?}", boards[0].log);
+        drive(&mut tuner, &mut boards, 15, 450).expect("locked");
+        assert!(boards[0].log.iter().all(|&(t, _)| t >= 15));
+        assert_eq!(boards[0].voltages(), vec![8_100, 8_000, 7_950]);
         assert_eq!(state_of(&tuner, 6), "held");
     }
 

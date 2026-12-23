@@ -804,7 +804,8 @@ clocking a chain straight at a low saved voltage could leave it at about
 a third of its hashrate until the next start. The autotuner reports the
 stage `resuming` and walks each chain to the saved profile while it
 hashes, at the tuning ticket difficulty (16) so every chip gives enough
-nonces for one-minute windows:
+nonces for one-minute windows. It starts no window until the board's
+start ramp (below) is done:
 
 1. Measure the chain at the configured settings (10 s settle + 60 s).
 2. Apply the saved clocks, still at the configured voltage, and measure
@@ -828,6 +829,20 @@ settings are logged too, one line per board with each chip's share of
 its expected nonces. A slow chain can show any one of these without the
 others. Below-target nonces never count toward the measured hashrate.
 
+Every board start ramps its clock, at program start and at every
+restart (tuner restarts included), with autotune on or off. Work starts
+at 300 MHz, or at the configured clock when that is lower, and the clock
+steps up 50 MHz after every 10 s of hashing to the configured clock, at
+the configured voltage: 300 to 450 MHz takes about 30 s. Per-chip clock
+overrides are set once the board is at its configured clock, and the
+expected hashrate follows the clock running. Thermal, fan and fault
+protection keep working during the ramp, and the page shows the board as
+warming up ("Raising the clock on J8"). The ramp is a precaution, not a
+proven cure. On the test miner, a board that was slow from its first
+minute was fine after a restart that began at 300 MHz. Another slow
+start, after a service restart rather than a cold start, was fixed by an
+ordinary restart at 450 MHz.
+
 Each hashboard is judged on its own; the others keep hashing, and fans
 and thermal protection stay on. When a board fails, that board alone is
 restarted: its supply is turned off, then it is reset, enumerated and
@@ -835,7 +850,7 @@ brought up again at the configured voltage. At most two restarts per
 board per run:
 
 1. The first keeps the supply off for 60 s and comes back at the
-   configured clocks.
+   configured clocks, through the start ramp.
 2. The second keeps it off for 60 s too, comes back at 300 MHz and steps
    the clock up 50 MHz at a time to the configured clock, checking each
    step.
@@ -1222,7 +1237,8 @@ plus a human-readable `state_reason`:
   frequency.
 - `tuning_chips`: autotuner Stage 2, trimming per-chip frequencies.
 - `warming_up`: hashing, but a chain has no measured hashrate yet (its
-  first 30 s of work) or its hashboard is restarting.
+  first 30 s of work, counted again from the end of the start ramp), is
+  ramping its clock up after a start, or its hashboard is restarting.
 - `running` (shown as **Hashing**): all detected chains are hashing
   cleanly on the configured pool. A chain hashing normally shows
   `hashing` in the Hashboards table; its feed `status` stays `running`.

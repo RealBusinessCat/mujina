@@ -801,20 +801,26 @@ fn resume_warning(telemetry: &MinerTelemetry) -> Option<String> {
 }
 
 /// Why the miner is warming up, if a running chain has no measured
-/// hashrate yet or its hashboard is restarting.
+/// hashrate yet, is ramping its clock up, or its hashboard is restarting.
 fn warming_up_reason(telemetry: &MinerTelemetry) -> Option<String> {
     let mut restarting = Vec::new();
+    let mut ramping = Vec::new();
     let mut measuring = Vec::new();
     for chain in telemetry.boards.iter().flat_map(|b| &b.chip_telemetry) {
         let state = resume_chain(telemetry, chain.chain).and_then(|c| c.resume_state.as_deref());
         if chain.running && state == Some("restarting") {
             restarting.push(format!("J{}", chain.chain));
+        } else if chain.running && chain.ramping {
+            ramping.push(format!("J{}", chain.chain));
         } else if chain.running && chain.hashrate_hs.is_none() {
             measuring.push(format!("J{}", chain.chain));
         }
     }
     if !restarting.is_empty() {
         return Some(format!("Restarting hashboard {}", restarting.join(", ")));
+    }
+    if !ramping.is_empty() {
+        return Some(format!("Raising the clock on {}", ramping.join(", ")));
     }
     (!measuring.is_empty()).then(|| format!("Measuring hashrate on {}", measuring.join(", ")))
 }
@@ -1576,6 +1582,7 @@ mod chip_health_tests {
                 chain: 6,
                 running: true,
                 freq_mhz: 450,
+                ramping: false,
                 voltage_v: 8.0,
                 hashrate_hs: None,
                 below_target: 0,
@@ -1603,6 +1610,7 @@ mod chip_health_tests {
             chain,
             running,
             freq_mhz: 450,
+            ramping: false,
             voltage_v: 8.0,
             hashrate_hs,
             below_target: 0,
@@ -1625,5 +1633,32 @@ mod chip_health_tests {
         assert_eq!(feeds[0].hashrate_ths, Some(3.21));
         assert_eq!(feeds[1].hashrate_ths, None, "still measuring");
         assert_eq!(feeds[2].hashrate_ths, Some(0.0), "stopped");
+    }
+
+    #[test]
+    fn a_board_ramping_its_clock_is_warming_up_not_below_expected() {
+        let chain = |chain: u8, ramping: bool| ChainChipsTelemetry {
+            chain,
+            running: true,
+            freq_mhz: if ramping { 350 } else { 450 },
+            ramping,
+            voltage_v: 8.2,
+            // Measured, but under the expected rate for 450 MHz.
+            hashrate_hs: Some(1_000_000_000_000),
+            below_target: 0,
+            chips: vec![chip(0, 0, 0)],
+        };
+        let telemetry = |ramping: bool| MinerTelemetry {
+            boards: vec![BoardTelemetry {
+                chip_telemetry: vec![chain(6, false), chain(8, ramping)],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        assert_eq!(
+            warming_up_reason(&telemetry(true)).as_deref(),
+            Some("Raising the clock on J8")
+        );
+        assert_eq!(warming_up_reason(&telemetry(false)), None);
     }
 }

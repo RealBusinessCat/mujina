@@ -705,6 +705,20 @@ impl S9Config {
             .unwrap_or(self.pll_hz)
     }
 
+    /// Per-chip clocks in MHz of `chain` at the broadcast clock `pll_hz`:
+    /// the configured per-chip overrides apply only at its configured clock.
+    pub fn chip_freqs_at(&self, chain: u8, pll_hz: u32) -> [u32; EXPECTED_CHIPS_ON_CHAIN] {
+        let mut freqs = [pll_hz / 1_000_000; EXPECTED_CHIPS_ON_CHAIN];
+        if pll_hz == self.pll_hz_for(chain) {
+            for (chip, hz) in self.chip_pll_overrides_for(chain) {
+                if let Some(slot) = freqs.get_mut(usize::from(chip)) {
+                    *slot = hz / 1_000_000;
+                }
+            }
+        }
+        freqs
+    }
+
     /// Per-chip PLL overrides `(chip_index, target_hz)` configured for `chain`.
     pub fn chip_pll_overrides_for(&self, chain: u8) -> Vec<(u8, u32)> {
         self.chip_pll_hz
@@ -1212,7 +1226,9 @@ fn init_hashing(
     config: &S9Config,
     abort: &AtomicBool,
 ) -> Result<HashingChain> {
-    let pll_hz = config.pll_hz_for(state.chain);
+    // Work starts at the bottom of the start ramp; the hash loop steps the
+    // clock up to the configured one (see `thread::RAMP_START_MHZ`).
+    let pll_hz = thread::ramp_start_hz(config.pll_hz_for(state.chain));
     let init = init_chain(&mut state, config, abort, pll_hz)?;
     Ok(HashingChain {
         state,
@@ -1552,6 +1568,9 @@ impl HashingChain {
             chain: self.state.chain,
             chips: self.state.chips,
             pll_hz: self.pll_hz,
+            configured_pll_hz: config.pll_hz_for(self.state.chain),
+            chip_overrides: config.chip_pll_overrides_for(self.state.chain),
+            ramp_hold: thread::RAMP_HOLD,
             midstates: config.midstates,
             chip_difficulty: config.chip_difficulty,
             // The open-core jobs used IDs below this.
@@ -1727,6 +1746,20 @@ fn accumulate_expected_nonces(
         for (e, &f) in expected.iter_mut().zip(freqs) {
             *e += autotuner::expected_chip_nonces(f, chip_difficulty, dt_secs);
         }
+    }
+}
+
+/// The broadcast and per-chip clocks in MHz a board really runs, for its
+/// expected nonces and the page: the ramp clock on every chip while the
+/// start ramp runs (`ramp_mhz`), otherwise the clocks set.
+fn running_clocks(
+    ramp_mhz: Option<u32>,
+    freq_mhz: u32,
+    chip_freqs: &[u32; EXPECTED_CHIPS_ON_CHAIN],
+) -> (u32, [u32; EXPECTED_CHIPS_ON_CHAIN]) {
+    match ramp_mhz {
+        Some(mhz) => (mhz, [mhz; EXPECTED_CHIPS_ON_CHAIN]),
+        None => (freq_mhz, *chip_freqs),
     }
 }
 
@@ -2032,8 +2065,10 @@ impl S9Board {
                 "Starting hash loop."
             );
             let chips_count = params.chips;
-            let freq_mhz = (params.pll_hz + 500_000) / 1_000_000;
-            let chip_freq_mhz = hw.chip_freq_mhz;
+            // What the board runs once its start ramp is done; while it
+            // runs, the hash loop reports the ramp clock.
+            let freq_mhz = params.configured_pll_hz / 1_000_000;
+            let chip_freq_mhz = config.chip_freqs_at(chain, params.configured_pll_hz);
             let (thread, join) = S9HashThread::spawn(
                 params,
                 hw,
@@ -2318,6 +2353,7 @@ impl S9Board {
                     pcb_temp_c: c.temperature.as_ref().and_then(Temperature::pcb_c),
                     chip_difficulty: c.chip_difficulty,
                     chips: c.chips,
+                    ramping: c.ramp_mhz.is_some(),
                 })
                 .collect();
             self.handle_autotune_reset();
@@ -2384,11 +2420,12 @@ impl S9Board {
                 current_a: None,
                 power_w: None,
             });
+            let (freq_mhz, chip_freqs) = running_clocks(c.ramp_mhz, l.freq_mhz, &l.chip_freq_mhz);
             accumulate_expected_nonces(
                 &mut l.expected_nonces,
                 &mut l.last_valid_nonces,
                 &c.chips,
-                &l.chip_freq_mhz,
+                &chip_freqs,
                 c.chip_difficulty,
                 c.running && c.hashing,
                 f64::from(dt_secs.max(0.0)),
@@ -2399,7 +2436,7 @@ impl S9Board {
                     let st = c.chips[idx];
                     ChipTelemetry {
                         chip: idx as u8,
-                        freq_mhz: l.chip_freq_mhz[idx],
+                        freq_mhz: chip_freqs[idx],
                         valid_nonces: st.valid_nonces,
                         duplicates: st.duplicates,
                         recent_duplicates: st.duplicates.saturating_sub(l.dup_baseline[idx]),
@@ -2412,7 +2449,8 @@ impl S9Board {
             chip_telemetry.push(ChainChipsTelemetry {
                 chain: l.chain,
                 running: c.running,
-                freq_mhz: l.freq_mhz,
+                freq_mhz,
+                ramping: c.ramp_mhz.is_some(),
                 voltage_v,
                 hashrate_hs: c.measured_hashrate.filter(|_| c.running).map(u64::from),
                 below_target: c.chips[..chip_count].iter().map(|s| s.below_target).sum(),
@@ -2485,19 +2523,12 @@ impl S9Board {
                         warn!(chain, error = %e, "Failed to dispatch hashboard restart.");
                     } else {
                         // The board comes back at the configured voltage and
-                        // the start clock (per-chip overrides only at the
-                        // configured clock).
-                        let mhz = pll_hz / 1_000_000;
+                        // ramps to the start clock (per-chip overrides only at
+                        // the configured clock); during the ramp the hash
+                        // loop reports the clock it runs (`ramp_mhz`).
                         l.volts = config.voltage_for(chain).volts();
-                        l.freq_mhz = mhz;
-                        l.chip_freq_mhz = [mhz; EXPECTED_CHIPS_ON_CHAIN];
-                        if pll_hz == base_hz {
-                            for (chip, hz) in config.chip_pll_overrides_for(chain) {
-                                if let Some(slot) = l.chip_freq_mhz.get_mut(usize::from(chip)) {
-                                    *slot = hz / 1_000_000;
-                                }
-                            }
-                        }
+                        l.freq_mhz = pll_hz / 1_000_000;
+                        l.chip_freq_mhz = config.chip_freqs_at(chain, pll_hz);
                     }
                 }
             }
@@ -2870,6 +2901,26 @@ mod tests {
         assert_eq!(c.pll_hz_for(6), 450_000_000);
         assert_eq!(c.pll_hz_for(7), 425_000_000);
         assert_eq!(c.pll_hz_for(8), 350_000_000);
+    }
+
+    #[test]
+    fn expected_nonces_use_the_ramp_clock_during_the_start_ramp() {
+        let mut set = [450; EXPECTED_CHIPS_ON_CHAIN];
+        set[5] = 475;
+        assert_eq!(
+            running_clocks(Some(350), 450, &set),
+            (350, [350; EXPECTED_CHIPS_ON_CHAIN])
+        );
+        assert_eq!(running_clocks(None, 450, &set), (450, set));
+        // Overrides only at the configured clock.
+        let c = cfg(&[(env::FREQ_MHZ, "400"), (env::CHIP_FREQS, "6:5=425")]).unwrap();
+        assert_eq!(c.chip_freqs_at(6, 400_000_000)[5], 425);
+        assert_eq!(
+            c.chip_freqs_at(6, 300_000_000),
+            [300; EXPECTED_CHIPS_ON_CHAIN]
+        );
+        assert_eq!(thread::ramp_start_hz(450_000_000), 300_000_000);
+        assert_eq!(thread::ramp_start_hz(250_000_000), 250_000_000);
     }
 
     #[test]
