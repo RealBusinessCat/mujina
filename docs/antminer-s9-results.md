@@ -247,9 +247,10 @@ window: the 7-hour average above is the better guide.
 | Die temperature J6 / J7 / J8 | 69.5 / 59.3 / 70.1 °C |
 | Fans | 2,220 RPM at 70 % |
 
-The live per-chain hashrates in the feed are not per-chain
-measurements: the feed splits the measured total hashrate between the
-chains in proportion to their clock speeds.
+In the build measured here, the live per-chain hashrates in the feed
+were not per-chain measurements: the feed split the measured total
+hashrate between the chains in proportion to their clock speeds. Later
+builds measure each chain from its own verified nonces.
 
 Notes:
 

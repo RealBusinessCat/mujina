@@ -2175,6 +2175,7 @@ impl S9Board {
                 running: c.running,
                 freq_mhz: l.freq_mhz,
                 voltage_v,
+                hashrate_hs: c.measured_hashrate.filter(|_| c.running).map(u64::from),
                 chips,
             });
         }

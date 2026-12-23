@@ -232,7 +232,9 @@
 
       tr.appendChild(metricCell("chain" + ch.chain + ":v", Number(ch.voltage_v).toFixed(2) + " V"));
       tr.appendChild(metricCell("chain" + ch.chain + ":f", ch.base_freq_mhz + " MHz"));
-      tr.appendChild(metricCell("chain" + ch.chain + ":ths", Number(ch.hashrate_ths).toFixed(2) + " TH/s"));
+      // Measured from this chain's own nonces; null for the first 30 s.
+      const ths = ch.hashrate_ths == null ? "measuring" : Number(ch.hashrate_ths).toFixed(2) + " TH/s";
+      tr.appendChild(metricCell("chain" + ch.chain + ":ths", ths));
       tr.appendChild(metricCell("chain" + ch.chain + ":w", Number(ch.estimated_watts).toFixed(0) + " W"));
 
       const pcb = ch.pcb_temp_c == null ? "—" : Number(ch.pcb_temp_c).toFixed(1) + "°C";

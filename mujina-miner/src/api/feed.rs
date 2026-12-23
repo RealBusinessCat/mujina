@@ -22,9 +22,6 @@ use crate::board::s9_power;
 /// Current schema version for `GET /api/v1/feed`.
 pub const FEED_SCHEMA_VERSION: u32 = 1;
 
-/// BM1387 cores per chip (used for per-chain hashrate allocation and fallback).
-const BM1387_CORES_PER_CHIP: f64 = 114.0;
-
 /// Thermal fault threshold in degrees C (matches S9 hard cutoff margin).
 const THERMAL_FAULT_C: f32 = 85.0;
 
@@ -190,7 +187,10 @@ pub struct ChainFeed {
     pub status: String,
     pub voltage_v: f32,
     pub base_freq_mhz: u32,
-    pub hashrate_ths: f64,
+    /// Hashrate measured from this chain's own verified nonces over the
+    /// last minute. 0 when the chain is stopped; null while it has hashed
+    /// for less than 30 s (the UI shows "measuring").
+    pub hashrate_ths: Option<f64>,
     pub estimated_watts: f64,
     pub pcb_temp_c: Option<f32>,
     pub die_temp_c: Option<f32>,
@@ -733,16 +733,6 @@ fn estimate_fans_dc_watts(fans: &[Fan]) -> f64 {
 }
 
 fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> Vec<ChainFeed> {
-    let mut total_theoretical_mhz = 0.0f64;
-    for board in &telemetry.boards {
-        for chain in &board.chip_telemetry {
-            if chain.running {
-                total_theoretical_mhz += chain_total_freq_mhz(chain);
-            }
-        }
-    }
-
-    let measured_total_ths = telemetry.hashrate as f64 / 1e12;
     let mut out = Vec::new();
 
     for board in &telemetry.boards {
@@ -759,18 +749,10 @@ fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> V
                 .as_ref()
                 .and_then(|at| at.chains.iter().find(|c| c.chain == chain.chain));
 
-            let chain_freq_sum = if chain.running {
-                chain_total_freq_mhz(chain)
+            let hashrate_ths = if chain.running {
+                chain.hashrate_hs.map(|hs| round3(hs as f64 / 1e12))
             } else {
-                0.0
-            };
-
-            let hashrate_ths = if !chain.running {
-                0.0
-            } else if measured_total_ths > 0.0 && total_theoretical_mhz > 0.0 {
-                round3(measured_total_ths * (chain_freq_sum / total_theoretical_mhz))
-            } else {
-                round3((chain_freq_sum * BM1387_CORES_PER_CHIP) / 1e6)
+                Some(0.0)
             };
 
             let avg_nonces = if !chain.chips.is_empty() {
@@ -864,25 +846,6 @@ fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> V
     }
 
     out
-}
-
-fn chain_total_freq_mhz(chain: &ChainChipsTelemetry) -> f64 {
-    if chain.chips.is_empty() {
-        63.0 * f64::from(chain.freq_mhz)
-    } else {
-        chain
-            .chips
-            .iter()
-            .map(|c| {
-                let f = if c.freq_mhz > 0 {
-                    c.freq_mhz
-                } else {
-                    chain.freq_mhz
-                };
-                f64::from(f)
-            })
-            .sum()
-    }
 }
 
 fn find_temp(board: &BoardTelemetry, name: &str) -> Option<f32> {
@@ -1357,6 +1320,7 @@ mod chip_health_tests {
                 running: true,
                 freq_mhz: 450,
                 voltage_v: 8.0,
+                hashrate_hs: None,
                 // Chip 0 duplicated only during the sweep; chip 1 still does.
                 chips: vec![chip(0, 48, 0), chip(1, 9, 5)],
             }],
@@ -1373,5 +1337,34 @@ mod chip_health_tests {
         assert_eq!((chips[0].duplicates, chips[0].recent_duplicates), (48, 0));
         // The Prometheus counter keeps the cumulative, monotonic total.
         assert_eq!(feeds[0].duplicates, 57);
+    }
+
+    #[test]
+    fn chain_hashrate_is_the_chains_own_measurement() {
+        let chain = |chain: u8, running: bool, hashrate_hs: Option<u64>| ChainChipsTelemetry {
+            chain,
+            running,
+            freq_mhz: 450,
+            voltage_v: 8.0,
+            hashrate_hs,
+            chips: vec![chip(0, 0, 0)],
+        };
+        let telemetry = MinerTelemetry {
+            // The board total is ignored; each chain reports its own rate.
+            hashrate: 9_000_000_000_000,
+            boards: vec![BoardTelemetry {
+                chip_telemetry: vec![
+                    chain(6, true, Some(3_210_000_000_000)),
+                    chain(7, true, None),
+                    chain(8, false, Some(1)),
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let feeds = build_chain_feeds(&telemetry, &[]);
+        assert_eq!(feeds[0].hashrate_ths, Some(3.21));
+        assert_eq!(feeds[1].hashrate_ths, None, "still measuring");
+        assert_eq!(feeds[2].hashrate_ths, Some(0.0), "stopped");
     }
 }

@@ -187,10 +187,9 @@ a reboot prompt, Force New Autotune, and a light / dark theme. The same
 data is available as JSON (`/api/v1/feed`) for Home Assistant or
 scripts, and as Prometheus metrics (`/metrics`). Pool settings saved
 in the web UI are validated before they are written, so a saved value
-cannot add extra lines to the settings file. The per-chain hashrates
-on the dashboard and in the feed are not measured per chain: they are
-the measured total split between the chains in proportion to their
-clock speeds.
+cannot add extra lines to the settings file. Each chain's hashrate on
+the dashboard and in the feed is measured from that chain's own
+verified nonces over the last minute.
 
 - UI: [`mujina-miner/src/api/ui/`](../mujina-miner/src/api/ui/) and
   [`ui.rs`](../mujina-miner/src/api/ui.rs)

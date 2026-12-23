@@ -640,6 +640,7 @@ mod tests {
                 running: true,
                 freq_mhz: 450,
                 voltage_v: 8.15,
+                hashrate_hs: None,
                 chips: vec![ChipTelemetry {
                     chip: 0,
                     freq_mhz: 425,
@@ -894,6 +895,7 @@ mod tests {
             running: true,
             freq_mhz,
             voltage_v: 8.20,
+            hashrate_hs: Some(3_000_000_000_000),
             chips: (0..63)
                 .map(|chip| ChipTelemetry {
                     chip,

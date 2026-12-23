@@ -117,6 +117,12 @@ pub struct ChainChipsTelemetry {
     pub freq_mhz: u32,
     /// Configured chain voltage in volts (0.0 when stopped).
     pub voltage_v: f32,
+    /// Hashrate measured from this chain's own verified nonces over the
+    /// last minute, in hashes per second. None while the chain is not
+    /// hashing or has hashed for less than 30 s, so a short, noisy
+    /// estimate is never shown.
+    #[serde(default)]
+    pub hashrate_hs: Option<u64>,
     pub chips: Vec<ChipTelemetry>,
 }
 

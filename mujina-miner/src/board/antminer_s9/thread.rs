@@ -58,6 +58,9 @@ const MAX_WORK_PER_POLL: usize = 32;
 const MAX_NONCES_PER_POLL: usize = 256;
 /// Window of the hashrate estimate.
 const HASHRATE_WINDOW: Duration = Duration::from_secs(60);
+/// Shortest measured span before the chain's own hashrate is reported in
+/// the telemetry as `measured_hashrate`.
+const MEASURED_HASHRATE_MIN_SPAN: Duration = Duration::from_secs(30);
 /// How often the hashrate in the telemetry and thread status is refreshed
 /// between status log lines.
 const HASHRATE_UPDATE: Duration = Duration::from_secs(2);
@@ -174,6 +177,10 @@ pub struct ChainTelemetry {
     pub hashing: bool,
     pub temperature: Option<Temperature>,
     pub hashrate: HashRate,
+    /// This chain's hashrate from its own verified nonces, once at least
+    /// [`MEASURED_HASHRATE_MIN_SPAN`] of hashing has been measured; None
+    /// before that and while idle.
+    pub measured_hashrate: Option<HashRate>,
     pub valid_nonces: u64,
     pub hw_errors: u64,
     pub shares: u64,
@@ -194,6 +201,7 @@ impl Default for ChainTelemetry {
             hashing: false,
             temperature: None,
             hashrate: HashRate::default(),
+            measured_hashrate: None,
             valid_nonces: 0,
             hw_errors: 0,
             shares: 0,
@@ -915,8 +923,9 @@ impl<H: ChainHardware> HashLoop<H> {
         }
     }
 
-    /// Hashrate from verified nonces over the last [`HASHRATE_WINDOW`].
-    fn update_hashrate(&mut self, now: Instant) -> HashRate {
+    /// Hashrate from verified nonces over the last [`HASHRATE_WINDOW`], and
+    /// the time span it was measured over.
+    fn update_hashrate(&mut self, now: Instant) -> (HashRate, Duration) {
         let valid = self.counters.valid_work;
         self.window.push_back((now, valid));
         // Drop samples older than the window, but keep one as the start
@@ -933,25 +942,33 @@ impl<H: ChainHardware> HashLoop<H> {
             (Some(&front), Some(base)) if front.0 < base.0 => base,
             (Some(&front), _) => front,
             (None, Some(base)) => base,
-            (None, None) => return HashRate::default(),
+            (None, None) => return (HashRate::default(), Duration::ZERO),
         };
         let (t0, v0) = oldest;
         if now <= t0 || valid < v0 {
-            return HashRate::default();
+            return (HashRate::default(), Duration::ZERO);
         }
-        let secs = now.duration_since(t0).as_secs_f64();
+        let span = now.duration_since(t0);
         // Each unit of difficulty-1 work stands for 2^32 hashes.
         let hashes = (valid - v0) as f64 * 4_294_967_296.0;
-        HashRate::from((hashes / secs) as u64)
+        (HashRate::from((hashes / span.as_secs_f64()) as u64), span)
+    }
+
+    /// The hashrate to publish as `measured_hashrate`: only while hashing
+    /// and once the estimate spans long enough to be meaningful.
+    fn measured(&self, hashrate: HashRate, span: Duration) -> Option<HashRate> {
+        (self.generator.is_some() && span >= MEASURED_HASHRATE_MIN_SPAN).then_some(hashrate)
     }
 
     /// Refresh the hashrate everywhere it is read (board telemetry, thread
     /// status) without logging.
     fn publish_hashrate(&mut self, now: Instant) {
-        let hashrate = self.update_hashrate(now);
+        let (hashrate, span) = self.update_hashrate(now);
+        let measured = self.measured(hashrate, span);
         {
             let mut tel = self.telemetry.lock();
             tel.hashrate = hashrate;
+            tel.measured_hashrate = measured;
             tel.valid_nonces = self.counters.valid;
             tel.hw_errors = self.counters.hw_errors;
             tel.shares = self.counters.shares;
@@ -963,7 +980,8 @@ impl<H: ChainHardware> HashLoop<H> {
     }
 
     fn report_status(&mut self, now: Instant) {
-        let hashrate = self.update_hashrate(now);
+        let (hashrate, span) = self.update_hashrate(now);
+        let measured = self.measured(hashrate, span);
         let c = self.counters;
         let crc = self.hw.crc_errors();
         if crc > self.last_crc_errors {
@@ -978,6 +996,7 @@ impl<H: ChainHardware> HashLoop<H> {
         let temperature = {
             let mut tel = self.telemetry.lock();
             tel.hashrate = hashrate;
+            tel.measured_hashrate = measured;
             tel.valid_nonces = c.valid;
             tel.hw_errors = c.hw_errors;
             tel.shares = c.shares;

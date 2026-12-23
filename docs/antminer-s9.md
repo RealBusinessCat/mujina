@@ -802,8 +802,8 @@ The page at `/` refreshes every 5 s and shows:
   apply on the next start. Saved passwords are never sent back to the
   browser; leaving a password field empty keeps the saved one.
 - **Hashboards:** per chain status, voltage, base frequency, hashrate
-  (the measured total split between the chains by clock speed, not a
-  per-chain measurement),
+  (measured from that chain's own verified nonces over the last minute;
+  it reads "measuring" for the first 30 s of hashing),
   estimated power, PCB and die temperature, valid nonces / duplicates /
   hardware errors, and the number of chips the autotuner trimmed or
   nudged.
