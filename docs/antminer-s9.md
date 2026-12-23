@@ -485,7 +485,12 @@ extranonce. It handles future jobs (NewExtendedMiningJob without a start
 time) that SetNewPrevHash activates, share target changes, extranonce
 prefix changes, and batched share acknowledgements. If the pool sends
 Reconnect naming another host, the daemon ignores that host and
-reconnects to the configured pool. The primary and fallback pools can
+reconnects to the configured pool. The daemon drops and reopens the
+connection when the pool has sent nothing for 10 minutes, or, once it
+has sent work, when 5 minutes pass with no new job and no accepted
+share. A pool may keep one job until the next block, so accepted shares
+count as proof that the work is still good. Dropping the connection
+clears the jobs, which lets the fallback pool take over. The primary and fallback pools can
 each be V1 or V2, in any combination.
 
 The Stratum V2 client is tested against an in-process mock pool over a

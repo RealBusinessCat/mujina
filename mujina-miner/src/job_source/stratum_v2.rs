@@ -57,7 +57,15 @@ const STABLE_CONNECTION_THRESHOLD: Duration = Duration::from_secs(60);
 const INITIAL_RECONNECT_DELAY: Duration = Duration::from_secs(1);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(60);
 /// Recycle the connection if the pool sends nothing for this long.
+/// Timed from the last frame received; our own sends do not reset it.
 const READ_IDLE_TIMEOUT: Duration = Duration::from_secs(600);
+/// Once the pool has sent work, recycle the connection if it sends no new
+/// job and accepts no share for this long. Stratum V1 uses a 2-minute job
+/// gap, but an SV2 pool may legitimately keep one job (rolling ntime)
+/// until the next block, so an accepted share also counts as proof that
+/// the current work is still good. Recycling sends ClearJobs, which lets
+/// the failover move to the fallback pool.
+const MAX_WORK_GAP: Duration = Duration::from_secs(5 * 60);
 
 /// Stratum V2 pool settings.
 #[derive(Clone, Debug)]
@@ -138,6 +146,23 @@ struct Session {
     next_sequence: u32,
     /// Submitted shares awaiting a verdict, by sequence number.
     pending: BTreeMap<u32, u32>,
+    /// When the pool last sent a usable job or accepted a share; None until
+    /// the first usable job.
+    last_work: Option<Instant>,
+}
+
+/// When the connection must be recycled, and why: no frame at all for
+/// READ_IDLE_TIMEOUT, or, once work has arrived, no fresh work for
+/// MAX_WORK_GAP.
+fn liveness_deadline(
+    last_rx: Instant,
+    last_work: Option<Instant>,
+) -> (Instant, &'static str, Duration) {
+    let idle = last_rx + READ_IDLE_TIMEOUT;
+    match last_work.map(|t| t + MAX_WORK_GAP) {
+        Some(work) if work < idle => (work, "no new job or accepted share from pool", MAX_WORK_GAP),
+        _ => (idle, "no message from pool", READ_IDLE_TIMEOUT),
+    }
 }
 
 impl Session {
@@ -345,12 +370,16 @@ impl StratumV2Source {
 
         let mut session = Session::default();
         let mut setup_done = false;
+        // Only frames from the pool move this clock, so a silent pool is
+        // noticed even while we keep submitting shares.
+        let mut last_rx = Instant::now();
 
         loop {
+            let (deadline, why, limit) = liveness_deadline(last_rx, session.last_work);
             tokio::select! {
-                read = tokio::time::timeout(READ_IDLE_TIMEOUT, reader.read_frame()) => {
-                    let mut frame: Frame = read
-                        .map_err(|_| anyhow!("no message from pool for {} s", READ_IDLE_TIMEOUT.as_secs()))??;
+                read = reader.read_frame() => {
+                    let mut frame: Frame = read?;
+                    last_rx = Instant::now();
                     match parse_frame(&mut frame)? {
                         PoolMessage::Common(CommonMessages::SetupConnectionSuccess(_)) => {
                             if setup_done {
@@ -416,6 +445,9 @@ impl StratumV2Source {
                             }
                         }
                     }
+                }
+                _ = tokio::time::sleep_until(deadline) => {
+                    bail!("{why} for {} s", limit.as_secs());
                 }
                 _ = self.shutdown.cancelled() => return Ok(Outcome::Shutdown),
             }
@@ -483,6 +515,7 @@ impl StratumV2Source {
                     match session.template(&job) {
                         Ok(template) => {
                             session.current_job = Some(job);
+                            session.last_work = Some(Instant::now());
                             self.event_tx.send(SourceEvent::UpdateJob(template)).await?;
                         }
                         Err(e) => {
@@ -527,6 +560,7 @@ impl StratumV2Source {
                 match session.template(&job) {
                     Ok(template) => {
                         session.current_job = Some(job);
+                        session.last_work = Some(Instant::now());
                         self.event_tx
                             .send(SourceEvent::ReplaceJob(template))
                             .await?;
@@ -553,7 +587,9 @@ impl StratumV2Source {
             }
             Mining::SubmitSharesSuccess(s) => {
                 // The pool accepted shares up to last_sequence_number in one
-                // batch; report each of them.
+                // batch; report each of them. An accepted share proves the
+                // current work is still good (see MAX_WORK_GAP).
+                session.last_work = Some(Instant::now());
                 let done: Vec<u32> = session
                     .pending
                     .range(..=s.last_sequence_number)
@@ -851,6 +887,28 @@ mod tests {
         // Pools send Target::MAX as the easiest target in channel setup.
         let easiest = Target::MAX.to_le_bytes();
         assert_eq!(u256_to_target(&U256::from(&easiest)).unwrap(), Target::MAX);
+    }
+
+    #[test]
+    fn liveness_deadline_runs_from_the_last_frame_and_the_last_work() {
+        let t0 = Instant::now();
+        // Before any work only the read-idle limit applies, timed from the
+        // last frame received (shares we send never move it).
+        let (at, _, limit) = liveness_deadline(t0, None);
+        assert_eq!((at, limit), (t0 + READ_IDLE_TIMEOUT, READ_IDLE_TIMEOUT));
+
+        // Work at t0, frames still arriving later (for example share
+        // rejections): the work gap fires first.
+        let later = t0 + Duration::from_secs(200);
+        let (at, why, limit) = liveness_deadline(later, Some(t0));
+        assert_eq!((at, limit), (t0 + MAX_WORK_GAP, MAX_WORK_GAP));
+        assert!(why.contains("accepted share"));
+
+        // Fresh work keeps the connection until the idle limit is nearer.
+        let (at, _, limit) = liveness_deadline(t0, Some(later));
+        assert_eq!(limit, READ_IDLE_TIMEOUT);
+        assert_eq!(at, t0 + READ_IDLE_TIMEOUT);
+        assert!(MAX_WORK_GAP < READ_IDLE_TIMEOUT);
     }
 
     #[test]
