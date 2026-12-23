@@ -160,8 +160,22 @@
     return problems.length ? problems.join(", ") + (when ? " · " + when : "") : when;
   }
 
-  // Autotuning details for the Miner status section at the top.
-  function autotuneDetail(at) {
+  // True when the Miner status reason (feed.state_reason) already names
+  // this board's start-up problem. resume_warning in feed.rs writes
+  // "Tuned settings didn't hold after restart: J8 is running at ..." (or
+  // "J8 is still below expected ..."); it never mentions a restarting
+  // board.
+  function reasonCoversChain(reason, c) {
+    return typeof reason === "string" &&
+      reason.startsWith("Tuned settings didn't hold after restart:") &&
+      c.resume_state !== "restarting" &&
+      reason.includes("J" + c.chain + " is ");
+  }
+
+  // Autotuning details for the Miner status section at the top. The
+  // "Saved profile:" line lists only the boards the reason above leaves
+  // out, so a problem is not said twice.
+  function autotuneDetail(at, reason) {
     if (!at) return "";
     const chains = at.chains || [];
     const done = chains.filter((c) => c.locked).length;
@@ -177,7 +191,8 @@
       const nudged = chains.reduce((n, c) => n + (c.nudged_up_chips || 0), 0);
       return "Stage 2: per-chip trim" + progress + ", " + trimmed + " trimmed down, " + nudged + " nudged up";
     }
-    const problems = resumeProblems(at);
+    const left = chains.filter((c) => !reasonCoversChain(reason, c));
+    const problems = resumeProblems({ chains: left });
     if (problems.length) return "Saved profile: " + problems.join(", ");
     return "";
   }
@@ -515,7 +530,7 @@
     document.title = "Mujina S9 — " + (feed.state_label || st);
     el("state-reason").textContent = feed.state_reason || "";
     el("state-dot").className = "state-dot dot-" + st;
-    const detail = autotuneDetail(feed.autotuner);
+    const detail = autotuneDetail(feed.autotuner, feed.state_reason);
     el("state-autotune").textContent = detail;
     el("state-autotune").hidden = !detail;
 

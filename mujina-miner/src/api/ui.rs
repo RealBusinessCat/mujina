@@ -514,6 +514,28 @@ mod tests {
                 r#"if (problems.length) return "Saved profile: " + problems.join(", ");"#
             )
         );
+        // "Saved profile:" lists only the boards the Miner status reason
+        // leaves out: a fallback the reason names is hidden, a restarting
+        // board (never in the reason) stays, and any other reason, or
+        // none, hides nothing.
+        assert!(
+            APP_JS.contains(r#"const detail = autotuneDetail(feed.autotuner, feed.state_reason);"#)
+        );
+        assert!(
+            APP_JS.contains(r#"const left = chains.filter((c) => !reasonCoversChain(reason, c));"#)
+        );
+        assert!(
+            APP_JS.contains(r#"reason.startsWith("Tuned settings didn't hold after restart:") &&"#)
+        );
+        assert!(APP_JS.contains(r#"c.resume_state !== "restarting" &&"#));
+        assert!(APP_JS.contains(r#"reason.includes("J" + c.chain + " is ");"#));
+        assert!(APP_JS.contains(r#"el("state-autotune").hidden = !detail;"#));
+        assert!(STYLE_CSS.contains("[hidden] {"));
+        // The page matches the wording resume_warning writes.
+        let feed_rs = include_str!("feed.rs");
+        assert!(feed_rs.contains(r#""Tuned settings didn't hold after restart: {}","#));
+        assert!(feed_rs.contains(r#""J{} is running at {:.2} V instead of {saved:.2} V","#));
+        assert!(feed_rs.contains(r#""J{} is still below expected speed at"#));
         assert!(APP_JS.contains(
             r#"el("stat-autotune-profile").textContent = autotunerSubline(feed.autotuner);"#
         ));
