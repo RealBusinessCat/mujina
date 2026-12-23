@@ -12,6 +12,7 @@ pub mod control;
 pub mod fan_control;
 pub mod feed;
 pub mod hashrate_history;
+pub mod power_price;
 pub mod records;
 mod registry;
 mod server;

@@ -883,6 +883,59 @@ pub struct HashboardSwitchResponse {
 /// One hashboard switch change at a time.
 pub(crate) static SWITCH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// `POST /api/v1/power-price` — saves the power price used for the cost
+/// under Est. Power. Body: `{"usd_per_kwh": 0.15}`, or `{"usd_per_kwh":
+/// null}` to remove the saved price and use the default again. It applies
+/// at once and has nothing to do with hashing.
+pub(crate) async fn post_power_price(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Response {
+    if !has_same_origin_header(&headers) {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Same-origin Origin or Referer header required",
+        );
+    }
+    const SHAPE: &str =
+        "Send {\"usd_per_kwh\": a number of dollars per kWh, or null to use the default}";
+    // Read the value by hand so text, NaN or a missing field all get a
+    // plain 400 that says what is expected.
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return error_response(StatusCode::BAD_REQUEST, SHAPE);
+    };
+    let price = match value.get("usd_per_kwh") {
+        Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::Number(n)) => match n.as_f64().map(super::power_price::validate) {
+            Some(Ok(v)) => Some(v),
+            Some(Err(msg)) => return error_response(StatusCode::BAD_REQUEST, msg),
+            None => return error_response(StatusCode::BAD_REQUEST, SHAPE),
+        },
+        _ => return error_response(StatusCode::BAD_REQUEST, SHAPE),
+    };
+    let path = super::power_price::price_path_for_config(&state.config_path);
+    let saved = tokio::task::spawn_blocking(move || super::power_price::save(&path, price)).await;
+    if !matches!(saved, Ok(Ok(()))) {
+        error!("Failed to save the power price.");
+        return error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to save the power price; nothing was changed",
+        );
+    }
+    info!(usd_per_kwh = ?price, "Saved power price via web UI.");
+    let message = if price.is_some() {
+        "Power price saved."
+    } else {
+        "Saved price removed; using the US average."
+    };
+    (
+        StatusCode::OK,
+        Json(serde_json::json!({ "saved": true, "message": message })),
+    )
+        .into_response()
+}
+
 /// `POST /api/v1/hashboard` — saves one board's switch setting for the
 /// next start. Nothing changes on the running miner.
 pub(crate) async fn post_hashboard(

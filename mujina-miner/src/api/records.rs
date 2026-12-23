@@ -208,10 +208,16 @@ fn load(path: &Path) -> Option<PersistedRecords> {
 /// fsync it, then rename it over the old file, so a crash never leaves a
 /// half-written records file. The temporary file is removed on any failure.
 fn save_atomic(path: &Path, records: &PersistedRecords) -> std::io::Result<()> {
+    let text = serde_json::to_string(records).map_err(std::io::Error::other)?;
+    write_atomic(path, &text)
+}
+
+/// Writes `text` to `path` the same crash-safe way (temporary file in the
+/// same directory, fsync, rename). Shared with the saved power price.
+pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     use std::sync::atomic::Ordering;
 
-    let text = serde_json::to_string(records).map_err(std::io::Error::other)?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())

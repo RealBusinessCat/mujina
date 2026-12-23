@@ -728,6 +728,40 @@ tbody tr:last-child td {
   gap: 4px;
 }
 
+/* Est. Power card: the price field sits at the bottom right, like the
+   Force New Autotune button in its card. */
+.stat-card-power {
+  display: flex;
+  flex-direction: column;
+}
+
+.stat-card-power .stat-actions {
+  margin-top: auto;
+  padding-top: 8px;
+  justify-content: flex-end;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.price-input {
+  width: 5.5em;
+  padding: 3px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--panel-alt);
+  color: var(--text);
+  font-size: 12px;
+}
+
+.price-input:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 1px;
+}
+
+.power-price .action-status:empty {
+  display: none;
+}
+
 .btn-small {
   padding: 4px 10px;
   font-size: 13px;

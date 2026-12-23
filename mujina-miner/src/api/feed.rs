@@ -152,6 +152,15 @@ pub struct PowerSummary {
     /// Energy used since the daemon started, integrated from the power
     /// samples, in kWh.
     pub energy_kwh: f64,
+    /// Power price used for the cost, in US dollars per kWh: the saved
+    /// price, or the US average default when none is saved.
+    pub price_usd_per_kwh: f64,
+    /// True while no price is saved and the default is in use.
+    pub price_is_default: bool,
+    /// Estimated cost of the energy since boot at that price, in US
+    /// dollars, from the unrounded energy total and the estimated power
+    /// (not a wall meter).
+    pub cost_since_boot_usd: f64,
     /// Where the power figures come from, for display.
     pub note: String,
 }
@@ -400,6 +409,11 @@ pub fn build_live_feed(
     let records = super::records::global_snapshot();
     power.best_efficiency_j_per_th = records.best_efficiency_j_per_th;
     power.energy_kwh = energy_kwh_since_boot();
+    let price = super::power_price::load(&super::power_price::price_path_for_config(config_path));
+    power.price_usd_per_kwh = price.usd_per_kwh;
+    power.price_is_default = price.is_default;
+    power.cost_since_boot_usd =
+        super::power_price::cost_usd(energy_wh_since_boot() / 1000.0, price.usd_per_kwh);
     power.efficiency_5m_j_per_th = windows.m5_j_per_th.map(round1);
     power.efficiency_1h_j_per_th = windows.h1_j_per_th.map(round1);
     power.efficiency_24h_j_per_th = windows.h24_j_per_th.map(round1);
@@ -873,6 +887,9 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
                 efficiency_1h_j_per_th: None,
                 efficiency_24h_j_per_th: None,
                 energy_kwh: 0.0,
+                price_usd_per_kwh: super::power_price::DEFAULT_USD_PER_KWH,
+                price_is_default: true,
+                cost_since_boot_usd: 0.0,
                 note: "Measured from board power telemetry".to_string(),
             },
             Vec::new(),
@@ -920,6 +937,9 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
             efficiency_1h_j_per_th: None,
             efficiency_24h_j_per_th: None,
                 energy_kwh: 0.0,
+                price_usd_per_kwh: super::power_price::DEFAULT_USD_PER_KWH,
+                price_is_default: true,
+                cost_since_boot_usd: 0.0,
             note: "Estimated from chain voltage, chip frequency, active chip count, and fan PWM (Antminer S9 has no PSU current sensor)".to_string(),
         },
         chain_dc_watts,
@@ -1530,10 +1550,14 @@ pub fn record_energy_sample(now: std::time::Instant, watts: Option<f64>) {
         .sample(now, watts);
 }
 
+/// Energy used since the daemon started, in Wh, unrounded.
+fn energy_wh_since_boot() -> f64 {
+    ENERGY.lock().unwrap_or_else(|e| e.into_inner()).watt_hours
+}
+
 /// Energy used since the daemon started, in kWh.
 pub fn energy_kwh_since_boot() -> f64 {
-    let wh = ENERGY.lock().unwrap_or_else(|e| e.into_inner()).watt_hours;
-    (wh / 1000.0 * 10000.0).round() / 10000.0
+    (energy_wh_since_boot() / 1000.0 * 10000.0).round() / 10000.0
 }
 
 #[cfg(test)]

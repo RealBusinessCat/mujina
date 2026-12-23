@@ -856,4 +856,46 @@ mod tests {
             "no special case that appends off boards last"
         );
     }
+
+    /// The power price field: a labelled decimal field at the bottom right
+    /// of Est. Power, the price and its default flag from the feed (no
+    /// price written into the page), and the cost beside the energy.
+    #[test]
+    fn power_price_field_and_cost_since_boot() {
+        assert!(INDEX_HTML.contains(
+            r#"<label for="power-price" class="muted small">Power price, $ per kWh</label>"#
+        ));
+        assert!(INDEX_HTML.contains(r#"inputmode="decimal""#));
+        assert!(INDEX_HTML.contains(
+            r#"<span id="power-price-note" class="muted small" hidden>US average</span>"#
+        ));
+        let field = INDEX_HTML
+            .split(r#"<input id="power-price""#)
+            .nth(1)
+            .and_then(|rest| rest.split('>').next())
+            .expect("price field");
+        assert!(!field.contains("placeholder"), "no example price");
+        assert!(STYLE_CSS.contains(".stat-card-power .stat-actions {\n  margin-top: auto;"));
+        // No price number in the page itself; it comes from the feed.
+        for text in [APP_JS, INDEX_HTML] {
+            assert!(!text.contains("0.18"));
+            assert!(!text.contains("0.181"));
+        }
+        assert!(APP_JS.contains("el(\"power-price-note\").hidden = !power.price_is_default;"));
+        // The refresh never overwrites a focused or edited field.
+        assert!(
+            APP_JS.contains("if (priceDirty || document.activeElement === priceInput) return;")
+        );
+        assert!(APP_JS.contains(r#"} else if (e.key === "Escape") {"#));
+        assert!(APP_JS.contains(r#"priceInput.addEventListener("blur", () => savePowerPrice());"#));
+        assert!(APP_JS.contains(
+            r#"body: JSON.stringify({ usd_per_kwh: text === "" ? null : Number(text) }),"#
+        ));
+        // Cost text: $0.00 for nothing, <$0.01 under a cent, the shared
+        // formatter otherwise.
+        assert!(APP_JS.contains(r#"if (usd === 0) return "$0.00";"#));
+        assert!(APP_JS.contains(r#"if (usd < 0.01) return "<$0.01";"#));
+        assert!(APP_JS.contains(r#"return "$" + fmtNum(usd, 2);"#));
+        assert!(APP_JS.contains(r#"energy + " · " + cost"#));
+    }
 }

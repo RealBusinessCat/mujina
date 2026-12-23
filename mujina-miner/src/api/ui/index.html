@@ -47,12 +47,19 @@
           <span id="stat-hashrate-windows">— / — / —</span>
         </div>
       </div>
-      <div class="stat-card">
+      <div class="stat-card stat-card-power">
         <div id="stat-power-label" class="stat-label">Est. Power</div>
         <div id="stat-power" class="stat-value">— W</div>
-        <div class="stat-windows mono" aria-label="Energy used since boot">
+        <div class="stat-windows mono" aria-label="Energy used and its estimated cost since boot">
           <span class="muted small">Since boot</span>
           <span id="stat-energy">—</span>
+        </div>
+        <!-- Power price for the cost; saved on the miner, applies at once. -->
+        <div class="stat-actions power-price">
+          <span id="power-price-status" class="action-status small" role="status" aria-live="polite"></span>
+          <span id="power-price-note" class="muted small" hidden>US average</span>
+          <label for="power-price" class="muted small">Power price, $ per kWh</label>
+          <input id="power-price" class="price-input mono" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="12" aria-describedby="power-price-note power-price-status">
         </div>
       </div>
       <div class="stat-card">

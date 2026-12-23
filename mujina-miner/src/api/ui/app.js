@@ -87,6 +87,21 @@
     return fmtNum(kwh, 2) + " kWh";
   }
 
+  // Cost in US dollars: "$0.00" for nothing, "<$0.01" under a cent.
+  function formatCost(usd) {
+    if (typeof usd !== "number" || !Number.isFinite(usd) || usd < 0) return "";
+    if (usd === 0) return "$0.00";
+    if (usd < 0.01) return "<$0.01";
+    return "$" + fmtNum(usd, 2);
+  }
+
+  // "1.2 kWh · $0.14": the energy since boot and its estimated cost.
+  function formatEnergyAndCost(power) {
+    const energy = formatEnergy(power ? power.energy_kwh : null);
+    const cost = power ? formatCost(power.cost_since_boot_usd) : "";
+    return energy === "—" || !cost ? energy : energy + " · " + cost;
+  }
+
   function formatUptime(secs) {
     if (typeof secs !== "number" || !Number.isFinite(secs) || secs < 0) {
       return "—";
@@ -602,7 +617,8 @@
         ? fmtNum(feed.power.wall_watts, 0) + " W"
         : "— W");
 
-    setMetricText(el("stat-energy"), formatEnergy(feed.power ? feed.power.energy_kwh : null));
+    setMetricText(el("stat-energy"), formatEnergyAndCost(feed.power));
+    renderPowerPrice(feed.power);
 
     el("stat-eff-label").textContent = isEst ? "Est. Efficiency" : "Efficiency";
     setMetricText(el("stat-eff"),
@@ -1040,6 +1056,78 @@
       saveBtn.textContent = "Save";
     }
   });
+
+  // Power price field. The miner saves it and reports it in the feed with
+  // whether it is the default (US average). The refresh fills the field
+  // only while it has no focus and no unsaved edit; Escape puts the saved
+  // value back. Saves on Enter or on leaving the field.
+  const priceInput = el("power-price");
+  let priceShown = "";
+  let priceDirty = false;
+  let priceSaving = false;
+
+  // Up to four decimals, without trailing zeros, through the shared
+  // number formatter.
+  function priceText(usd) {
+    return fmtNum(usd, 4).replace(/\.?0+$/, "") || "0";
+  }
+
+  function renderPowerPrice(power) {
+    if (!power || typeof power.price_usd_per_kwh !== "number") return;
+    priceShown = priceText(power.price_usd_per_kwh);
+    el("power-price-note").hidden = !power.price_is_default;
+    if (priceDirty || document.activeElement === priceInput) return;
+    priceInput.value = priceShown;
+  }
+
+  function setPriceStatus(msg, ok) {
+    setStatus(el("power-price-status"), "action-status small", msg, ok);
+  }
+
+  async function savePowerPrice() {
+    if (!priceDirty || priceSaving) return;
+    const text = priceInput.value.trim();
+    // Empty means: remove the saved price and use the US average.
+    if (text !== "" && !/^(\d+\.?\d*|\.\d+)$/.test(text)) {
+      setPriceStatus("Enter the price in dollars per kWh, or leave it empty for the US average.", false);
+      return;
+    }
+    priceSaving = true;
+    try {
+      const resp = await fetch("/api/v1/power-price", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Mujina-Action": "1" },
+        body: JSON.stringify({ usd_per_kwh: text === "" ? null : Number(text) }),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        priceDirty = false;
+        setPriceStatus(body.message || "Saved.", true);
+        refresh();
+      } else {
+        setPriceStatus(body.error || "Failed to save the power price (HTTP " + resp.status + ")", false);
+      }
+    } catch (_err) {
+      setPriceStatus("Network error while saving the power price.", false);
+    } finally {
+      priceSaving = false;
+    }
+  }
+
+  priceInput.addEventListener("input", () => {
+    priceDirty = priceInput.value.trim() !== priceShown;
+  });
+  priceInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      savePowerPrice();
+    } else if (e.key === "Escape") {
+      priceInput.value = priceShown;
+      priceDirty = false;
+      setPriceStatus("", true);
+    }
+  });
+  priceInput.addEventListener("blur", () => savePowerPrice());
 
   // Hashboard switches, one per board, shown in the board's table row. A
   // change is saved at once and takes effect the next time the miner

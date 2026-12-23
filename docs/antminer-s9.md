@@ -1139,7 +1139,9 @@ The page at `/` refreshes every 5 s and shows:
   miner state with its reason and autotuner progress, the time of the
   last update, and a **Reboot Miner** button (asks for confirmation).
 - **Summary cards:** total hashrate with 5 min / 1 h / 1 day averages;
-  estimated power and energy used since boot; estimated efficiency with
+  estimated power, energy used since boot and its estimated cost, with
+  a **Power price, $ per kWh** field at the bottom right of the card;
+  estimated efficiency with
   the best value since boot and 5 min / 1 h / 24 h averages; uptime and last
   boot time; and the autotuner stage with a **Force New Autotune**
   button (asks "For real?" before it acts).
@@ -1180,6 +1182,30 @@ The page at `/` refreshes every 5 s and shows:
 
 Green confirmations fade after a few seconds. Errors, and the reboot
 prompt after a pool save, stay until dismissed or replaced.
+
+### Power price and cost since boot
+
+The Est. Power card shows the energy used since boot with its cost, for
+example "1.2 kWh · $0.22". The cost uses the miner's estimated power,
+not a wall meter. Until you save a price it uses a US average of
+$0.18 per kWh, and the field shows a small **US average** note. That is
+the US residential average of 18.10 cents/kWh for the 12 months ending
+October 2026 (preliminary), from the EIA Electric Power Monthly,
+Table 5.3, released December 22, 2026.
+
+- Type a price and press Enter or leave the field to save it. It
+  applies at once: no restart, and it has nothing to do with hashing.
+  Escape puts the saved value back.
+- Prices from 0 to 10 dollars per kWh with up to four decimals are
+  accepted; 0 shows a cost of $0.00. Clearing the field and saving
+  removes the saved price and goes back to the US average.
+- The price is saved on the miner in `mujina-power-price.json`, next to
+  the records file, so it survives a restart and shows on every device.
+  It is a setting, not a record: nothing else clears it. A missing or
+  unreadable file means the US average.
+- The page sends it as `POST /api/v1/power-price` with
+  `{"usd_per_kwh": number}` or `{"usd_per_kwh": null}`, with the same
+  same-origin and `X-Mujina-Action` checks as the other settings.
 
 ### Hashboard switches
 

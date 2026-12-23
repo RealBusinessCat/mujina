@@ -222,6 +222,10 @@ pub(crate) fn build_router_with_state(state: SharedState) -> Router {
         .route("/favicon.ico", routing::get(ui::get_favicon_ico))
         .route("/api/v1/fan", routing::post(control::post_fan))
         .route("/api/v1/hashboard", routing::post(control::post_hashboard))
+        .route(
+            "/api/v1/power-price",
+            routing::post(control::post_power_price),
+        )
         .route("/api/v1/feed", routing::get(feed::get_feed))
         .route("/api/v1/config", routing::post(control::post_config))
         .route("/api/v1/reboot", routing::post(control::post_reboot))
@@ -1640,6 +1644,130 @@ mod tests {
         assert!(saved.contains("MUJINA_POOL_USER=bc1qworker.s9"));
         assert!(saved.contains("MUJINA_POOL_PASS=existing-pass"));
         assert!(saved.contains("MUJINA_S9_AUTOTUNE=auto"));
+    }
+
+    /// The power price: checked, saved beside the config, shown in the
+    /// feed at once, cleared back to the default, and protected like the
+    /// other settings.
+    #[tokio::test]
+    async fn power_price_is_checked_saved_and_cleared_back_to_the_default() {
+        let dir = std::env::temp_dir().join(format!("mujina-price-api-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = dir.join("mujina.env");
+        let price_file = super::super::power_price::price_path_for_config(&config);
+        let (router, _b, _m) = build_control_router(
+            MinerTelemetry::default(),
+            vec![],
+            config.clone(),
+            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            Arc::new(|| {}),
+        );
+        let post = |body: &'static str, site: &'static str| {
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/v1/power-price")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(CSRF_ACTION_HEADER, "1")
+                .header("sec-fetch-site", site)
+                .header(header::HOST, "127.0.0.1:7785")
+                .header(header::ORIGIN, "http://127.0.0.1:7785")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        let feed_price = || {
+            let feed =
+                crate::api::feed::build_live_feed(&MinerTelemetry::default(), false, &config);
+            (feed.power.price_usd_per_kwh, feed.power.price_is_default)
+        };
+
+        // A new miner uses the US average.
+        assert_eq!(feed_price(), (0.18, true));
+
+        let resp = router
+            .clone()
+            .oneshot(post(r#"{"usd_per_kwh":0.1234}"#, "same-origin"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(feed_price(), (0.1234, false));
+
+        // Bad values get a 400 and leave the saved price alone.
+        for bad in [
+            r#"{"usd_per_kwh":-0.1}"#,
+            r#"{"usd_per_kwh":10.5}"#,
+            r#"{"usd_per_kwh":0.12345}"#,
+            r#"{"usd_per_kwh":"0.2"}"#,
+            r#"{"usd_per_kwh":NaN}"#,
+            r#"{"usd_per_kwh":Infinity}"#,
+            r#"{"usd_per_kwh":1e999}"#,
+            r#"{}"#,
+            "cheap",
+        ] {
+            let resp = router
+                .clone()
+                .oneshot(post(bad, "same-origin"))
+                .await
+                .unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "{bad}");
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            let text = String::from_utf8(body.to_vec()).unwrap();
+            assert!(
+                text.contains("power price") || text.contains("usd_per_kwh"),
+                "{bad}: {text}"
+            );
+            assert_eq!(feed_price(), (0.1234, false), "{bad}");
+        }
+
+        // A cross-site request is refused before it is read.
+        let resp = router
+            .clone()
+            .oneshot(post(r#"{"usd_per_kwh":1}"#, "cross-site"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(feed_price(), (0.1234, false));
+
+        // Saving exactly the default is a saved price; 0 is valid too.
+        let resp = router
+            .clone()
+            .oneshot(post(r#"{"usd_per_kwh":0.18}"#, "same-origin"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(feed_price(), (0.18, false));
+        let resp = router
+            .clone()
+            .oneshot(post(r#"{"usd_per_kwh":0}"#, "same-origin"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(feed_price(), (0.0, false));
+        assert_eq!(
+            crate::api::feed::build_live_feed(&MinerTelemetry::default(), false, &config)
+                .power
+                .cost_since_boot_usd,
+            0.0
+        );
+
+        // The file is what survives a restart.
+        assert!(price_file.exists());
+
+        // Clearing removes the saved price and returns to the default.
+        let resp = router
+            .clone()
+            .oneshot(post(r#"{"usd_per_kwh":null}"#, "same-origin"))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(!price_file.exists());
+        assert_eq!(feed_price(), (0.18, true));
+
+        // Only POST is routed.
+        let resp = get_response(router.clone(), "/api/v1/power-price").await;
+        assert_eq!(resp.status(), StatusCode::METHOD_NOT_ALLOWED);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
