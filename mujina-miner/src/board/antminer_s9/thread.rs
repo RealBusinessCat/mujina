@@ -1324,6 +1324,10 @@ mod tests {
     use crate::job_source::test_blocks::block_881423;
     use std::sync::atomic::AtomicUsize;
 
+    /// Clock writes a test board records: (None, Hz) for a broadcast,
+    /// (Some(chip), Hz) for one chip. A named type keeps clippy happy.
+    type ClockLog = Arc<Mutex<Vec<(Option<u8>, u32)>>>;
+
     #[derive(Clone, Default)]
     struct Sim {
         pushed: Arc<Mutex<Vec<Vec<u32>>>>,
@@ -1341,7 +1345,7 @@ mod tests {
         /// Make restarts fail.
         fail_restart: bool,
         /// Clock writes in order: (None, Hz) broadcast, (Some(chip), Hz) one chip.
-        clocks: Arc<Mutex<Vec<(Option<u8>, u32)>>>,
+        clocks: ClockLog,
     }
 
     fn cool() -> Temperature {
