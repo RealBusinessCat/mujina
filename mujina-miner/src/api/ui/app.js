@@ -578,30 +578,26 @@
 
     const pool = feed.pool || {};
     el("pool-url").textContent = pool.url || "(not configured)";
+    const fb = fallbackView(pool, feed.config);
     el("pool-active").textContent =
       pool.active === "fallback"
         ? "Fallback (primary down)"
-        : pool.fallback_url
+        : fb.standby
           ? "Primary (fallback standing by)"
           : "Primary";
     el("pool-worker").textContent = pool.worker || "—";
     // A pool the daemon refused to start (invalid settings); plain text only.
     el("pool-setup-error").textContent = pool.setup_error || "";
     el("pool-setup-error").hidden = !pool.setup_error;
-    const hasFallback = Boolean(pool.fallback_url);
-    el("pool-fallback-row").hidden = !hasFallback;
-    if (hasFallback) {
-      el("fallback-pool-url").textContent = pool.fallback_url;
-      el("fallback-pool-worker").textContent = pool.fallback_worker || "—";
+    el("pool-fallback-row").hidden = !fb.show;
+    if (fb.show) {
+      el("fallback-pool-url").textContent = fb.url;
+      el("fallback-pool-worker").textContent = fb.worker || "—";
       // The fallback badge sits on the left of its own row.
-      const st = pool.fallback_status || "";
-      const fallbackBadge = {
-        active: ["Active", "badge-running"],
-        standby: ["Standby", "badge-muted"],
-        disconnected: ["Disconnected", "badge-fault"],
-      }[st] || ["—", "badge-muted"];
-      setBadge(el("fallback-status-badge"), fallbackBadge[0], fallbackBadge[1]);
-      el("fallback-role").textContent = st === "active" ? "Fallback (mining)" : "Fallback";
+      setBadge(el("fallback-status-badge"), fb.badge[0], fb.badge[1]);
+      el("fallback-role").textContent = fb.role;
+      el("fallback-saved-note").textContent = fb.note;
+      el("fallback-saved-note").hidden = !fb.note;
     }
     setMetricText(el("pool-diff"), pool.difficulty == null ? "—" : fmtCount(pool.difficulty));
 
@@ -1084,6 +1080,49 @@
       btn.focus();
       refresh();
     }
+  }
+
+  // What the fallback pool row shows, from the pool the running miner has
+  // loaded (pool.fallback_*) and the one saved in the env file (cfg). A
+  // loaded fallback is shown with its real status, because that is what
+  // the miner would use; a saved one that differs, or was cleared, gets a
+  // note, as it only applies after a reboot. A blank saved fallback worker
+  // means the primary's worker. Passwords are not compared (never sent to
+  // the page). Without the saved settings (cfg null) only the loaded pool
+  // is shown, as before.
+  function fallbackView(pool, cfg) {
+    const loaded = pool.fallback_url || "";
+    const view = { show: false, url: "", worker: "", badge: ["—", "badge-muted"], role: "Fallback", note: "", standby: false };
+    if (loaded) {
+      const st = pool.fallback_status || "";
+      view.show = true;
+      view.standby = true;
+      view.url = loaded;
+      view.worker = pool.fallback_worker || "";
+      view.badge = {
+        active: ["Active", "badge-running"],
+        standby: ["Standby", "badge-muted"],
+        disconnected: ["Disconnected", "badge-fault"],
+      }[st] || ["—", "badge-muted"];
+      view.role = st === "active" ? "Fallback (mining)" : "Fallback";
+    }
+    if (!cfg) return view;
+    const saved = cfg.fallback_pool_url || "";
+    const savedWorker = cfg.fallback_pool_user || cfg.pool_user || "";
+    if (!loaded && saved) {
+      // Saved but not loaded yet: show it, without claiming a standby.
+      view.show = true;
+      view.url = saved;
+      view.worker = savedWorker;
+      view.badge = ["Not loaded", "badge-muted"];
+      view.role = "Fallback (saved)";
+      view.note = "Applies after reboot";
+    } else if (loaded && !saved) {
+      view.note = "Removed after reboot";
+    } else if (loaded && (saved !== loaded || savedWorker !== view.worker)) {
+      view.note = "Saved: " + saved + (savedWorker ? " (" + savedWorker + ")" : "") + ". Applies after reboot";
+    }
+    return view;
   }
 
   // Ask the browser's confirm box, then request a graceful reboot. Used by

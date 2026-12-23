@@ -1033,6 +1033,14 @@ tbody tr:last-child td {
   white-space: nowrap;
 }
 
+/* Saved fallback that differs from the loaded one: rest of the row. */
+.pool-saved-note {
+  grid-column: 5 / -1;
+  color: var(--status-amber);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 /* Keep pool URLs on one line so the port never wraps under the host. */
 .pool-url-kv .v {
   white-space: nowrap;
@@ -1047,6 +1055,10 @@ tbody tr:last-child td {
   }
 
   .pool-row {
+    grid-column: auto;
+  }
+
+  .pool-saved-note {
     grid-column: auto;
   }
 }

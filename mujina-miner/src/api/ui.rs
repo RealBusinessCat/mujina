@@ -292,7 +292,7 @@ mod tests {
         // and pool URLs stay on one line on desktop widths.
         assert!(STYLE_CSS.contains("grid-template-columns: subgrid;"));
         assert!(STYLE_CSS.contains(".pool-url-kv .v {"));
-        assert!(APP_JS.contains(r#"el("pool-fallback-row").hidden = !hasFallback;"#));
+        assert!(APP_JS.contains(r#"el("pool-fallback-row").hidden = !fb.show;"#));
     }
 
     /// Edit opens the form, Cancel discards edits, and a successful save
@@ -555,6 +555,46 @@ mod tests {
         // Power, hashrate and efficiency are never formatted around it.
         assert!(!APP_JS.contains("wall_watts.toFixed"));
         assert!(!APP_JS.contains("hashrate_ths).toFixed"));
+    }
+
+    /// A fallback pool saved in the env file but not loaded by the running
+    /// miner is still shown ("Not loaded", "Applies after reboot"); a saved
+    /// one that differs or was cleared gets a note while the loaded one
+    /// keeps its real status; the standby text needs a loaded fallback.
+    #[test]
+    fn saved_fallback_pool_is_shown_until_it_is_loaded() {
+        assert!(APP_JS.contains("const fb = fallbackView(pool, feed.config);"));
+        assert!(APP_JS.contains(
+            r#": fb.standby
+          ? "Primary (fallback standing by)""#
+        ));
+        assert!(
+            APP_JS.contains(r#"if (!cfg) return view;"#),
+            "no config: as before"
+        );
+        assert!(APP_JS.contains(r#"cfg.fallback_pool_user || cfg.pool_user || """#));
+        assert!(APP_JS.contains(r#"view.badge = ["Not loaded", "badge-muted"];"#));
+        assert!(APP_JS.contains(r#"view.note = "Applies after reboot";"#));
+        assert!(APP_JS.contains(r#"view.note = "Removed after reboot";"#));
+        assert!(APP_JS.contains(r#"saved !== loaded || savedWorker !== view.worker"#));
+        assert!(APP_JS.contains(r#"". Applies after reboot""#));
+        assert!(
+            INDEX_HTML
+                .contains(r#"<div id="fallback-saved-note" class="pool-saved-note" hidden></div>"#)
+        );
+        let view = APP_JS
+            .split("function fallbackView(")
+            .nth(1)
+            .and_then(|r| {
+                r.split(
+                    "
+  }
+",
+                )
+                .next()
+            })
+            .expect("fallbackView");
+        assert!(!view.contains("pass"), "passwords are never compared");
     }
 
     /// Force New Autotune and Apply now share one inline "For real?" /
