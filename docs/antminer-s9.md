@@ -1140,7 +1140,7 @@ The page at `/` refreshes every 5 s and shows:
   last update, and a **Reboot Miner** button (asks for confirmation).
 - **Summary cards:** total hashrate with 5 min / 1 h / 1 day averages;
   estimated power and energy used since boot; estimated efficiency with
-  the best-ever value and 5 min / 1 h / 24 h averages; uptime and last
+  the best value since boot and 5 min / 1 h / 24 h averages; uptime and last
   boot time; and the autotuner stage with a **Force New Autotune**
   button (asks "For real?" before it acts).
 - **Pool & Shares:** one row per pool with its status badge, URL,
@@ -1289,12 +1289,16 @@ on the tested S9i (see [Two-stage autotuner](#two-stage-autotuner) for
 the formula). Estimated values are flagged `estimated: true` in JSON
 and `Est.` in the UI.
 
-The best-ever efficiency is only recorded once tuning has finished
-(autotuner locked or disabled) and the miner has then hashed steadily
-for 15 minutes, so a short lucky window during tuning cannot set it.
-Best-ever efficiency, best share difficulty and blocks found are kept
-in `mujina-records.json` next to `MUJINA_CONFIG_PATH` (normally
-`/boot/mujina-records.json`).
+The best efficiency is a since-boot value: it starts empty every time
+the program starts, the same clock as "Since boot" under Est. Power.
+It is only recorded once tuning has finished (autotuner locked or
+disabled) and the miner has then hashed steadily for 15 minutes, so a
+short lucky window during tuning cannot set it. Only the all-time best
+share difficulty and the number of blocks found survive a restart. They
+are kept in `mujina-records.json` next to `MUJINA_CONFIG_PATH`
+(normally `/boot/mujina-records.json`). A records file from an older
+build may still hold a best efficiency; it is ignored and dropped at the
+next save.
 
 ### Security controls
 

@@ -141,8 +141,8 @@ pub struct PowerSummary {
     pub estimated: bool,
     pub wall_watts: f64,
     pub efficiency_j_per_th: Option<f64>,
-    /// Lowest valid steady estimated efficiency recorded so far (J/TH),
-    /// persisted across reboots when the state file is writable.
+    /// Lowest valid steady estimated efficiency since the program started
+    /// (J/TH); empty again after every restart, never saved.
     pub best_efficiency_j_per_th: Option<f64>,
     /// Rolling power-weighted 5 min / 1 h / 24 h efficiency (J/TH), null
     /// until that window holds enough powered samples.
@@ -391,7 +391,7 @@ pub fn build_live_feed(
 
     let (mut power, chain_watts) = estimate_power(telemetry, &fans);
     super::records::configure_from_config(config_path);
-    // Best Ever efficiency only counts once autotuning is finished and the
+    // The since-boot best efficiency only counts once autotuning is finished and the
     // miner has then hashed steadily for 15 minutes.
     super::records::observe_sustained_efficiency(
         std::time::Instant::now(),

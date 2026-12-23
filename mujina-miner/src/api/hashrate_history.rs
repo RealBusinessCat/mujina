@@ -42,7 +42,7 @@ pub struct HashrateHistory {
     powered_run_start: Option<Instant>,
     /// Time of the latest powered sample.
     last_powered: Option<Instant>,
-    /// Latest time the autotuner was seen actively tuning. Best Ever
+    /// Latest time the autotuner was seen actively tuning. The since-boot best
     /// efficiency ignores everything up to this point, so its 15-minute
     /// steady-state window starts fresh once tuning is over.
     last_tuning: Option<Instant>,
@@ -83,7 +83,7 @@ pub const MIN_POWERED_SAMPLES: u64 = 6;
 /// The sampler records every 10 s, so this tolerates two missed samples.
 pub const MAX_POWERED_GAP: Duration = Duration::from_secs(30);
 
-/// Continuous powered sampling required before Best Ever efficiency may update.
+/// Continuous powered sampling required before the since-boot best efficiency may update.
 pub const BEST_EFFICIENCY_WINDOW: Duration = Duration::from_secs(15 * 60);
 
 /// Hashrate below which a sample adds nothing to the efficiency averages
@@ -193,7 +193,7 @@ impl HashrateHistory {
     }
 
     /// Note whether the autotuner is actively tuning at now. While it is,
-    /// the Best Ever efficiency window keeps restarting, so a fresh 15
+    /// the since-boot best efficiency window keeps restarting, so a fresh 15
     /// minutes of steady-state hashing is required after tuning finishes.
     /// The first finished observation after tuning also counts as the end
     /// of tuning, so the 15 minutes start when the autotuner locks.
@@ -206,11 +206,11 @@ impl HashrateHistory {
 
     /// Power-weighted efficiency (J/TH) over the last 15 minutes, but only
     /// once powered samples have arrived continuously for at least 15
-    /// minutes. Used to qualify Best Ever efficiency records.
+    /// minutes. Used to qualify the since-boot best efficiency.
     ///
     /// The continuous run only counts from the last time the autotuner was
     /// seen tuning, and nothing qualifies while that moment is less than 15
-    /// minutes ago, so tuning sweeps can never set a Best Ever record.
+    /// minutes ago, so tuning sweeps can never set a since-boot best.
     pub fn sustained_efficiency_15m(&self, now: Instant) -> Option<f64> {
         let (mut start, last) = (self.powered_run_start?, self.last_powered?);
         if now.saturating_duration_since(last) > MAX_POWERED_GAP {
@@ -260,7 +260,7 @@ pub fn note_global_autotuner(now: Instant, tuning: bool) {
         .note_autotuner(now, tuning);
 }
 
-/// Read the sustained 15-minute efficiency used for Best Ever records.
+/// Read the sustained 15-minute efficiency used for the since-boot best efficiency.
 pub fn global_sustained_efficiency_15m(now: Instant) -> Option<f64> {
     let g = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     g.as_ref().and_then(|h| h.sustained_efficiency_15m(now))

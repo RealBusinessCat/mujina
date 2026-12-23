@@ -133,7 +133,7 @@ pub async fn serve(
                         let now = std::time::Instant::now();
                         super::hashrate_history::record_global_with_power(now, hs, watts);
                         super::feed::record_energy_sample(now, watts);
-                        // Consider Best Ever after recording, so the newest
+                        // Consider the since-boot best after recording, so the newest
                         // sample is part of the sustained 15-minute window.
                         let boards = sampler_registry
                             .lock()

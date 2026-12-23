@@ -1,13 +1,17 @@
-//! Persistent "best ever" records for the status UI.
+//! Records for the status UI.
 //!
-//! Tracks three lifetime records:
-//! - the lowest valid estimated efficiency (J/TH),
-//! - the highest share difficulty found (session and all-time),
+//! Two all-time records survive a restart:
+//! - the highest share difficulty found (also tracked per session),
 //! - the total number of valid Bitcoin blocks found.
+//!
+//! The best sustained efficiency (J/TH) is a since-boot value: it lives
+//! only in memory and starts empty every time the program starts.
 //!
 //! The all-time values are stored in one small JSON state file next to the
 //! daemon config (normally `/boot/mujina-records.json`). If that location is
-//! read-only or the write fails, the records simply stay in memory.
+//! read-only or the write fails, the records simply stay in memory. Older
+//! files may still hold `best_efficiency_j_per_th`; it is ignored on load
+//! and dropped at the next save.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -17,12 +21,10 @@ use serde::{Deserialize, Serialize};
 /// File name of the records state file (placed beside the daemon config).
 pub const RECORDS_FILE_NAME: &str = "mujina-records.json";
 
-/// Values persisted across reboots.
+/// Values persisted across reboots. Unknown fields (such as the old
+/// `best_efficiency_j_per_th`) are ignored when loading.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct PersistedRecords {
-    /// Lowest valid estimated efficiency seen so far (J/TH).
-    #[serde(default)]
-    pub best_efficiency_j_per_th: Option<f64>,
     /// Highest submitted share difficulty seen so far.
     #[serde(default)]
     pub best_share_difficulty: Option<f64>,
@@ -34,6 +36,7 @@ pub struct PersistedRecords {
 /// Snapshot of all records for the live feed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RecordsSnapshot {
+    /// Lowest sustained efficiency since the program started (J/TH).
     pub best_efficiency_j_per_th: Option<f64>,
     pub best_share_difficulty_session: Option<f64>,
     pub best_share_difficulty_all_time: Option<f64>,
@@ -45,6 +48,8 @@ pub struct RecordsSnapshot {
 pub struct Records {
     persisted: PersistedRecords,
     session_best_share: Option<f64>,
+    /// Lowest sustained efficiency since the program started; never saved.
+    session_best_efficiency: Option<f64>,
     path: Option<PathBuf>,
     loaded: bool,
     /// True when the state file exists but could not be read or parsed.
@@ -71,13 +76,6 @@ impl Records {
             // Merge rather than overwrite so values collected before the
             // path was known are not lost.
             let p = &mut self.persisted;
-            if let Some(v) = saved.best_efficiency_j_per_th
-                && v.is_finite()
-                && v > 0.0
-                && p.best_efficiency_j_per_th.is_none_or(|cur| v < cur)
-            {
-                p.best_efficiency_j_per_th = Some(v);
-            }
             if let Some(v) = saved.best_share_difficulty
                 && v.is_finite()
                 && v > 0.0
@@ -89,28 +87,26 @@ impl Records {
         }
     }
 
-    /// Consider a sustained efficiency reading. Returns true if a new record
-    /// was set.
+    /// Consider a sustained efficiency reading for the since-boot best.
+    /// Returns true if a new best was set. Nothing is written to disk.
     ///
     /// `sustained_15m_j_per_th` is the power-weighted 15-minute efficiency,
     /// and is `None` until powered samples have arrived continuously for at
     /// least 15 minutes (see `hashrate_history::sustained_efficiency_15m`).
     /// Short warmup periods or share-variance spikes therefore cannot set a
-    /// bogus Best Ever record.
+    /// bogus best.
     pub fn observe_efficiency(&mut self, sustained_15m_j_per_th: Option<f64>) -> bool {
         let Some(candidate) = sustained_15m_j_per_th.filter(|e| e.is_finite() && *e > 0.0) else {
             return false;
         };
         let candidate = (candidate * 10.0).round() / 10.0;
         if self
-            .persisted
-            .best_efficiency_j_per_th
+            .session_best_efficiency
             .is_some_and(|best| candidate >= best)
         {
             return false;
         }
-        self.persisted.best_efficiency_j_per_th = Some(candidate);
-        self.save();
+        self.session_best_efficiency = Some(candidate);
         true
     }
 
@@ -143,7 +139,7 @@ impl Records {
     /// Current snapshot of all records.
     pub fn snapshot(&self) -> RecordsSnapshot {
         RecordsSnapshot {
-            best_efficiency_j_per_th: self.persisted.best_efficiency_j_per_th,
+            best_efficiency_j_per_th: self.session_best_efficiency,
             best_share_difficulty_session: self.session_best_share,
             best_share_difficulty_all_time: self.persisted.best_share_difficulty,
             blocks_found: self.persisted.blocks_found,
@@ -247,11 +243,11 @@ fn save_atomic(path: &Path, records: &PersistedRecords) -> std::io::Result<()> {
 
 static RECORDS: Mutex<Records> = Mutex::new(Records {
     persisted: PersistedRecords {
-        best_efficiency_j_per_th: None,
         best_share_difficulty: None,
         blocks_found: 0,
     },
     session_best_share: None,
+    session_best_efficiency: None,
     path: None,
     loaded: false,
     load_failed: false,
@@ -280,10 +276,11 @@ pub fn record_share_global(difficulty: f64, is_block: bool) {
     with_records(|r| r.record_share(difficulty, is_block));
 }
 
-/// Consider the sustained 15-minute efficiency at `now` for Best Ever.
+/// Consider the sustained 15-minute efficiency at `now` for the
+/// since-boot best.
 ///
 /// `autotuner_stages` are the stage strings reported by the boards. If any
-/// autotuner is still tuning, the efficiency window restarts, so Best Ever
+/// autotuner is still tuning, the efficiency window restarts, so the best
 /// efficiency is only recorded after tuning has finished (locked or
 /// disabled) and 15 minutes of steady-state hashing have followed.
 pub fn observe_sustained_efficiency<'a>(
@@ -386,10 +383,14 @@ mod tests {
         r.record_share(5.0e6, false);
         r.record_share(10.0, true);
 
+        assert_eq!(r.snapshot().best_efficiency_j_per_th, Some(75.6));
+
+        // A restart: best share and blocks come back, the efficiency
+        // best starts empty.
         let mut reloaded = Records::default();
         reloaded.set_path(path.clone());
         let s = reloaded.snapshot();
-        assert_eq!(s.best_efficiency_j_per_th, Some(75.6));
+        assert_eq!(s.best_efficiency_j_per_th, None);
         assert_eq!(s.best_share_difficulty_all_time, Some(5.0e6));
         assert_eq!(s.best_share_difficulty_session, None);
         assert_eq!(s.blocks_found, 1);
@@ -448,6 +449,51 @@ mod tests {
         broken.record_share(1.0e12, true);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A records file from before the change, still holding a best
+    /// efficiency, loads its best share and blocks without errors; the
+    /// old efficiency is not shown and is dropped at the next save.
+    #[test]
+    fn an_old_records_file_with_a_best_efficiency_loads_without_it() {
+        let dir = std::env::temp_dir().join(format!("mujina-old-records-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(RECORDS_FILE_NAME);
+        std::fs::write(
+            &path,
+            r#"{"best_efficiency_j_per_th":65.3,"best_share_difficulty":123456.0,"blocks_found":2}"#,
+        )
+        .unwrap();
+
+        let mut r = Records::default();
+        r.set_path(path.clone());
+        let s = r.snapshot();
+        assert_eq!(s.best_efficiency_j_per_th, None);
+        assert_eq!(s.best_share_difficulty_all_time, Some(123456.0));
+        assert_eq!(s.blocks_found, 2);
+        assert!(!r.load_failed);
+
+        // A new best share saves; the old efficiency is gone from the file.
+        r.record_share(200000.0, false);
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("efficiency"), "{text}");
+        assert!(text.contains("\"blocks_found\":2"), "{text}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The since-boot best efficiency is never written to the file.
+    #[test]
+    fn the_efficiency_best_is_never_saved() {
+        let dir = std::env::temp_dir().join(format!("mujina-eff-nosave-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(RECORDS_FILE_NAME);
+        let _ = std::fs::remove_file(&path);
+        let mut r = Records::default();
+        r.set_path(path.clone());
+        assert!(r.observe_efficiency(Some(70.0)));
+        assert!(!path.exists(), "an efficiency best alone writes nothing");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
