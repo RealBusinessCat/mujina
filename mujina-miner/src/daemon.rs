@@ -134,9 +134,8 @@ impl Daemon {
         let (source_cmd_tx, source_cmd_rx) = mpsc::channel(10);
 
         if pool_ready && let Ok(pool_url) = env::var("MUJINA_POOL_URL") {
-            // Use Stratum v1 source
-            let pool_user =
-                env::var("MUJINA_POOL_USER").unwrap_or_else(|_| "mujina-testing".to_string());
+            // pool_configured() already checked that the worker is set.
+            let pool_user = env::var("MUJINA_POOL_USER").unwrap_or_default();
             let pool_pass = env::var("MUJINA_POOL_PASS").unwrap_or_else(|_| "x".to_string());
 
             let primary_spec = PoolSpec {
@@ -183,7 +182,7 @@ impl Daemon {
                         error!("Forced rate wrapper error: {}", e);
                     }
                 });
-            } else if let Some(fallback) = FallbackPool::from_env() {
+            } else if let Some(fallback) = FallbackPool::from_env(&primary_spec.user) {
                 // Primary + fallback behind a failover switch.
                 info!(fallback_url = %fallback.url, "Fallback pool configured.");
                 let (p_event_tx, p_event_rx) = mpsc::channel::<SourceEvent>(100);
@@ -469,20 +468,20 @@ struct FallbackPool {
 }
 
 impl FallbackPool {
-    fn from_env() -> Option<Self> {
-        Self::from_vars(|k| env::var(k).ok())
+    fn from_env(primary_user: &str) -> Option<Self> {
+        Self::from_vars(|k| env::var(k).ok(), primary_user)
     }
 
     /// Builds from a variable lookup; None when no fallback URL is set.
-    fn from_vars(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
+    /// The worker defaults to the primary pool's worker.
+    fn from_vars(get: impl Fn(&str) -> Option<String>, primary_user: &str) -> Option<Self> {
         let url = get("MUJINA_FALLBACK_POOL_URL")
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())?;
         let user = get("MUJINA_FALLBACK_POOL_USER")
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty())
-            .or_else(|| get("MUJINA_POOL_USER"))
-            .unwrap_or_else(|| "mujina-testing".to_string());
+            .unwrap_or_else(|| primary_user.to_string());
         let pass = get("MUJINA_FALLBACK_POOL_PASS")
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| "x".to_string());
@@ -496,16 +495,21 @@ mod fallback_pool_tests {
 
     #[test]
     fn fallback_pool_is_optional_and_defaults_sensibly() {
-        assert!(FallbackPool::from_vars(|_| None).is_none());
+        assert!(FallbackPool::from_vars(|_| None, "primary.worker").is_none());
         assert!(
-            FallbackPool::from_vars(|k| (k == "MUJINA_FALLBACK_POOL_URL").then(|| " ".into()))
-                .is_none()
+            FallbackPool::from_vars(
+                |k| (k == "MUJINA_FALLBACK_POOL_URL").then(|| " ".into()),
+                "primary.worker"
+            )
+            .is_none()
         );
-        let f = FallbackPool::from_vars(|k| match k {
-            "MUJINA_FALLBACK_POOL_URL" => Some("stratum+tcp://backup.example:3333".into()),
-            "MUJINA_POOL_USER" => Some("primary.worker".into()),
-            _ => None,
-        })
+        let f = FallbackPool::from_vars(
+            |k| {
+                (k == "MUJINA_FALLBACK_POOL_URL")
+                    .then(|| "stratum+tcp://backup.example:3333".into())
+            },
+            "primary.worker",
+        )
         .unwrap();
         assert_eq!(f.url, "stratum+tcp://backup.example:3333");
         assert_eq!(f.user, "primary.worker", "falls back to the primary worker");
