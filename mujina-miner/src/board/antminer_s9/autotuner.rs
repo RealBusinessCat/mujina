@@ -926,9 +926,11 @@ impl Autotuner {
     /// the baseline the chain was brought up at. Per chain: measure the
     /// baseline, step the voltage toward the saved one by `voltage_step_mv`
     /// every `settle_duration` (the Stage 1 step size), apply the saved
-    /// clocks, then measure them over `verify_window`. A chain far below
-    /// the expected hashrate goes back to its baseline once, for the rest
-    /// of the run. The profile file is never rewritten here.
+    /// clocks, then measure them over `verify_window`. A chain that fails
+    /// is restarted and walks to the saved voltage again; after a second
+    /// failure it gets the slow restart and walks to the fallback voltage;
+    /// after that it stays at its baseline for the rest of the run. The
+    /// profile file is never rewritten here.
     pub fn resume_profile(
         config: AutotunerConfig,
         starts: &[(u8, usize, u32, u32)],
@@ -954,6 +956,8 @@ impl Autotuner {
                     reference_ratio: 1.0,
                     last_good_mv: base_v,
                     weak_at_baseline: [false; EXPECTED_CHIPS_ON_CHAIN],
+                    weak_logged: [false; EXPECTED_CHIPS_ON_CHAIN],
+                    baseline_weak_logged: false,
                     outcome: ResumeOutcome::Walking,
                     reason: String::new(),
                     since_unix: unix_now(),
@@ -2277,9 +2281,12 @@ struct ResumeState {
     chip_freqs: [u32; EXPECTED_CHIPS_ON_CHAIN],
     trimmed_down: [bool; EXPECTED_CHIPS_ON_CHAIN],
     step: ResumeStep,
-    /// Voltages to walk to, in order: the saved one, then the fallback.
+    /// Voltages to walk to: the saved one, then the fallback (when it lies
+    /// between the saved and the configured voltage).
     targets: Vec<u32>,
     /// Index of the current walk target; past the end means no more walks.
+    /// The saved voltage is tried at the start and again after the first
+    /// restart; after the second restart the walk goes to the fallback.
     target_idx: usize,
     /// Restarts used so far (at most two).
     restarts: u8,
@@ -2290,6 +2297,10 @@ struct ResumeState {
     last_good_mv: u32,
     /// Chips already weak at the baseline; only new ones count as dropouts.
     weak_at_baseline: [bool; EXPECTED_CHIPS_ON_CHAIN],
+    /// Weak chips already logged on the walk (one line per chip per run).
+    weak_logged: [bool; EXPECTED_CHIPS_ON_CHAIN],
+    /// The chips weak at the first clean baseline check have been logged.
+    baseline_weak_logged: bool,
     outcome: ResumeOutcome,
     /// Why the walk is not on the saved settings (empty when held).
     reason: String,
@@ -2347,6 +2358,16 @@ const RESUME_MIN_YIELD: f64 = 0.85;
 /// A chip giving under this share of its expected nonces in a window counts
 /// as weak (silent or far below expected).
 const WEAK_CHIP_SHARE: f64 = 0.4;
+/// A board is restarted for dropped chips only when at least this many
+/// chips that were fine at the baseline are weak in the same window, about
+/// 5 % of a 63-chip board. One or two weak chips cost only a few percent
+/// of the board's hashrate, and a marginal chip (one at about 55 % of
+/// normal gives about 25 nonces against a limit of 18 in a 60 s window)
+/// trips the per-chip check in roughly 8 % of windows by counting noise
+/// alone, which would restart a board on nearly half of all starts. Chips
+/// that really lost their settings are caught by the below-target burst
+/// and the hashrate checks, which are unchanged.
+const DROPPED_CHIPS_FOR_RESTART: usize = 3;
 /// Chips are judged only when a window expects at least this many nonces
 /// from them, so counting noise cannot mark a healthy chip weak.
 const MIN_EXPECTED_CHIP_NONCES: f64 = 20.0;
@@ -2389,6 +2410,8 @@ struct ResumeSample {
     nonces: u64,
     /// Chips under [`WEAK_CHIP_SHARE`] of their expected nonces.
     weak: [bool; EXPECTED_CHIPS_ON_CHAIN],
+    /// Each chip's share of its expected nonces (0.0 for chips not judged).
+    share: [f64; EXPECTED_CHIPS_ON_CHAIN],
     /// Nonces below the chip ticket target in the window, on all chips.
     /// They are never in `ths` or `nonces` (the hash thread counts them
     /// apart from valid nonces).
@@ -2464,6 +2487,7 @@ fn measure_window(
             let (valid, _, _) = chain_delta_totals(&snap.chips, baseline, count);
             let secs = measured.as_secs_f64().max(1e-6);
             let mut weak = [false; EXPECTED_CHIPS_ON_CHAIN];
+            let mut share = [0.0; EXPECTED_CHIPS_ON_CHAIN];
             let mut below_target = 0;
             for i in 0..count {
                 below_target += snap.chips[i]
@@ -2474,11 +2498,15 @@ fn measure_window(
                     .valid_nonces
                     .saturating_sub(baseline[i].valid_nonces) as f64;
                 weak[i] = expected >= MIN_EXPECTED_CHIP_NONCES && got < WEAK_CHIP_SHARE * expected;
+                if expected > 0.0 {
+                    share[i] = got / expected;
+                }
             }
             Some(ResumeSample {
                 ths: nonces_to_ths(valid, difficulty, secs),
                 nonces: valid,
                 weak,
+                share,
                 below_target,
                 secs,
             })
@@ -2512,11 +2540,80 @@ fn resume_shortfall(
             w.ths
         ));
     }
+    let dropped = dropped_chips(st, r, w);
+    (dropped.len() >= DROPPED_CHIPS_FOR_RESTART).then(|| {
+        format!(
+            "{} chips ({}) went silent or far below expected",
+            dropped.len(),
+            chip_list(&dropped)
+        )
+    })
+}
+
+/// Chips fine at the baseline that are weak in this window.
+fn dropped_chips(st: &ChainState, r: &ResumeState, w: &ResumeSample) -> Vec<usize> {
     let count = st.chip_count.min(EXPECTED_CHIPS_ON_CHAIN);
-    let dropped = (0..count)
+    (0..count)
         .filter(|&i| w.weak[i] && !r.weak_at_baseline[i])
-        .count();
-    (dropped > 0).then(|| format!("{dropped} chips went silent or far below expected"))
+        .collect()
+}
+
+/// Chip numbers as "12, 40, 60".
+fn chip_list(chips: &[usize]) -> String {
+    chips
+        .iter()
+        .map(|c| c.to_string())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Chips weak in `w`, as "60 (31 %), 61 (12 %)".
+fn weak_chip_shares(st: &ChainState, w: &ResumeSample) -> String {
+    let count = st.chip_count.min(EXPECTED_CHIPS_ON_CHAIN);
+    (0..count)
+        .filter(|&i| w.weak[i])
+        .map(|i| format!("{i} ({:.0} %)", w.share[i] * 100.0))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Logs, once per chip, the one or two weak chips that are not enough to
+/// restart the board (see [`DROPPED_CHIPS_FOR_RESTART`]); the walk goes on.
+fn log_marginal_chips(chain: u8, st: &ChainState, r: &mut ResumeState, w: &ResumeSample) {
+    let dropped = dropped_chips(st, r, w);
+    if dropped.len() >= DROPPED_CHIPS_FOR_RESTART {
+        return;
+    }
+    for i in dropped {
+        if !r.weak_logged[i] {
+            r.weak_logged[i] = true;
+            info!(
+                chain,
+                chip = i,
+                voltage_mv = st.voltage_mv,
+                "J{chain} chip {i} is weak at {:.2} V ({:.0} % of its expected nonces); \
+                 carrying on, one or two weak chips do not restart a board.",
+                st.voltage_mv as f32 / 1000.0,
+                w.share[i] * 100.0
+            );
+        }
+    }
+}
+
+/// Logs the chips weak at the first clean check at the configured
+/// settings, one line per board. Log only: nothing changes because of it.
+fn log_baseline_weak_chips(chain: u8, st: &ChainState, r: &mut ResumeState, w: &ResumeSample) {
+    if r.baseline_weak_logged {
+        return;
+    }
+    r.baseline_weak_logged = true;
+    let weak = weak_chip_shares(st, w);
+    if !weak.is_empty() {
+        info!(
+            chain,
+            "J{chain} chips weak at the configured settings (share of expected nonces): {weak}"
+        );
+    }
 }
 
 /// A clean window at the baseline voltage: no below-target burst and at
@@ -2612,6 +2709,9 @@ fn restart_board(
     }
     let slow = r.restarts == 1;
     r.restarts += 1;
+    // After the first restart the saved voltage is tried again; after the
+    // second, the fallback (index past the end when there is none).
+    r.target_idx = if r.restarts >= 2 { 1 } else { 0 };
     let base_f = st.stage1.baseline_freq_mhz;
     let off = RESTART_OFF;
     let start = if slow {
@@ -2649,8 +2749,8 @@ fn restart_board(
 }
 
 /// The saved settings (or the fallback) didn't hold: restart the board and
-/// walk to the next target, or, with no restart left, go back to the
-/// configured settings and stay there.
+/// walk again (see [`restart_board`] for the target), or, with no restart
+/// left, go back to the configured settings and stay there.
 fn walk_failed(
     config: &AutotunerConfig,
     chain: u8,
@@ -2660,7 +2760,6 @@ fn walk_failed(
     actions: &mut Vec<TuneAction>,
 ) {
     let reason = format!("at {:.2} V: {why}", st.voltage_mv as f32 / 1000.0);
-    r.target_idx += 1;
     if restart_board(chain, st, r, reason.clone(), actions).is_none() {
         return_to_baseline(chain, st, actions);
         finish_resume(
@@ -2824,6 +2923,17 @@ fn advance_resume(
     let Some(w) = measure_window(config, snap, &freqs, phase, elapsed, window) else {
         return;
     };
+    // On the walk and while watching, log the one or two weak chips that
+    // do not fail a window by themselves.
+    if matches!(
+        r.step,
+        ResumeStep::Clocks(_)
+            | ResumeStep::StepVoltage(_)
+            | ResumeStep::Verify(_)
+            | ResumeStep::Watch(_)
+    ) {
+        log_marginal_chips(chain, st, r, &w);
+    }
 
     match r.step {
         ResumeStep::Baseline(_) => {
@@ -2848,6 +2958,7 @@ fn advance_resume(
             let ratio = if nominal > 0.0 { w.ths / nominal } else { 0.0 };
             r.reference_ratio = (ratio + nonce_noise(w.nonces)).min(1.0);
             r.weak_at_baseline = w.weak;
+            log_baseline_weak_chips(chain, st, r, &w);
             if r.target_idx >= r.targets.len() {
                 // Restarted after the last walk failed: stay here.
                 let reason = r.reason.clone();
@@ -2952,9 +3063,24 @@ fn advance_resume(
                     reason,
                     actions,
                 );
+            } else if st.base_freq_mhz >= base_f && r.target_idx < r.targets.len() {
+                // Back at the configured clock and clean after the second
+                // restart: this is the new baseline; walk to the fallback
+                // voltage, saved clocks first at the configured voltage.
+                let nominal = st.nominal_ths();
+                let ratio = if nominal > 0.0 { w.ths / nominal } else { 0.0 };
+                r.reference_ratio = (ratio + nonce_noise(w.nonces)).min(1.0);
+                r.weak_at_baseline = w.weak;
+                apply_saved_clocks(chain, st, r, actions);
+                info!(
+                    chain,
+                    target_mv = r.targets[r.target_idx],
+                    "Chain hashes cleanly at its configured clock again; walking to the fallback voltage."
+                );
+                r.step = ResumeStep::Clocks(WindowPhase::ApplyPending);
             } else if st.base_freq_mhz >= base_f {
-                // Back at the configured clock and clean: stay at the
-                // configured settings for this run.
+                // Back at the configured clock and clean, with no fallback
+                // to try: stay at the configured settings for this run.
                 let reason = r.reason.clone();
                 finish_resume(
                     config,
@@ -4701,6 +4827,14 @@ mod tests {
         share: fn(usize, u32) -> f64,
         /// Ticks at which the chain has no work (not hashing).
         idle: fn(usize) -> bool,
+        /// Chips that give only this share of their nonces (marginal or
+        /// silent chips) below `shares_below_mv`, and with
+        /// `shares_until_restart` only until the first restart.
+        chip_shares: Vec<(usize, f64)>,
+        shares_below_mv: u32,
+        shares_until_restart: bool,
+        /// Seed for Poisson counting noise on every chip; 0 = no noise.
+        noise_seed: u64,
         /// Tick from which chips 10-19 go wrong while hashing.
         stuck_from_tick: usize,
         restarts: Vec<(Duration, u32)>,
@@ -4722,6 +4856,10 @@ mod tests {
             cure_at: 0,
             share: |_, _| 1.0,
             idle: |_| false,
+            chip_shares: Vec::new(),
+            shares_below_mv: u32::MAX,
+            shares_until_restart: false,
+            noise_seed: 0,
             stuck_from_tick: usize::MAX,
             restarts: Vec::new(),
             v: 8_200,
@@ -4793,10 +4931,40 @@ mod tests {
                     }
                     continue;
                 }
-                self.frac[i] += expected_chip_nonces(f, self.difficulty, 2.0) * share;
+                let shares_on = self.v < self.shares_below_mv
+                    && !(self.shares_until_restart && !self.restarts.is_empty());
+                let chip_share = self
+                    .chip_shares
+                    .iter()
+                    .find(|&&(c, _)| shares_on && c == i)
+                    .map_or(1.0, |&(_, s)| s);
+                let mean = expected_chip_nonces(f, self.difficulty, 2.0) * share * chip_share;
+                if self.noise_seed != 0 {
+                    self.chips[i].valid_nonces += self.poisson(mean);
+                    continue;
+                }
+                self.frac[i] += mean;
                 let whole = self.frac[i].floor();
                 self.chips[i].valid_nonces += whole as u64;
                 self.frac[i] -= whole;
+            }
+        }
+
+        /// A Poisson draw (Knuth) from a small xorshift generator, so the
+        /// noise is the same on every run of the test.
+        fn poisson(&mut self, mean: f64) -> u64 {
+            let limit = (-mean).exp();
+            let mut p = 1.0;
+            let mut k = 0;
+            loop {
+                self.noise_seed ^= self.noise_seed << 13;
+                self.noise_seed ^= self.noise_seed >> 7;
+                self.noise_seed ^= self.noise_seed << 17;
+                p *= (self.noise_seed >> 11) as f64 / (1u64 << 53) as f64;
+                if p <= limit {
+                    return k;
+                }
+                k += 1;
             }
         }
 
@@ -5065,7 +5233,7 @@ mod tests {
     }
 
     #[test]
-    fn a_board_that_needs_the_second_restart_ramps_its_clock_and_stays_at_baseline() {
+    fn a_board_that_needs_the_second_restart_ramps_its_clock_then_walks_to_8_volts() {
         let (_dir, _path, mut tuner) = resume_tuner_for("resume-second", &[6]);
         let mut b = board(6);
         b.stuck = true;
@@ -5084,11 +5252,12 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(clocks, vec![350, 400, 450]);
-        assert!(b.voltages().is_empty());
-        assert_eq!((b.v, b.freqs[0]), (8_200, 450));
+        // Then the saved clocks at 8.2 V, and only then the voltage down.
+        assert_eq!(clocks, vec![350, 400, 450, 463]);
+        assert_eq!(b.voltages(), vec![8_100, 8_000]);
+        assert_eq!((b.v, b.freqs[0]), (8_000, 463));
         let st = chain_status(&tuner, 6);
-        assert_eq!(st.resume_state.as_deref(), Some("baseline"));
+        assert_eq!(st.resume_state.as_deref(), Some("fallback"));
         assert!(st.locked);
     }
 
@@ -5136,11 +5305,15 @@ mod tests {
         b.fails_below_mv = 8_000;
         b.cure_at = 1;
         let mut boards = [b];
-        drive(&mut tuner, &mut boards, 0, 900);
+        drive(&mut tuner, &mut boards, 0, 1_500);
         let b = &boards[0];
-        // Down to 7.95 V, chips go silent, restart, then the walk to 8.00 V.
-        assert_eq!(b.voltages(), vec![8_100, 8_000, 7_950, 8_100, 8_000]);
-        assert_eq!(b.restarts, vec![(RESTART_OFF, 450)]);
+        // Down to 7.95 V, chips go silent, restart, 7.95 V again, silent
+        // again, the slow restart, then the walk to 8.00 V.
+        assert_eq!(
+            b.voltages(),
+            vec![8_100, 8_000, 7_950, 8_100, 8_000, 7_950, 8_100, 8_000]
+        );
+        assert_eq!(b.restarts, vec![(RESTART_OFF, 450), (RESTART_OFF, 300)]);
         let st = chain_status(&tuner, 6);
         assert_eq!(st.resume_state.as_deref(), Some("fallback"));
         assert_eq!(st.voltage_v, 8.0);
@@ -5207,7 +5380,7 @@ mod tests {
         assert_eq!(state_of(&tuner, 6), "held");
 
         // Ten chips silent from tick 400 until the board is restarted:
-        // restart once, then walk again (to the 8.00 V fallback).
+        // restart once, then walk again to the saved 7.95 V, which holds.
         let (_dir, _path, mut tuner) = resume_tuner_for("resume-sustained", &[6]);
         let mut b = board(6);
         b.stuck_from_tick = 400;
@@ -5215,7 +5388,80 @@ mod tests {
         let mut boards = [b];
         drive(&mut tuner, &mut boards, 0, 1_400);
         assert_eq!(boards[0].restarts, vec![(RESTART_OFF, 450)]);
-        assert_eq!(state_of(&tuner, 6), "fallback");
+        assert_eq!(state_of(&tuner, 6), "held");
+    }
+
+    #[test]
+    fn a_marginal_chip_with_counting_noise_never_restarts_the_board() {
+        // Chip 60 at about 55 % of normal (as J8/60 on the miner), with
+        // Poisson noise on every chip, over many simulated starts.
+        for seed in 1..=40u64 {
+            let (_dir, _path, mut tuner) = resume_tuner_for("resume-marginal", &[8]);
+            let mut b = board(8);
+            b.chip_shares = vec![(60, 0.55)];
+            b.noise_seed = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut boards = [b];
+            drive(&mut tuner, &mut boards, 0, 450);
+            assert!(boards[0].restarts.is_empty(), "seed {seed}");
+            assert_eq!(state_of(&tuner, 8), "held", "seed {seed}");
+        }
+    }
+
+    #[test]
+    fn two_silent_chips_carry_on_but_three_restart_and_are_named() {
+        // Two chips silent below 8.0 V: not enough to restart; holds 7.95 V.
+        let (_dir, _path, mut tuner) = resume_tuner_for("resume-two", &[6]);
+        let mut b = board(6);
+        b.chip_shares = vec![(40, 0.0), (60, 0.0)];
+        b.shares_below_mv = 8_000;
+        let mut boards = [b];
+        drive(&mut tuner, &mut boards, 0, 450);
+        assert!(boards[0].restarts.is_empty());
+        assert_eq!(state_of(&tuner, 6), "held");
+
+        // Three: restart, 7.95 V again, restart, then 8.00 V holds.
+        let (_dir, _path, mut tuner) = resume_tuner_for("resume-three", &[6]);
+        let mut b = board(6);
+        b.chip_shares = vec![(12, 0.0), (40, 0.0), (60, 0.0)];
+        b.shares_below_mv = 8_000;
+        let mut boards = [b];
+        drive(&mut tuner, &mut boards, 0, 1_500);
+        assert_eq!(boards[0].restarts.len(), 2);
+        let st = chain_status(&tuner, 6);
+        assert_eq!(st.resume_state.as_deref(), Some("fallback"));
+        assert_eq!(st.voltage_v, 8.0);
+        let reason = st.resume_reason.unwrap_or_default();
+        assert!(
+            reason.contains("3 chips (12, 40, 60) went silent or far below expected"),
+            "{reason}"
+        );
+    }
+
+    #[test]
+    fn the_first_failure_retries_the_saved_voltage_and_holds() {
+        let (_dir, _path, mut tuner) = resume_tuner_for("resume-retry", &[6]);
+        let mut b = board(6);
+        b.chip_shares = vec![(12, 0.0), (40, 0.0), (60, 0.0)];
+        b.shares_below_mv = 8_000;
+        b.shares_until_restart = true;
+        let mut boards = [b];
+        drive(&mut tuner, &mut boards, 0, 1_000);
+        let b = &boards[0];
+        assert_eq!(b.restarts, vec![(RESTART_OFF, 450)]);
+        assert_eq!(b.voltages(), vec![8_100, 8_000, 7_950, 8_100, 8_000, 7_950]);
+        assert_eq!(state_of(&tuner, 6), "held");
+        // The saved clocks were never raised below the configured voltage.
+        let mut v = 8_200;
+        for (_, a) in &b.log {
+            match *a {
+                TuneAction::SetChainVoltage { voltage_mv, .. } => v = voltage_mv,
+                TuneAction::RestartChain { .. } => v = 8_200,
+                TuneAction::SetChainFreq { freq_mhz, .. } if freq_mhz > 450 => {
+                    assert_eq!(v, 8_200, "clock raised at {v} mV")
+                }
+                _ => {}
+            }
+        }
     }
 
     #[test]
@@ -5224,6 +5470,7 @@ mod tests {
             ths: 3.0,
             nonces: 2_000,
             weak: [false; EXPECTED_CHIPS_ON_CHAIN],
+            share: [1.0; EXPECTED_CHIPS_ON_CHAIN],
             below_target,
             secs: 60.0,
         };
