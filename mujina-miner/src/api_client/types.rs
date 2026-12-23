@@ -128,7 +128,13 @@ pub struct ChipTelemetry {
     /// Effective chip PLL frequency in MHz.
     pub freq_mhz: u32,
     pub valid_nonces: u64,
+    /// Duplicate nonces since the daemon started (monotonic).
     pub duplicates: u64,
+    /// Duplicate nonces since the autotuner last locked its profile (since
+    /// start when autotuning is off). Autotune sweeps provoke duplicates on
+    /// purpose; this count leaves them out.
+    #[serde(default)]
+    pub recent_duplicates: u64,
     pub hw_errors: u64,
     pub below_target: u64,
 }

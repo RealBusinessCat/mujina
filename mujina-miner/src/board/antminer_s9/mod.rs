@@ -1487,6 +1487,11 @@ impl ChainHardware for HashingChain {
         Ok(actual_hz)
     }
 
+    fn set_ticket_mask(&mut self, mask: u32) -> Result<()> {
+        self.temp_poller
+            .write_register(ChipAddress::All, bm1387::reg::TICKET_MASK, mask)
+    }
+
     fn power_off(&mut self) {
         // Stop the background temperature poller before disabling the chain
         // or its s9io IP core so it never touches cmd-rx during teardown.
@@ -1515,6 +1520,10 @@ struct ChainLoop {
     tune: ChainTuneHandle,
     telemetry: Arc<Mutex<ChainTelemetry>>,
     join: Option<std_thread::JoinHandle<()>>,
+    /// Per-chip duplicate counts when the autotuner last locked: the chip
+    /// health matrix counts duplicates from here on, so the ones autotune
+    /// sweeps provoke do not stick to chips that are healthy now.
+    dup_baseline: [u64; EXPECTED_CHIPS_ON_CHAIN],
 }
 
 /// Everything the board owns while it runs.
@@ -1822,6 +1831,7 @@ impl S9Board {
                 tune,
                 telemetry,
                 join: Some(join),
+                dup_baseline: [0; EXPECTED_CHIPS_ON_CHAIN],
             });
         }
 
@@ -2049,10 +2059,12 @@ impl S9Board {
                     chip_count: l.chips,
                     die_temp_c: c.temperature.as_ref().and_then(Temperature::die_c),
                     pcb_temp_c: c.temperature.as_ref().and_then(Temperature::pcb_c),
+                    chip_difficulty: c.chip_difficulty,
                     chips: c.chips,
                 })
                 .collect();
             self.handle_autotune_reset();
+            self.autotuner.set_fan_duty(pwm);
             let actions = self
                 .autotuner
                 .tick(Duration::from_secs_f32(dt_secs.max(0.0)), &snapshots);
@@ -2084,7 +2096,17 @@ impl S9Board {
         let mut temperatures = Vec::new();
         let mut powers = Vec::new();
         let mut chip_telemetry = Vec::with_capacity(self.loops.len());
-        for (l, c) in self.loops.iter().zip(&chains) {
+        let tuning = self.autotuner.is_tuning();
+        for (l, c) in self.loops.iter_mut().zip(&chains) {
+            for (base, st) in l.dup_baseline.iter_mut().zip(&c.chips) {
+                if tuning {
+                    // While tuning, the post-lock baseline follows the counters.
+                    *base = st.duplicates;
+                } else if st.duplicates < *base {
+                    // The chain restarted and its counters began again at zero.
+                    *base = 0;
+                }
+            }
             let t = c.temperature.as_ref();
             temperatures.push(TemperatureSensor {
                 name: format!("j{}-pcb", l.chain),
@@ -2114,6 +2136,7 @@ impl S9Board {
                         freq_mhz: l.chip_freq_mhz[idx],
                         valid_nonces: st.valid_nonces,
                         duplicates: st.duplicates,
+                        recent_duplicates: st.duplicates.saturating_sub(l.dup_baseline[idx]),
                         hw_errors: st.hw_errors,
                         below_target: st.below_target,
                     }
@@ -2177,6 +2200,13 @@ impl S9Board {
                         l.freq_mhz = freq_mhz;
                         l.chip_freq_mhz = [freq_mhz; EXPECTED_CHIPS_ON_CHAIN];
                     }
+                }
+            }
+            TuneAction::SetChipDifficulty { chain, difficulty } => {
+                if let Some(l) = self.loops.iter().find(|l| l.chain == chain)
+                    && let Err(e) = l.tune.send(TuneCommand::SetChipDifficulty(difficulty))
+                {
+                    warn!(chain, error = %e, "Failed to dispatch chip difficulty update.");
                 }
             }
             TuneAction::SetChipFreq {

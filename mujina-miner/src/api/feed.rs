@@ -17,26 +17,13 @@ use super::{control::read_env_config_summary, server::SharedState};
 use crate::api_client::types::{
     AutotunerStatus, BoardTelemetry, ChainChipsTelemetry, Fan, FanControlStatus, MinerTelemetry,
 };
+use crate::board::s9_power;
 
 /// Current schema version for `GET /api/v1/feed`.
 pub const FEED_SCHEMA_VERSION: u32 = 1;
 
 /// BM1387 cores per chip (used for per-chain hashrate allocation and fallback).
 const BM1387_CORES_PER_CHIP: f64 = 114.0;
-
-/// Calibrated Antminer S9 power model constants.
-///
-/// Calibrated against a wall meter on a 3-chain S9i across 8.10-8.30 V,
-/// 375-500 MHz and 50-100 % fan duty (fit RMS error under 2 W), e.g.
-/// 8.20 V @ 450/375/450 MHz -> ~690 W and 8.10/8.20/8.10 V @ 450/375/500 MHz
-/// with fans at 100 % -> ~715 W wall. Fan power follows the cube of duty
-/// (fan affinity law); the stock fans draw ~18 W together at full speed.
-const S9_DYNAMIC_W_PER_CHIP_MHZ_V2: f64 = 0.000_102_8;
-const S9_LEAKAGE_W_PER_CHIP_V2: f64 = 0.003_8;
-const S9_CONTROLLER_DC_W: f64 = 12.0;
-const S9_FAN_IDLE_DC_W: f64 = 0.5;
-const S9_FAN_MAX_DYNAMIC_DC_W: f64 = 7.6;
-const S9_PSU_EFFICIENCY: f64 = 0.90;
 
 /// Thermal fault threshold in degrees C (matches S9 hard cutoff margin).
 const THERMAL_FAULT_C: f32 = 85.0;
@@ -208,7 +195,11 @@ pub struct ChipFeed {
     pub chip: u8,
     pub freq_mhz: u32,
     pub valid_nonces: u64,
+    /// Duplicates since the daemon started (monotonic).
     pub duplicates: u64,
+    /// Duplicates since the autotuner last locked (or since start when it
+    /// is off); sweep-era duplicates do not count. Drives the health color.
+    pub recent_duplicates: u64,
     pub hw_errors: u64,
     pub health: String,
 }
@@ -633,7 +624,7 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
                 any_running_chain = true;
             }
             total_board_dc += dc_w;
-            chain_dc_watts.push((chain.chain, round1(dc_w / S9_PSU_EFFICIENCY)));
+            chain_dc_watts.push((chain.chain, round1(s9_power::wall_watts(dc_w))));
         }
     }
 
@@ -641,11 +632,11 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
     let controller_dc = if telemetry.boards.is_empty() && !any_running_chain {
         0.0
     } else {
-        S9_CONTROLLER_DC_W
+        s9_power::CONTROLLER_DC_W
     };
     let total_dc = total_board_dc + fan_dc + controller_dc;
     let wall_watts = if total_dc > 0.0 {
-        round1(total_dc / S9_PSU_EFFICIENCY)
+        round1(s9_power::wall_watts(total_dc))
     } else {
         0.0
     };
@@ -675,7 +666,6 @@ pub fn estimate_chain_dc_watts(chain: &ChainChipsTelemetry) -> f64 {
         return 0.0;
     }
     let v = f64::from(chain.voltage_v);
-    let v2 = v * v;
 
     let (chip_count, sum_freq_mhz) = if !chain.chips.is_empty() {
         let count = chain.chips.len() as f64;
@@ -696,9 +686,7 @@ pub fn estimate_chain_dc_watts(chain: &ChainChipsTelemetry) -> f64 {
         (63.0, 63.0 * f64::from(chain.freq_mhz))
     };
 
-    let dynamic = S9_DYNAMIC_W_PER_CHIP_MHZ_V2 * sum_freq_mhz * v2;
-    let leakage = S9_LEAKAGE_W_PER_CHIP_V2 * chip_count * v2;
-    dynamic + leakage
+    s9_power::chain_dc_watts(v, chip_count, sum_freq_mhz)
 }
 
 fn estimate_fans_dc_watts(fans: &[Fan]) -> f64 {
@@ -707,11 +695,11 @@ fn estimate_fans_dc_watts(fans: &[Fan]) -> f64 {
     }
     fans.iter()
         .map(|f| {
-            let pwm = f64::from(f.percent.unwrap_or(0)).clamp(0.0, 100.0) / 100.0;
-            if f.rpm == Some(0) && pwm == 0.0 {
+            let pwm = f.percent.unwrap_or(0);
+            if f.rpm == Some(0) && pwm == 0 {
                 0.0
             } else {
-                S9_FAN_IDLE_DC_W + S9_FAN_MAX_DYNAMIC_DC_W * pwm.powi(3)
+                s9_power::fan_dc_watts(pwm)
             }
         })
         .sum()
@@ -772,7 +760,7 @@ fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> V
                         c.freq_mhz,
                         chain.freq_mhz,
                         c.valid_nonces,
-                        c.duplicates,
+                        c.recent_duplicates,
                         c.hw_errors,
                         avg_nonces,
                     );
@@ -781,6 +769,7 @@ fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> V
                         freq_mhz: c.freq_mhz,
                         valid_nonces: c.valid_nonces,
                         duplicates: c.duplicates,
+                        recent_duplicates: c.recent_duplicates,
                         hw_errors: c.hw_errors,
                         health: health.to_string(),
                     }
@@ -878,6 +867,9 @@ fn find_temp(board: &BoardTelemetry, name: &str) -> Option<f32> {
         .map(|t| t.as_degrees_c())
 }
 
+/// Health color of one chip in the chip matrix. `duplicates` is the
+/// post-lock (recent) count, so duplicates provoked by autotune sweeps do
+/// not paint a chip that is healthy now.
 fn classify_chip_health(
     freq_mhz: u32,
     base_freq_mhz: u32,
@@ -1310,5 +1302,49 @@ mod energy_tests {
         // Invalid readings are ignored.
         m.sample(t0 + Duration::from_secs(base + 70), Some(f64::NAN));
         assert!((m.watt_hours - expect).abs() < 1e-6);
+    }
+}
+
+#[cfg(test)]
+mod chip_health_tests {
+    use super::*;
+    use crate::api_client::types::{ChainChipsTelemetry, ChipTelemetry};
+
+    fn chip(chip: u8, duplicates: u64, recent_duplicates: u64) -> ChipTelemetry {
+        ChipTelemetry {
+            chip,
+            freq_mhz: 450,
+            valid_nonces: 1_000,
+            duplicates,
+            recent_duplicates,
+            hw_errors: 0,
+            below_target: 0,
+        }
+    }
+
+    #[test]
+    fn health_uses_recent_duplicates_and_totals_stay_cumulative() {
+        let board = BoardTelemetry {
+            chip_telemetry: vec![ChainChipsTelemetry {
+                chain: 6,
+                running: true,
+                freq_mhz: 450,
+                voltage_v: 8.0,
+                // Chip 0 duplicated only during the sweep; chip 1 still does.
+                chips: vec![chip(0, 48, 0), chip(1, 9, 5)],
+            }],
+            ..Default::default()
+        };
+        let telemetry = MinerTelemetry {
+            boards: vec![board],
+            ..Default::default()
+        };
+        let feeds = build_chain_feeds(&telemetry, &[]);
+        let chips = &feeds[0].chips;
+        assert_eq!(chips[0].health, "clean");
+        assert_eq!(chips[1].health, "error");
+        assert_eq!((chips[0].duplicates, chips[0].recent_duplicates), (48, 0));
+        // The Prometheus counter keeps the cumulative, monotonic total.
+        assert_eq!(feeds[0].duplicates, 57);
     }
 }

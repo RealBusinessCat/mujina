@@ -41,7 +41,7 @@ use super::sensor::Temperature;
 use super::thermal::{ThermalGuard, ThermalLimits, ThermalVerdict};
 use super::work::{NonceCheck, WorkGenerator, WorkRegistry, check_nonce_with_lookup};
 use crate::asic::bm1387::work::{MidstateCount, WorkSolution};
-use crate::asic::bm1387::{CoreAddress, EXPECTED_CHIPS_ON_CHAIN, NUM_CORES_ON_CHIP};
+use crate::asic::bm1387::{self, CoreAddress, EXPECTED_CHIPS_ON_CHAIN, NUM_CORES_ON_CHIP};
 use crate::asic::hash_thread::{
     HashTask, HashThread, HashThreadCapabilities, HashThreadEvent, HashThreadStatus,
 };
@@ -121,6 +121,11 @@ pub trait ChainHardware: Send + 'static {
         let _ = (chip, max_chain_pll_hz);
         Ok(pll_hz)
     }
+    /// Broadcast a new ticket mask (chip share difficulty) to every chip.
+    fn set_ticket_mask(&mut self, mask: u32) -> Result<()> {
+        let _ = mask;
+        Ok(())
+    }
     /// Stop work, turn the DC-DC converter off and hold the chips in
     /// reset. Must be idempotent.
     fn power_off(&mut self);
@@ -173,6 +178,9 @@ pub struct ChainTelemetry {
     pub shares: u64,
     /// Set when the chain was shut down by a fault.
     pub fault: Option<String>,
+    /// Chip ticket difficulty currently programmed (valid nonces each stand
+    /// for `chip_difficulty * 2^32` hashes).
+    pub chip_difficulty: u32,
     /// Per-chip counters for chips `0..63`, synced from the hash loop.
     pub chips: [ChipStats; EXPECTED_CHIPS_ON_CHAIN],
 }
@@ -189,6 +197,7 @@ impl Default for ChainTelemetry {
             hw_errors: 0,
             shares: 0,
             fault: None,
+            chip_difficulty: 1,
             chips: [ChipStats::default(); EXPECTED_CHIPS_ON_CHAIN],
         }
     }
@@ -211,6 +220,8 @@ pub enum TuneCommand {
         pll_hz: u32,
         max_chain_pll_hz: u32,
     },
+    /// Reprogram the chips' ticket mask to this power-of-two difficulty.
+    SetChipDifficulty(u32),
 }
 
 /// Cloneable handle for dispatching live tuning commands to a chain hash loop.
@@ -263,6 +274,7 @@ impl S9HashThread {
             let mut t = telemetry.lock();
             t.chain = params.chain;
             t.running = true;
+            t.chip_difficulty = params.chip_difficulty;
         }
         let hash_loop = HashLoop {
             registry: WorkRegistry::new(params.midstates, params.first_work_id),
@@ -358,6 +370,10 @@ impl HashThread for S9HashThread {
 #[derive(Debug, Clone, Copy)]
 struct Counters {
     valid: u64,
+    /// Work of the valid nonces in difficulty-1 units (each adds the ticket
+    /// difficulty it was found at), so the hashrate stays right across a
+    /// ticket difficulty change.
+    valid_work: u64,
     below_target: u64,
     hw_errors: u64,
     duplicates: u64,
@@ -378,6 +394,7 @@ impl Default for Counters {
     fn default() -> Self {
         Self {
             valid: 0,
+            valid_work: 0,
             below_target: 0,
             hw_errors: 0,
             duplicates: 0,
@@ -413,7 +430,7 @@ struct HashLoop<H: ChainHardware> {
     guard: ThermalGuard,
     generator: Option<WorkGenerator>,
     current: Option<HashTask>,
-    /// (time, valid nonces so far) samples for the hashrate estimate.
+    /// (time, valid difficulty-1 work so far) samples for the hashrate estimate.
     window: VecDeque<(Instant, u64)>,
     /// Start of the current hashing period: the oldest point the
     /// estimate may use once older samples have left the window.
@@ -572,6 +589,7 @@ impl<H: ChainHardware> HashLoop<H> {
                     );
                 }
             },
+            TuneCommand::SetChipDifficulty(difficulty) => self.set_chip_difficulty(difficulty),
             TuneCommand::SetChipFreq {
                 chip,
                 pll_hz,
@@ -593,6 +611,39 @@ impl<H: ChainHardware> HashLoop<H> {
                     );
                 }
             }
+        }
+    }
+
+    /// Program a new chip ticket difficulty and verify nonces against it.
+    ///
+    /// Nonces already in flight at the old difficulty may be counted once
+    /// as below target after a raise; the hashrate stays exact because each
+    /// valid nonce carries the difficulty it was accepted at.
+    fn set_chip_difficulty(&mut self, difficulty: u32) {
+        let chain = self.params.chain;
+        if difficulty == self.params.chip_difficulty {
+            return;
+        }
+        let result = bm1387::ticket_mask(difficulty)
+            .map_err(|e| anyhow!("{e}"))
+            .and_then(|mask| self.hw.set_ticket_mask(mask));
+        match result {
+            Ok(()) => {
+                self.params.chip_difficulty = difficulty;
+                self.chip_target = Difficulty::from(u64::from(difficulty)).to_target();
+                self.telemetry.lock().chip_difficulty = difficulty;
+                info!(
+                    chain,
+                    chip_difficulty = difficulty,
+                    "Chip ticket difficulty updated."
+                );
+            }
+            Err(e) => warn!(
+                chain,
+                chip_difficulty = difficulty,
+                error = format!("{e:#}"),
+                "Chip ticket difficulty update failed."
+            ),
         }
     }
 
@@ -636,7 +687,7 @@ impl<H: ChainHardware> HashLoop<H> {
         if self.current.is_none() {
             // First work of a hashing period: start the hashrate window
             // here so the first status report already spans real time.
-            self.rate_base = Some((Instant::now(), self.counters.valid));
+            self.rate_base = Some((Instant::now(), self.counters.valid_work));
             self.window.clear();
             info!(
                 chain = self.params.chain,
@@ -730,6 +781,7 @@ impl<H: ChainHardware> HashLoop<H> {
         match check {
             NonceCheck::Valid { share, hash_zeros } => {
                 self.counters.valid += 1;
+                self.counters.valid_work += u64::from(self.params.chip_difficulty);
                 if let Some(chip) = self.counters.chips.get_mut(chip_idx) {
                     chip.valid_nonces += 1;
                 }
@@ -864,7 +916,7 @@ impl<H: ChainHardware> HashLoop<H> {
 
     /// Hashrate from verified nonces over the last [`HASHRATE_WINDOW`].
     fn update_hashrate(&mut self, now: Instant) -> HashRate {
-        let valid = self.counters.valid;
+        let valid = self.counters.valid_work;
         self.window.push_back((now, valid));
         // Drop samples older than the window, but keep one as the start
         // of the measured span.
@@ -887,9 +939,8 @@ impl<H: ChainHardware> HashLoop<H> {
             return HashRate::default();
         }
         let secs = now.duration_since(t0).as_secs_f64();
-        // Each nonce verified at the chip ticket difficulty stands for
-        // `chip_difficulty * 2^32` hashes.
-        let hashes = (valid - v0) as f64 * f64::from(self.params.chip_difficulty) * 4_294_967_296.0;
+        // Each unit of difficulty-1 work stands for 2^32 hashes.
+        let hashes = (valid - v0) as f64 * 4_294_967_296.0;
         HashRate::from((hashes / secs) as u64)
     }
 
@@ -998,6 +1049,8 @@ mod tests {
         last_temp: Arc<Mutex<Option<Temperature>>>,
         flushes: Arc<AtomicUsize>,
         powered_off: Arc<AtomicBool>,
+        /// Ticket masks written to the chips.
+        masks: Arc<Mutex<Vec<u32>>>,
         /// Stop asking for work after this many frames.
         max_works: usize,
     }
@@ -1038,6 +1091,10 @@ mod tests {
         }
         fn power_off(&mut self) {
             self.powered_off.store(true, Ordering::SeqCst);
+        }
+        fn set_ticket_mask(&mut self, mask: u32) -> Result<()> {
+            self.masks.lock().push(mask);
+            Ok(())
         }
     }
 
@@ -1096,6 +1153,27 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         panic!("timed out waiting for {what}");
+    }
+
+    #[tokio::test]
+    async fn chip_difficulty_change_writes_ticket_mask_once() {
+        let rig = rig(Sim::default());
+        assert_eq!(rig.telemetry.lock().chip_difficulty, 64);
+        let tune = rig.thread.tune_handle();
+        tune.send(TuneCommand::SetChipDifficulty(16)).unwrap();
+        let telemetry = Arc::clone(&rig.telemetry);
+        wait_for("difficulty 16", || telemetry.lock().chip_difficulty == 16).await;
+        // Asking again for the current difficulty is a no-op.
+        tune.send(TuneCommand::SetChipDifficulty(16)).unwrap();
+        tune.send(TuneCommand::SetChipDifficulty(64)).unwrap();
+        wait_for("difficulty 64", || telemetry.lock().chip_difficulty == 64).await;
+        let expected = vec![
+            bm1387::ticket_mask(16).unwrap(),
+            bm1387::ticket_mask(64).unwrap(),
+        ];
+        assert_eq!(*rig.sim.masks.lock(), expected);
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
     }
 
     #[test]

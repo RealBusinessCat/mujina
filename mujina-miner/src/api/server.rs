@@ -635,6 +635,7 @@ mod tests {
                     freq_mhz: 425,
                     valid_nonces: 120,
                     duplicates: 11,
+                    recent_duplicates: 11,
                     hw_errors: 0,
                     below_target: 0,
                 }],
@@ -893,6 +894,7 @@ mod tests {
                     },
                     valid_nonces: 100,
                     duplicates: 0,
+                    recent_duplicates: 0,
                     hw_errors: 0,
                     below_target: 0,
                 })

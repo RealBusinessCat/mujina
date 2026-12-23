@@ -378,41 +378,61 @@ When enabled (`MUJINA_S9_AUTOTUNE=auto` or `force`), the daemon runs a
 two-stage **chain-then-chip** autotuner designed to avoid the shared
 voltage-domain drift seen in chip-first tuners:
 
+While tuning, every chain counts nonces at ticket difficulty 16 instead
+of 64, four times the nonces for half the counting noise; the normal
+difficulty is restored when the tuner locks, including when it gives up
+on a chain. Every point is scored on the **whole rig's** modeled wall
+J/TH, with the other chains as they last measured, using a conservative
+hashrate: the measured ratio to nominal minus one Poisson sigma. The
+power model is the same one the dashboard shows: per chain
+`1.028e-4 * chips * MHz * V^2 + 3.8e-3 * chips * V^2` W DC, plus 12 W for
+the control board and `0.5 + 7.6 * duty^3` W per fan, divided by 0.90 PSU
+efficiency with a +0.7 % wall-meter calibration.
+
 1. **Stage 1 — Chain search:** Each active chain first measures its
    starting point (the configured voltage and frequency) as the baseline
-   to beat. At a fixed chain voltage a BM1387 chain's own share of wall
-   J/TH is close to `V^2`, while fixed overhead (control board, fans, PSU
+   to beat and as the yield reference later points are judged against.
+   At a fixed chain voltage a BM1387 chain's own share of wall J/TH is
+   close to `V^2`, while shared overhead (control board, fans, PSU
    losses) is amortized by more hashrate, so the efficiency valley is the
    lowest voltage the chain tolerates run at the highest clean frequency
-   there. The search therefore *descends* in 100 mV steps at constant
+   there. The search therefore *descends* in 50 mV steps at constant
    frequency (one 50 MHz fallback per voltage) down to the PIC floor of
-   7.95 V, stopping at the first unclean point, then *ascends* in 25 MHz
-   steps on the two lowest clean voltages while the chain stays clean,
-   the score keeps improving, and the modeled rig wall power stays under
-   1,000 W. It then re-measures the baseline and the two best points and
-   adopts a new point only if it beats the baseline by more than 1 %.
-   Points are rejected on sustained duplicate (>1.5 %) or HW-error
-   (>0.5 %) rates and on thermal ceilings (die <= 75 °C, PCB <= 65 °C),
-   and a starving (browning-out) point is abandoned after 30 s. Because a
-   120 s window carries 2.5-3 % of Poisson counting noise, healthy points
-   are scored at nominal hashrate and only a statistically significant
-   shortfall counts. Efficiency uses a wall-power model
-   `(72 W + 1.142e-4 * chips * V^2 * MHz) / TH` calibrated against a wall
-   meter (fit error under 2 W).
-2. **Stage 2 — Bounded chip trim and lock:** Starting from each chain's
-   Stage 1 point, the tuner accumulates per-chip counters over 300 s
-   windows. Chips lagging the chain median by more than 3 Poisson sigmas,
-   or duping/erroring at a sustained rate, are trimmed down in 12 MHz PLL
-   steps (at most three ordinary steps). Strong, clean chips may be
-   nudged up one step, once, and only in the first two passes on a chain
-   with a duplicate rate under 0.1 %; a nudge that does not hold is rolled
-   back for good. Stage 2 is capped at four passes. A final 300 s window
-   compares the profile with the Stage 1 winner and reverts to it if J/TH
-   is more than 1 % worse or hashrate drops by more than 3 %. The profile
-   is then written atomically (temp file + `fsync` + `rename`) to
+   7.95 V, stopping at the first unclean point, then *ascends* in
+   12.5 MHz steps on the two lowest clean voltages. A lane stops when the
+   chain is no longer clean, the score regresses by more than the
+   measurement noise, or the modeled rig wall power would pass 1,000 W.
+   It then re-measures the baseline and the best points; the winner always
+   gets at least two windows, and a new point is adopted only if it beats
+   the baseline by more than 1 %. A chain still hashing clearly below
+   nominal gets a short 8.1-8.3 V lane that is kept only if it improves
+   the rig J/TH. Points are rejected on sustained duplicate (>0.5 %) or
+   HW-error (>0.5 %) rates and on thermal ceilings (die <= 75 °C,
+   PCB <= 65 °C), and a starving (browning-out) point is abandoned after
+   30 s.
+2. **Stage 2 — Probe, bounded chip trim and lock:** A 240 s probe at
+   8.4 V / 350 MHz finds chips with low yield at any clock (dead cores);
+   their expected yield is scaled down so they are not trimmed for
+   nothing. From each chain's Stage 1 point the tuner then accumulates
+   per-chip counters over 240 s windows. Chips duping or erroring at a
+   sustained rate are trimmed down in 12 MHz PLL steps (at most three
+   ordinary steps). A chip that only lags the chain by more than
+   3 Poisson sigmas gets a *trial* trim, kept only if its normalized yield
+   measurably rises and reverted otherwise. Strong, clean chips on a
+   chain with a duplicate rate under 0.1 % are nudged up one verified
+   step per pass in the first four passes, up to +48 MHz at the voltage
+   floor and one step elsewhere; a nudge that does not hold is rolled
+   back for good. Stage 2 is capped at six passes. A final 300 s window compares the profile
+   with the Stage 1 winner on the same score and reverts to it if rig
+   J/TH is more than 1 % worse or hashrate drops by more than 3 %. The
+   profile is then written atomically (temp file + `fsync` + `rename`) to
    `MUJINA_S9_TUNE_PROFILE` and the autotuner transitions to `locked`,
    stopping all further hunting for multi-day stability. A full tune
-   takes about 45-60 minutes.
+   takes about 45-90 minutes.
+
+The chip matrix colors chips by duplicates counted since the tuner
+locked, so duplicates provoked by the sweep do not mark a healthy chip;
+the Prometheus `mujina_chain_duplicates_total` counter stays cumulative.
 
 Saved profile format (`/boot/mujina-tune.conf`):
 
