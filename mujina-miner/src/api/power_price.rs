@@ -213,19 +213,17 @@ mod tests {
     fn an_unchanged_price_is_not_written_again() {
         let dir = temp_dir("unchanged");
         let path = dir.join(PRICE_FILE_NAME);
+        // The same price in a layout a save would never write: if the
+        // file were written again, this spacing would be gone.
+        let spaced = "{ \"usd_per_kwh\" : 0.25 }";
+        std::fs::write(&path, spaced).unwrap();
         save(&path, Some(0.25)).unwrap();
-        // Make the file read-only: a second write would fail.
-        let mut perms = std::fs::metadata(&dir).unwrap().permissions();
-        let before = std::fs::metadata(&path).unwrap().modified().unwrap();
-        perms.set_readonly(true);
-        std::fs::set_permissions(&dir, perms.clone()).unwrap();
-        let again = save(&path, Some(0.25));
-        perms.set_readonly(false);
-        std::fs::set_permissions(&dir, perms).unwrap();
-        again.unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), spaced);
+        // A different price is written.
+        save(&path, Some(0.3)).unwrap();
         assert_eq!(
-            std::fs::metadata(&path).unwrap().modified().unwrap(),
-            before
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"usd_per_kwh":0.3}"#
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
