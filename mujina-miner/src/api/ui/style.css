@@ -709,9 +709,11 @@ tbody tr:last-child td {
   width: 64px;
 }
 
+/* Cooling is only as wide as one row of four fan tiles (FAN_SLOTS, see
+   the Cooling rules below); Best Share & Blocks takes the rest. */
 .split-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: auto minmax(0, 1fr);
   gap: 12px;
   align-items: stretch;
 }
@@ -800,8 +802,8 @@ tbody tr:last-child td {
 /* Square tiles also inside the half-width Cooling card. */
 .split-grid .fan-card {
   min-width: 0;
-  width: 96px;
-  height: 96px;
+  width: var(--fan-tile);
+  height: var(--fan-tile);
   padding: 6px;
 }
 
@@ -829,12 +831,19 @@ tbody tr:last-child td {
 .split-grid .fans-strip {
   display: inline-flex;
   flex-wrap: nowrap;
-  gap: 8px;
+  gap: var(--fan-gap);
 }
 
 
 
+/* Room for four fan tiles in one row (the S9 has two fans; two spare
+   places allow for more). The fan mode controls are narrower than that.
+   Only connected fans get a tile. */
 .split-grid .panel[aria-label="Cooling"] {
+  --fan-tile: 96px;
+  --fan-gap: 8px;
+  box-sizing: content-box;
+  width: calc(4 * var(--fan-tile) + 3 * var(--fan-gap));
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -856,6 +865,19 @@ tbody tr:last-child td {
 /* Fan tiles on their own row, fan mode controls on the row below. */
 .split-grid .panel[aria-label="Cooling"] .fans-strip {
   flex: 1 0 100%;
+}
+
+/* Stacked (same breakpoint as .split-grid): both panes full width, and
+   the fan tiles may wrap. */
+@media (max-width: 760px) {
+  .split-grid .panel[aria-label="Cooling"] {
+    box-sizing: border-box;
+    width: auto;
+  }
+
+  .split-grid .panel[aria-label="Cooling"] .fans-strip {
+    flex-wrap: wrap;
+  }
 }
 
 .split-grid .panel[aria-label="Cooling"] .fan-control {
@@ -883,9 +905,13 @@ tbody tr:last-child td {
   height: 0;
 }
 
+/* Beside its caption; a long mode text (safety override) wraps instead of
+   running out of the narrow Cooling pane. */
 #fan-mode-label {
+  flex: 1 1 0;
   min-width: 0;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .fan-mode-toggle,

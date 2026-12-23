@@ -557,6 +557,26 @@ mod tests {
         assert!(!APP_JS.contains("hashrate_ths).toFixed"));
     }
 
+    /// Cooling is only as wide as four fan tiles; Best Share & Blocks gets
+    /// the rest, and on narrow screens both stack at full width.
+    #[test]
+    fn cooling_pane_is_four_fan_tiles_wide() {
+        assert!(STYLE_CSS.contains("grid-template-columns: auto minmax(0, 1fr);"));
+        assert!(STYLE_CSS.contains("width: calc(4 * var(--fan-tile) + 3 * var(--fan-gap));"));
+        let cooling_rule = STYLE_CSS.find("width: calc(4 * var(--fan-tile)").unwrap();
+        // The stacked rule comes after the width rule, so it wins.
+        let phone = cooling_rule
+            + STYLE_CSS[cooling_rule..]
+                .find("@media (max-width: 760px) {")
+                .expect("stacked rule after the width");
+        assert!(STYLE_CSS[phone..].contains("box-sizing: border-box;\n    width: auto;"));
+        assert!(!STYLE_CSS.contains(
+            "#fan-mode-label {
+  min-width: 0;
+  white-space: nowrap;"
+        ));
+    }
+
     /// Pool & Shares columns share spare width evenly (every track is
     /// minmax(min, auto)); no single column takes it all.
     #[test]
