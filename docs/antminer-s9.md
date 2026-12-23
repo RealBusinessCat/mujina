@@ -596,11 +596,30 @@ still power up at the configured settings (`MUJINA_S9_VOLTAGE`,
 `MUJINA_S9_FREQ_MHZ` and the per-chain overrides). Powering up and
 clocking a chain straight at a low saved voltage could leave it at about
 a third of its hashrate until the next start. The autotuner reports the
-stage `resuming` while it measures each chain at those settings, steps
-the voltage to the saved one in Stage 1 steps once the chain hashes,
-applies the saved clocks and measures again. A chain that hashes far
-below the expected rate at the saved settings goes back to the
-configured settings. The saved profile file is not changed.
+stage `resuming` and walks each chain to the saved profile while it
+hashes, at the tuning ticket difficulty (16) so every chip gives enough
+nonces for one-minute windows:
+
+1. Measure the chain at the configured settings (10 s settle + 60 s).
+2. Apply the saved clocks, still at the configured voltage, and measure
+   again. Clocks are never raised at a lower voltage.
+3. Lower the voltage one Stage 1 step (50 mV) at a time to the saved
+   voltage, measuring after each step.
+4. Restore the normal ticket difficulty and check the chain for 300 s.
+
+A window fails when the chain is below 85 % of its expected hashrate
+(beyond three sigma of counting noise), or when chips that were fine at
+the configured settings give under 40 % of their expected nonces. A
+failed voltage step goes back to the last voltage that passed and stops
+there (`stopped_above`); a failure with the saved clocks or in the final
+check returns the chain to the configured settings (`baseline`). Either
+way the walk is not retried during that run and the saved profile file
+is not changed. Each chain's `autotuner.chains[]` entry in the API
+reports `saved_voltage_v`, `resume_state` (`walking`, `held`,
+`stopped_above` or `baseline`), `resume_reason` and
+`resume_since_unix`, and the log says "Tuned settings didn't hold after
+restart". A chip that dropped out may need its hashboard power-cycled to
+recover; a higher voltage alone does not count as recovery.
 
 To start over, use **Force New Autotune** on the Autotuner card of the
 web UI (it asks "For real?" before it acts) or

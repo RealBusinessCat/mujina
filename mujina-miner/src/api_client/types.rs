@@ -79,7 +79,7 @@ pub struct AutotunerStatus {
     pub mode: String,
     /// Optimization objective ("efficiency", "balanced").
     pub profile_mode: String,
-    /// Current lifecycle stage ("disabled", "stage1_chain_sweep", "stage2_chip_trim", "locked").
+    /// Current lifecycle stage ("disabled", "resuming", "stage1_chain_sweep", "stage2_chip_trim", "locked").
     pub stage: String,
     /// Path to the persisted autotuner profile, if autotuning is enabled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -105,6 +105,21 @@ pub struct AutotunerChainStatus {
     pub trimmed_down_chips: usize,
     pub nudged_up_chips: usize,
     pub locked: bool,
+    /// Start-up with a saved profile: this chain's saved voltage in volts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_voltage_v: Option<f32>,
+    /// Start-up with a saved profile: "walking" (still reaching it),
+    /// "held" (running it), "stopped_above" (stopped above the saved
+    /// voltage) or "baseline" (back on the configured settings). The last
+    /// two mean the tuned settings didn't hold and stay set for the run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_state: Option<String>,
+    /// Why the start-up stopped short of the saved profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_reason: Option<String>,
+    /// Unix seconds when `resume_state` last changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_since_unix: Option<u64>,
 }
 
 /// Per-chain chip telemetry snapshot.

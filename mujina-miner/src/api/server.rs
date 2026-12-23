@@ -996,6 +996,7 @@ mod tests {
                         trimmed_down_chips: 1,
                         nudged_up_chips: 0,
                         locked: true,
+                        ..Default::default()
                     },
                     AutotunerChainStatus {
                         chain: 7,
@@ -1005,6 +1006,7 @@ mod tests {
                         trimmed_down_chips: 0,
                         nudged_up_chips: 0,
                         locked: true,
+                        ..Default::default()
                     },
                     AutotunerChainStatus {
                         chain: 8,
@@ -1014,6 +1016,7 @@ mod tests {
                         trimmed_down_chips: 0,
                         nudged_up_chips: 0,
                         locked: true,
+                        ..Default::default()
                     },
                 ],
             }),
