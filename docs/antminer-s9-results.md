@@ -33,6 +33,12 @@ three 63-chip hashboards. Other units will differ.
   three chains kept hashing throughout. The 24-hour realized hashrate
   was **9.149 TH/s** at **694.1 W** average wall power, or
   **75.9 J/TH** (see [24-hour soak test](#24-hour-soak-test)).
+- **Autotuner.** The current two-stage autotuner locked all three
+  chains at 7.95 V. Twenty-six minutes after the lock, the 5-minute
+  average was **9.39 TH/s** at about **669 W**, or **71.2 J/TH** (see
+  [Autotuner lock snapshot](#autotuner-lock-snapshot)). This is a short
+  snapshot, not a soak: no 24-hour result with an autotuned profile
+  exists yet.
 
 ## Measurement methodology
 
@@ -95,7 +101,8 @@ Why chain-level tuning beat per-chip tuning on this unit:
 
 - A chain's chips share one voltage set by the chain's PIC voltage
   controller, so a chain that is short of voltage browns out as a whole.
-  At 8.20 V / 450 MHz, chain J7 collapsed while J6 and J8 stayed healthy.
+  At 8.20 V / 450 MHz, chain J7 collapsed while J6 and J8 stayed
+  healthy.
 - Per-chip `below_target` counts locate brownouts well, but the chips
   that browned out first were not the chips with the lowest
   `valid_nonces` at nominal voltage.
@@ -147,9 +154,9 @@ Notes:
 
 Final checkpoint on 2026-12-22 at 12:24-12:26 PM ET, about 23 h 58 m
 after the cold boot. The same miner process (PID unchanged) ran for the
-whole soak, and all three chains (189/189 chips) were hashing at the end.
-All 8,627 board-status samples since boot showed 3 running chains and no
-fault.
+whole soak, and all three chains (189/189 chips) were hashing at the
+end. All 8,627 board-status samples since boot showed 3 running chains
+and no fault.
 
 | Metric | 24-hour result |
 |---|---|
@@ -162,26 +169,71 @@ fault.
 | Duplicates | **0** (all 189 chips) |
 | hw_errors | **0** |
 | below_target (cumulative) | 48 (J6 18 / J7 11 / J8 19) |
-| Stale (cumulative) | 93 | [PENDING AUTOTUNED 24H SOAK] |
+| Stale (cumulative) | 93 |
 | Pool rejects | **0** |
 | Shares submitted | 22,473 |
 | Hottest die since boot | 69.75 °C (during warmup) |
 | Final die temperatures J6 / J7 / J8 | 64.75 / 55.31 / 63.56 °C |
 | Fans | 2,640 / 2,520 RPM at 84% PWM |
-| Restarts | 0 | [PENDING AUTOTUNED 24H SOAK] |
+| Restarts | 0 |
 | Pool events | 1 brief pool timeout at 11:48 AM ET; reconnected in the same second, first share accepted about 10 s later, no chain interruption |
 
-## Untuned vs. Autotuned (24-hour comparison)
+## Autotuner lock snapshot
+
+The two-stage autotuner (see
+[Two-stage autotuner](antminer-s9.md#two-stage-autotuner)) ran on the
+same S9i after a reboot, in `auto` mode with the `efficiency`
+objective. It locked all three chains about 75 minutes after boot. The
+figures below come from the `/api/v1/feed` snapshot taken 26 minutes
+after the lock.
+
+| Metric | At lock (snapshot) |
+|---|---|
+| Chain voltage J6 / J7 / J8 | 7.95 / 7.95 / 7.95 V (the PIC floor) |
+| Base frequency J6 / J7 / J8 | 463 / 375 / 463 MHz |
+| Chips nudged up J6 / J7 / J8 | 11 / 0 / 9 (to 475-499 MHz); no chip trimmed down |
+| Hashrate, live | 9.213 TH/s (J6 3.287 / J7 2.646 / J8 3.280) |
+| Hashrate, 5-minute average | 9.39 TH/s |
+| Power | 669.2 W estimated by the power model; the wall meter read about the same (669.1 W) |
+| Efficiency, live | 72.6 J/TH |
+| Efficiency, 5-minute average | **71.2 J/TH** |
+| Shares since boot | 1,587 submitted, 1,587 accepted, 0 rejected, 0 stale |
+| Hardware errors | 0 |
+| Duplicates since lock | 0 (498 during the tuning sweep: J6 140 / J7 109 / J8 249) |
+| Die temperature J6 / J7 / J8 | 69.5 / 59.3 / 70.1 °C |
+| Fans | 2,220 RPM at 70 % |
+
+Notes:
+
+- An earlier version of the autotuner, which searched in coarser
+  voltage and frequency steps, locked at about 74.7-75.4 J/TH on the
+  same unit. The untuned 24-hour baseline was 75.9 J/TH.
+- Chain J7 locked at 375 MHz, 88 MHz below the other two. It has several
+  weak chips (two of them return only about 26 % and 31 % of the chain's
+  median nonce count). Its Stage 2 result scored worse than its Stage 1
+  point, so the final guard reverted the chain to 7.95 V / 375 MHz. The
+  saved log starts at the lock, so it does not show why Stage 1 stopped
+  at 375 MHz; the earlier autotuner version ran J7 cleanly at 7.95 V /
+  400 MHz, so the lock is probably conservative. The power model puts
+  the possible gain from a faster J7 at only about 0.4 J/TH.
+- The 498 duplicates are nonces a chip reported twice for the same work.
+  They are dropped in the miner and never reach the pool. All of them
+  were counted during tuning; none were counted after the lock.
+- The 7.95 V floor is the lowest voltage the PIC's one-byte setting can
+  encode, so the tuner cannot test lower voltages on this hardware.
+
+## Untuned vs. autotuned (24-hour comparison)
 
 The untuned column is the completed 24-hour fixed-setting soak above
-(450 / 375 / 450 MHz, 8.20 V). The autotuned column is pending a planned
-24-hour autotuned soak of the two-stage autotuner (chains first, then
-chips) on NAND-installed firmware on the same hardware; every autotuned
-value is marked pending until that soak is complete.
+(450 / 375 / 450 MHz, 8.20 V). The autotuned column waits for a 24-hour
+soak with the profile from the
+[autotuner lock snapshot](#autotuner-lock-snapshot), which is running on
+the same hardware and has not finished. Every autotuned value stays
+pending until it does.
 
 | Metric (24 h) | Untuned baseline | Autotuned (chain, then chip) |
 |---|---|---|
-| Settings | 450 / 375 / 450 MHz, 8.20 V | [PENDING AUTOTUNED 24H SOAK] (planned on NAND) |
+| Settings | 450 / 375 / 450 MHz, 8.20 V | 463 / 375 / 463 MHz base, 7.95 V (24-hour result pending) |
 | Nonce-rate TH/s (24 h realized) | 9.149 (API average 9.184) | [PENDING AUTOTUNED 24H SOAK] |
 | Wall W | 694.1 (24 h average) | [PENDING AUTOTUNED 24H SOAK] |
 | J/TH (wall, nonce rate) | 75.9 (Braiins OS+ ~77) | [PENDING AUTOTUNED 24H SOAK] |
