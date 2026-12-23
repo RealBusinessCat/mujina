@@ -281,10 +281,31 @@ pub fn record_share_global(difficulty: f64, is_block: bool) {
 }
 
 /// Consider the sustained 15-minute efficiency at `now` for Best Ever.
-pub fn observe_sustained_efficiency(now: std::time::Instant) {
+///
+/// `autotuner_stages` are the stage strings reported by the boards. If any
+/// autotuner is still tuning, the efficiency window restarts, so Best Ever
+/// efficiency is only recorded after tuning has finished (locked or
+/// disabled) and 15 minutes of steady-state hashing have followed.
+pub fn observe_sustained_efficiency<'a>(
+    now: std::time::Instant,
+    autotuner_stages: impl IntoIterator<Item = &'a str>,
+) {
+    let tuning = super::hashrate_history::any_autotuner_tuning(autotuner_stages);
+    super::hashrate_history::note_global_autotuner(now, tuning);
     observe_efficiency_global(super::hashrate_history::global_sustained_efficiency_15m(
         now,
     ));
+}
+
+/// Autotuner stage strings reported by the boards in `telemetry`.
+pub fn autotuner_stages(
+    telemetry: &crate::api_client::types::MinerTelemetry,
+) -> impl Iterator<Item = &str> {
+    telemetry
+        .boards
+        .iter()
+        .filter_map(|b| b.autotuner.as_ref())
+        .map(|a| a.stage.as_str())
 }
 
 /// Read the process-wide records.

@@ -42,6 +42,24 @@ pub struct HashrateHistory {
     powered_run_start: Option<Instant>,
     /// Time of the latest powered sample.
     last_powered: Option<Instant>,
+    /// Latest time the autotuner was seen actively tuning. Best Ever
+    /// efficiency ignores everything up to this point, so its 15-minute
+    /// steady-state window starts fresh once tuning is over.
+    last_tuning: Option<Instant>,
+    /// True when the previous autotuner observation was still tuning.
+    was_tuning: bool,
+}
+
+/// True when an autotuner stage string means tuning is still in progress.
+/// Only "locked" and "disabled" (autotuning off) count as finished; any
+/// other stage, including future ones, is treated as still tuning.
+pub fn autotuner_stage_is_tuning(stage: &str) -> bool {
+    !matches!(stage, "locked" | "disabled")
+}
+
+/// True when any board reports an autotuner that is actively tuning.
+pub fn any_autotuner_tuning<'a>(stages: impl IntoIterator<Item = &'a str>) -> bool {
+    stages.into_iter().any(autotuner_stage_is_tuning)
 }
 
 /// Rolling averages in H/s; None until at least one sample exists.
@@ -174,13 +192,32 @@ impl HashrateHistory {
         (avg, eff)
     }
 
+    /// Note whether the autotuner is actively tuning at now. While it is,
+    /// the Best Ever efficiency window keeps restarting, so a fresh 15
+    /// minutes of steady-state hashing is required after tuning finishes.
+    /// The first finished observation after tuning also counts as the end
+    /// of tuning, so the 15 minutes start when the autotuner locks.
+    pub fn note_autotuner(&mut self, now: Instant, tuning: bool) {
+        if tuning || self.was_tuning {
+            self.last_tuning = Some(now);
+        }
+        self.was_tuning = tuning;
+    }
+
     /// Power-weighted efficiency (J/TH) over the last 15 minutes, but only
     /// once powered samples have arrived continuously for at least 15
     /// minutes. Used to qualify Best Ever efficiency records.
+    ///
+    /// The continuous run only counts from the last time the autotuner was
+    /// seen tuning, and nothing qualifies while that moment is less than 15
+    /// minutes ago, so tuning sweeps can never set a Best Ever record.
     pub fn sustained_efficiency_15m(&self, now: Instant) -> Option<f64> {
-        let (start, last) = (self.powered_run_start?, self.last_powered?);
+        let (mut start, last) = (self.powered_run_start?, self.last_powered?);
         if now.saturating_duration_since(last) > MAX_POWERED_GAP {
             return None;
+        }
+        if let Some(tuned) = self.last_tuning {
+            start = start.max(tuned);
         }
         if last.saturating_duration_since(start) < BEST_EFFICIENCY_WINDOW {
             return None;
@@ -214,6 +251,13 @@ pub fn record_global_with_power(now: Instant, hashrate_hs: f64, wall_watts: Opti
     let mut g = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
     g.get_or_insert_with(HashrateHistory::new)
         .record_with_power(now, hashrate_hs, wall_watts);
+}
+
+/// Tell the process-wide history whether any autotuner is actively tuning.
+pub fn note_global_autotuner(now: Instant, tuning: bool) {
+    let mut g = HISTORY.lock().unwrap_or_else(|e| e.into_inner());
+    g.get_or_insert_with(HashrateHistory::new)
+        .note_autotuner(now, tuning);
 }
 
 /// Read the sustained 15-minute efficiency used for Best Ever records.
@@ -330,6 +374,143 @@ mod tests {
             h.record_with_power(t0 + Duration::from_secs(s), 10e12, Some(watts));
             s += 10;
         }
+    }
+
+    /// Note the autotuner stage at `at_s`, as the sampler does every 10 s.
+    fn note(h: &mut HashrateHistory, t0: Instant, at_s: u64, stage: &str) {
+        h.note_autotuner(
+            t0 + Duration::from_secs(at_s),
+            autotuner_stage_is_tuning(stage),
+        );
+    }
+
+    #[test]
+    fn only_locked_and_disabled_count_as_finished_tuning() {
+        assert!(!autotuner_stage_is_tuning("locked"));
+        assert!(!autotuner_stage_is_tuning("disabled"));
+        assert!(autotuner_stage_is_tuning("stage1_chain_sweep"));
+        assert!(autotuner_stage_is_tuning("stage2_chip_trim"));
+        assert!(any_autotuner_tuning(["locked", "stage2_chip_trim"]));
+        assert!(!any_autotuner_tuning(["locked"]));
+        assert!(!any_autotuner_tuning(std::iter::empty()));
+    }
+
+    #[test]
+    fn best_efficiency_is_not_recorded_while_autotuning() {
+        let t0 = Instant::now();
+        let mut h = HashrateHistory::new();
+        // Stage 1 then Stage 2 for 40 minutes of continuous hashing.
+        let mut s = 0;
+        while s <= 2400 {
+            feed(&mut h, t0, s, s, 600.0);
+            note(
+                &mut h,
+                t0,
+                s,
+                if s < 1200 {
+                    "stage1_chain_sweep"
+                } else {
+                    "stage2_chip_trim"
+                },
+            );
+            s += 10;
+        }
+        assert_eq!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(2400)),
+            None
+        );
+    }
+
+    #[test]
+    fn best_efficiency_waits_fifteen_minutes_after_lock() {
+        let t0 = Instant::now();
+        let mut h = HashrateHistory::new();
+        let mut s = 0;
+        while s <= 1200 {
+            feed(&mut h, t0, s, s, 600.0);
+            note(&mut h, t0, s, "stage1_chain_sweep");
+            s += 10;
+        }
+        // Locked from 1210 s; keep hashing.
+        while s <= 2110 {
+            s += 10;
+            feed(&mut h, t0, s, s, 700.0);
+            note(&mut h, t0, s, "locked");
+            // 14 min 50 s after lock: not yet eligible.
+            if s == 2100 {
+                assert_eq!(
+                    h.sustained_efficiency_15m(t0 + Duration::from_secs(s)),
+                    None
+                );
+            }
+        }
+        // 15 min after lock: 700 W / 10 TH/s.
+        let eff = h
+            .sustained_efficiency_15m(t0 + Duration::from_secs(2110))
+            .unwrap();
+        assert!((eff - 70.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn best_efficiency_records_normally_when_autotuning_is_disabled() {
+        let t0 = Instant::now();
+        let mut h = HashrateHistory::new();
+        let mut s = 0;
+        while s <= 900 {
+            feed(&mut h, t0, s, s, 700.0);
+            note(&mut h, t0, s, "disabled");
+            s += 10;
+        }
+        assert!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(900))
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn new_autotune_resets_the_best_efficiency_window() {
+        let t0 = Instant::now();
+        let mut h = HashrateHistory::new();
+        // Locked and steady for 20 minutes: eligible.
+        let mut s = 0;
+        while s <= 1200 {
+            feed(&mut h, t0, s, s, 700.0);
+            note(&mut h, t0, s, "locked");
+            s += 10;
+        }
+        assert!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(1200))
+                .is_some()
+        );
+
+        // Force New Autotune: tuning for 5 minutes makes it ineligible.
+        while s <= 1500 {
+            s += 10;
+            feed(&mut h, t0, s, s, 600.0);
+            note(&mut h, t0, s, "stage1_chain_sweep");
+        }
+        assert_eq!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(1500)),
+            None
+        );
+
+        // Locked again from 1510 s: still needs a fresh 15 minutes.
+        while s <= 2400 {
+            s += 10;
+            feed(&mut h, t0, s, s, 700.0);
+            note(&mut h, t0, s, "locked");
+        }
+        assert_eq!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(2400)),
+            None
+        );
+        s += 10;
+        feed(&mut h, t0, s, s, 700.0);
+        note(&mut h, t0, s, "locked");
+        assert!(
+            h.sustained_efficiency_15m(t0 + Duration::from_secs(2410))
+                .is_some()
+        );
     }
 
     #[test]

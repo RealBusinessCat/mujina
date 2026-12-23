@@ -135,7 +135,15 @@ pub async fn serve(
                         super::feed::record_energy_sample(now, watts);
                         // Consider Best Ever after recording, so the newest
                         // sample is part of the sustained 15-minute window.
-                        super::records::observe_sustained_efficiency(now);
+                        let boards = sampler_registry
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .boards();
+                        let stages = boards
+                            .iter()
+                            .filter_map(|b| b.autotuner.as_ref())
+                            .map(|a| a.stage.as_str());
+                        super::records::observe_sustained_efficiency(now, stages);
                     }
                 }
             }

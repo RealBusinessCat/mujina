@@ -269,8 +269,11 @@ pub fn build_live_feed(
 
     let (mut power, chain_watts) = estimate_power(telemetry, &fans);
     super::records::configure_from_config(config_path);
-    super::records::observe_efficiency_global(
-        super::hashrate_history::global_sustained_efficiency_15m(std::time::Instant::now()),
+    // Best Ever efficiency only counts once autotuning is finished and the
+    // miner has then hashed steadily for 15 minutes.
+    super::records::observe_sustained_efficiency(
+        std::time::Instant::now(),
+        super::records::autotuner_stages(telemetry),
     );
     let records = super::records::global_snapshot();
     power.best_efficiency_j_per_th = records.best_efficiency_j_per_th;
