@@ -88,11 +88,15 @@ impl MinerState {
 /// Complete live telemetry feed returned by `GET /api/v1/feed`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LiveFeed {
+    /// Feed format version ([`FEED_SCHEMA_VERSION`]).
     pub schema_version: u32,
     pub state: MinerState,
+    /// Human-readable form of `state` for the dashboard.
     pub state_label: String,
+    /// Short explanation of why the miner is in `state`.
     pub state_reason: String,
     pub uptime_secs: u64,
+    /// Mining is paused through the API.
     pub paused: bool,
     pub hashrate_hs: u64,
     pub hashrate_ths: f64,
@@ -120,6 +124,7 @@ pub struct LiveFeed {
 /// Power draw and efficiency summary (measured or calibrated estimate).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PowerSummary {
+    /// True when the power figures come from the model, not a sensor.
     pub estimated: bool,
     pub wall_watts: f64,
     pub efficiency_j_per_th: Option<f64>,
@@ -134,6 +139,7 @@ pub struct PowerSummary {
     /// Energy used since the daemon started, integrated from the power
     /// samples, in kWh.
     pub energy_kwh: f64,
+    /// Where the power figures come from, for display.
     pub note: String,
 }
 
@@ -144,6 +150,7 @@ pub struct PoolSummary {
     pub url: Option<String>,
     pub worker: Option<String>,
     pub connected: bool,
+    /// Share difficulty last set by the primary pool.
     pub difficulty: Option<f64>,
     pub shares: SharesSummary,
     /// Which configured pool is mining now: "primary" or "fallback".
@@ -161,7 +168,9 @@ pub struct PoolSummary {
 /// Share counters for the active pool.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SharesSummary {
+    /// Shares sent to the pool since the daemon started.
     pub submitted: u64,
+    /// Pool responses since the daemon started.
     pub accepted: Option<u64>,
     pub rejected: Option<u64>,
     pub stale: Option<u64>,
@@ -183,7 +192,9 @@ pub struct ChainFeed {
     pub valid_nonces: u64,
     pub duplicates: u64,
     pub hw_errors: u64,
+    /// Chips the autotuner runs below the chain base frequency.
     pub trimmed_down_chips: usize,
+    /// Chips the autotuner runs above the chain base frequency.
     pub nudged_up_chips: usize,
     pub autotuner_stage: Option<String>,
     pub chips: Vec<ChipFeed>,
@@ -201,6 +212,8 @@ pub struct ChipFeed {
     /// is off); sweep-era duplicates do not count. Drives the health color.
     pub recent_duplicates: u64,
     pub hw_errors: u64,
+    /// "error", "lagging", "trimmed" or "clean", for the chip matrix
+    /// colors.
     pub health: String,
 }
 
@@ -218,6 +231,7 @@ pub struct ConfigSummary {
     /// Stratum V2 authority public keys (public, not secret; empty if unset).
     pub pool_authority_pubkey: String,
     pub fallback_pool_authority_pubkey: String,
+    /// Env file the web UI settings form writes to.
     pub config_path: String,
 }
 

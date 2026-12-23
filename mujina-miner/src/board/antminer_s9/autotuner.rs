@@ -108,7 +108,8 @@ pub enum AutotunePolicy {
     /// Loads the saved profile if it is valid for the active chains; otherwise
     /// tunes and saves a new one.
     Auto,
-    /// Ignore any saved profile, run a fresh two-stage tune, and overwrite.
+    /// Ignores any saved profile, runs a fresh two-stage tune, and
+    /// overwrites the profile.
     Force,
 }
 
@@ -123,6 +124,7 @@ impl AutotunePolicy {
         }
     }
 
+    /// Returns the policy name as written in `MUJINA_S9_AUTOTUNE`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Off => "off",
@@ -135,10 +137,12 @@ impl AutotunePolicy {
 /// Optimization objective controlled by `MUJINA_S9_AUTOTUNE_MODE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AutotuneMode {
-    /// Minimize J/TH proxy while keeping zero duplicates and zero HW errors.
+    /// Minimizes J/TH, rejecting points with too many duplicates or
+    /// hardware errors.
     #[default]
     Efficiency,
-    /// Favor higher clean throughput while still penalizing inefficient over-volting.
+    /// Favors higher clean throughput while still penalizing inefficient
+    /// over-volting.
     Balanced,
 }
 
@@ -152,6 +156,7 @@ impl AutotuneMode {
         }
     }
 
+    /// Returns the mode name as written in `MUJINA_S9_AUTOTUNE_MODE`.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Efficiency => "efficiency",
@@ -163,13 +168,18 @@ impl AutotuneMode {
 /// Overall autotuner lifecycle stage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutotunerStage {
+    /// Autotune is off; chains run at their configured settings.
     Disabled,
+    /// Stage 1: per-chain voltage and base frequency sweep.
     Stage1ChainSweep,
+    /// Stage 2: per-chip frequency trims and nudges.
     Stage2ChipTrim,
+    /// Tuning has finished and the profile is applied.
     Locked,
 }
 
 impl AutotunerStage {
+    /// Returns the stage name used in the API and logs.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Disabled => "disabled",
@@ -185,55 +195,90 @@ impl AutotunerStage {
 pub enum TuneAction {
     /// Updates a chain's PIC DC-DC voltage in millivolts.
     SetChainVoltage { chain: u8, voltage_mv: u32 },
-    /// Broadcast a new base PLL frequency (MHz) to all chips on a chain.
+    /// Broadcasts a new base PLL frequency (MHz) to all chips on a chain.
     SetChainFreq { chain: u8, freq_mhz: u32 },
     /// Sets a single chip's PLL frequency (MHz) via unicast write.
     SetChipFreq { chain: u8, chip: u8, freq_mhz: u32 },
-    /// Reprogram a chain's chip ticket difficulty (a power of two).
+    /// Reprograms a chain's chip ticket difficulty (a power of two).
     SetChipDifficulty { chain: u8, difficulty: u32 },
 }
 
 /// Point-in-time telemetry snapshot for one chain fed into [`Autotuner::tick`].
 #[derive(Debug, Clone)]
 pub struct ChainSnapshot {
+    /// Hashboard connector number (6, 7 or 8).
     pub chain: u8,
+    /// The chain's hash thread is running.
     pub running: bool,
+    /// The chain is currently hashing (not paused or faulted).
     pub hashing: bool,
+    /// Number of chips that answered enumeration.
     pub chip_count: usize,
+    /// Hottest chip die temperature in °C, if a reading is available.
     pub die_temp_c: Option<f32>,
+    /// Hottest board (PCB) temperature in °C, if a reading is available.
     pub pcb_temp_c: Option<f32>,
     /// Ticket difficulty the chain's nonces are currently counted at.
     pub chip_difficulty: u32,
+    /// Cumulative per-chip nonce counters.
     pub chips: [ChipStats; EXPECTED_CHIPS_ON_CHAIN],
 }
 
 /// Configuration for the two-stage autotuner.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AutotunerConfig {
+    /// Whether to tune, reuse a saved profile, or force a new tune.
     pub policy: AutotunePolicy,
+    /// Tuning goal (efficiency or balanced), which sets the bounds below.
     pub mode: AutotuneMode,
+    /// Where the tuning profile is loaded from and saved to.
     pub profile_path: PathBuf,
+    /// Lowest chain voltage Stage 1 may try, in millivolts.
     pub min_voltage_mv: u32,
+    /// Highest chain voltage, in millivolts.
     pub max_voltage_mv: u32,
+    /// Stage 1 voltage descent step, in millivolts.
     pub voltage_step_mv: u32,
+    /// Lowest base or chip frequency, in MHz.
     pub min_freq_mhz: u32,
+    /// Highest base or chip frequency, in MHz.
     pub max_freq_mhz: u32,
+    /// Stage 1 frequency step in MHz; a failed descent falls back by
+    /// twice this step.
     pub stage1_freq_step_mhz: u32,
+    /// Stage 2 per-chip trim and nudge step, in MHz.
     pub stage2_chip_step_mhz: u32,
+    /// Furthest Stage 2 may trim a chip below the chain base, in MHz.
     pub max_chip_trim_down_mhz: u32,
+    /// Furthest Stage 2 may nudge a chip above the chain base, in MHz.
     pub max_chip_nudge_up_mhz: u32,
+    /// Hottest die temperature (°C) at which a point still counts as safe.
     pub die_ceiling_c: f32,
+    /// Hottest board temperature (°C) at which a point still counts as
+    /// safe.
     pub pcb_ceiling_c: f32,
+    /// Time to wait after a change before a measurement window starts.
     pub settle_duration: Duration,
+    /// Length of one Stage 1 measurement window.
     pub stage1_window: Duration,
+    /// Length of one Stage 2 measurement window.
     pub stage2_window: Duration,
+    /// Most Stage 2 passes before the tuner locks.
     pub max_stage2_passes: usize,
+    /// Chip ticket difficulty used once the tuner locks.
     pub chip_difficulty: u32,
+    /// Lowest measured-to-nominal hashrate ratio a Stage 1 window may
+    /// have before it is rejected.
     pub min_efficiency_ratio: f64,
+    /// Fewest valid nonces a Stage 1 window needs to be scored.
     pub min_valid_nonces_stage1: u64,
+    /// Most chips nudged up in one Stage 2 pass.
     pub max_nudge_batch: usize,
+    /// Not used by the current tuner.
     pub board_drop_rollback_ratio: f64,
+    /// Not used by the current tuner.
     pub lagging_chip_ratio: f64,
+    /// Not used by the current tuner.
     pub strong_chip_ratio: f64,
     /// Chip ticket difficulty while tuning (the normal one,
     /// `chip_difficulty`, is restored when the tuner locks).
@@ -244,11 +289,13 @@ pub struct AutotunerConfig {
     pub confirm_windows: u32,
     /// Stage 2 yield probe operating point (clamped into the bounds).
     pub probe_voltage_mv: u32,
+    /// Stage 2 yield probe frequency in MHz (see `probe_voltage_mv`).
     pub probe_freq_mhz: u32,
     /// Stage 2 yield probe window; zero skips the probe.
     pub probe_window: Duration,
     /// Voltages tried for a chain that hashes significantly below nominal.
     pub boost_min_voltage_mv: u32,
+    /// Upper end of the weak-chain boost voltage range, in millivolts.
     pub boost_max_voltage_mv: u32,
     /// Duplicate rate above which a Stage 1 window is rejected.
     pub max_duplicate_rate: f64,
@@ -456,7 +503,9 @@ impl AutotunerConfig {
 /// Persisted tuning parameters for one chain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainProfile {
+    /// Chain voltage in millivolts.
     pub voltage_mv: u32,
+    /// Base PLL frequency for every chip on the chain, in MHz.
     pub base_freq_mhz: u32,
     /// Per-chip frequency overrides (only chips differing from `base_freq_mhz`).
     pub chip_freqs: BTreeMap<u8, u32>,
@@ -465,8 +514,11 @@ pub struct ChainProfile {
 /// Persisted tuning profile saved to `/boot/mujina-tune.conf`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TuneProfile {
+    /// Profile file format version.
     pub version: u32,
+    /// Tuning mode the profile was made in.
     pub mode: AutotuneMode,
+    /// Settings per hashboard connector.
     pub chains: BTreeMap<u8, ChainProfile>,
     /// Unix epoch seconds when the profile was saved. None for older
     /// profiles that predate this field (load falls back to the file mtime).
