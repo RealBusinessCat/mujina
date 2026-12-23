@@ -69,3 +69,33 @@ fn favicon_response(content_type: &'static str, bytes: &'static [u8]) -> Respons
     )
         .into_response()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Both password inputs always show the plain "x" placeholder, and the
+    /// script never rewrites it when a password is already saved.
+    #[test]
+    fn password_placeholders_stay_simple_x() {
+        for id in ["cfg-pool-pass", "cfg-fallback-pass"] {
+            let line = INDEX_HTML
+                .lines()
+                .find(|l| l.contains(&format!(r#"id="{id}""#)))
+                .unwrap_or_else(|| panic!("missing input {id}"));
+            assert!(line.contains(r#"placeholder="x""#), "{id}: {line}");
+        }
+        assert!(!INDEX_HTML.contains("Password saved"));
+        assert!(!APP_JS.contains("Password saved"));
+        assert!(!APP_JS.contains("leave blank to keep"));
+        assert!(!APP_JS.contains("placeholder"));
+    }
+
+    /// After a save, the script clears both password fields, and blank
+    /// values are still sent so the server keeps the saved passwords.
+    #[test]
+    fn blank_password_fields_are_submitted_unchanged() {
+        assert!(APP_JS.contains(r#"pool_pass: el("cfg-pool-pass").value"#));
+        assert!(APP_JS.contains(r#"fallback_pool_pass: el("cfg-fallback-pass").value"#));
+    }
+}

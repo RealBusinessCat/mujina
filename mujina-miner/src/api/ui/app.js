@@ -553,12 +553,6 @@
         el("cfg-fallback-user").value = feed.config.fallback_pool_user || "";
         el("cfg-pool-authority").value = feed.config.pool_authority_pubkey || "";
         el("cfg-fallback-authority").value = feed.config.fallback_pool_authority_pubkey || "";
-        el("cfg-fallback-pass").placeholder = feed.config.fallback_pool_password_set
-          ? "Password saved (leave blank to keep)"
-          : "x";
-        el("cfg-pool-pass").placeholder = feed.config.pool_password_set
-          ? "Password saved (leave blank to keep)"
-          : "x";
         formInitialized = true;
       }
     }
