@@ -642,6 +642,7 @@ malformed values stop startup with an error instead of being clamped.
 | `MUJINA_S9_AUTOTUNE` | `off` | `off`, `auto`, `force` | Two-stage chain-then-chip autotuner (see [Two-stage autotuner](#two-stage-autotuner)). `off` keeps the manual settings; `auto` loads a valid saved profile, or tunes and saves one; `force` always re-tunes and overwrites the saved profile. |
 | `MUJINA_S9_AUTOTUNE_MODE` | `efficiency` | `efficiency`, `balanced` | Autotuner objective: `efficiency` searches 7.95-8.60 V and 350-600 MHz for the lowest modeled wall J/TH; `balanced` searches 8.10-8.90 V and 400-600 MHz in coarser steps, favoring hashrate. |
 | `MUJINA_S9_TUNE_PROFILE` | `/boot/mujina-tune.conf` | file path (no `..`) | Path where the converged autotuner profile is saved atomically and reloaded in `auto` mode. |
+| `MUJINA_S9_TUNE_MIN_VOLTAGE` | `7.95` | 7.95-8.60 V | Lowest voltage the autotuner may try in any stage (`balanced` keeps its own 8.10 V floor when that is higher). A saved profile below it still loads and runs as saved; the floor applies to the next tune. |
 | `MUJINA_POOL_URL` | unset (idle, awaiting pool setup) | Stratum V1 or V2 URL | Pool to mine for. `stratum+tcp://host:port` uses Stratum V1; `stratum2+tcp://host:port` or `sv2://host:port` uses native Stratum V2 over an encrypted Noise connection, optionally with `/<authority_pubkey>` appended. |
 | `MUJINA_POOL_USER`, `MUJINA_POOL_PASS` | unset (idle until set), `x` | strings | Pool credentials. Both the pool URL and the worker must be set, or the miner stays idle with hashboards off. |
 | `MUJINA_FALLBACK_POOL_URL` | unset | Stratum V1 or V2 URL | Optional fallback pool. Both pools stay connected; mining moves to the fallback after the primary has had no work for 30 s and returns once the primary has been stable for 2 min. Editable in the web UI. |
@@ -714,7 +715,13 @@ plus 12 W for the control board and `0.5 + 7.6 * duty^3` W per fan
 (duty from 0 to 1), divided by 0.90 PSU efficiency, with a +0.7 %
 wall-meter calibration.
 
-1. **Stage 1 — Chain search:** Each active chain first measures its
+1. **Stage 1 — Chain search:** Every board is first restarted (60 s
+   off, back at its configured voltage and clock), all at once, so
+   chips that stopped at an earlier start take part in the sweep; one
+   check window at the configured settings follows, and chips still
+   nearly silent are named in the log. This happens only when a tune
+   really runs (`force`, or `auto` without a valid profile), never on a
+   saved-profile start. Each active chain then measures its
    starting point (the configured voltage and frequency) as the baseline
    to beat and as the yield reference later points are judged against.
    At a fixed chain voltage a BM1387 chain's own share of wall J/TH is
@@ -722,16 +729,32 @@ wall-meter calibration.
    losses) is amortized by more hashrate, so the efficiency valley is
    the lowest voltage the chain tolerates run at the highest clean
    frequency there. The search therefore *descends* in 50 mV steps at
-   constant frequency (one 50 MHz fallback per voltage) down to the PIC
-   floor of 7.95 V, stopping at the first unclean point, then *ascends*
+   constant frequency (one 50 MHz fallback per voltage) down to the tuner
+   floor (`MUJINA_S9_TUNE_MIN_VOLTAGE`, by default the PIC floor of
+   7.95 V), stopping at the first unclean point, then *ascends*
    in 12.5 MHz steps on the two lowest clean voltages. A lane stops when
    the chain is no longer clean, the score regresses by more than the
    measurement noise, or the modeled rig wall power would pass 1,000 W.
-   It then re-measures the baseline and the best points; the winner
-   always gets at least two windows, and a new point is adopted only if
-   it beats the baseline by more than 1 %. A chain still hashing clearly
+   The board is then restarted again and checked clean at its baseline,
+   and the sweep's windows are set aside: the baseline and the two best
+   points each get two fresh windows, highest voltage first. Each point
+   is reached from the baseline in checked 60 s steps (the clock at the
+   baseline voltage, then the voltage down one step at a time). A point
+   is rejected by a below-target burst or by a chip giving under 25 % of
+   its expected nonces over a whole window (chips already that quiet at
+   the baseline after the restart do not count); the board is then
+   restarted before the next point, and the same clock one voltage step
+   up is queued instead. A board gets at most three such restarts per
+   tune (the one before the sweep is not counted), and a point is only
+   tried while one is left, so a board never stays at a point that
+   stopped its chips; when they run out, the best confirmed point (or
+   the baseline) is kept. Only one board is restarted at a time, and
+   the others keep scoring against its last measurement. A new point is
+   adopted only if it beats the baseline by more than 1 %, and the board
+   moves to it in the same checked steps. A chain still hashing clearly
    below nominal gets a short 8.1-8.3 V lane that is kept only if it
-   improves the rig J/TH. Points are rejected on sustained duplicate
+   improves the rig J/TH. A board that does not come back from a
+   restart, or is not clean after one, keeps its baseline. Points are rejected on sustained duplicate
    (>0.5 %) or HW-error (>0.5 %) rates and on thermal ceilings
    (die <= 75 °C, PCB <= 65 °C), and a starving (browning-out) point is
    abandoned after 30 s.
@@ -749,8 +772,9 @@ wall-meter calibration.
    floor and one step elsewhere; a nudge that does not hold is rolled
    back for good. Stage 2 is capped at six passes. A final 300 s window
    compares the profile with the Stage 1 winner on the same score and
-   reverts to it if rig J/TH is more than 1 % worse or hashrate drops by
-   more than 3 %. The profile is then written atomically (temp file +
+   reverts to it if rig J/TH is more than 1 % worse, hashrate drops by
+   more than 3 %, or a chip gives under 25 % of its expected nonces over
+   the window (leaving out chips that quiet at the baseline). The profile is then written atomically (temp file +
    `fsync` + `rename`) to `MUJINA_S9_TUNE_PROFILE` and the autotuner
    transitions to `locked`, and then stops changing settings. A
    24-hour autotuned soak is still pending (see the results page).
