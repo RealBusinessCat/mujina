@@ -579,6 +579,22 @@ mod tests {
         assert!(!APP_JS.contains("hashrate_ths).toFixed"));
     }
 
+    /// Every status badge is shown with a capital first letter, made in
+    /// one place (setBadge); the state names themselves stay lowercase.
+    #[test]
+    fn status_badges_start_with_a_capital_letter() {
+        assert!(APP_JS.contains("return s.charAt(0).toUpperCase() + s.slice(1);"));
+        assert!(APP_JS.contains("node.textContent = badgeText(label);"));
+        assert_eq!(
+            APP_JS.matches(r#"className = "badge ""#).count(),
+            1,
+            "one badge writer"
+        );
+        // Internal names (compared elsewhere) are unchanged.
+        assert!(APP_JS.contains(r#"running: ["hashing", "badge-running"]"#));
+        assert!(APP_JS.contains(r#"chainBadges[ch.status] || [ch.status, "badge-fault"]"#));
+    }
+
     /// From 761 px up the shared spacing values are trimmed so the page
     /// fits a 1440 px tall screen; phones keep the original values, and no
     /// fixed page height is set.

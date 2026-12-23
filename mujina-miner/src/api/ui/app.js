@@ -204,8 +204,16 @@
     return td;
   }
 
+  // Every status badge starts with a capital letter ("Hashing", "Off",
+  // "Below expected"), whatever the internal state name is. Display only:
+  // the feed, metrics and comparisons keep the lowercase names.
+  function badgeText(label) {
+    const s = String(label == null ? "" : label);
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
   function setBadge(node, label, stateClass) {
-    node.textContent = label;
+    node.textContent = badgeText(label);
     node.className = "badge " + stateClass;
   }
 
