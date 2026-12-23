@@ -203,7 +203,7 @@ init script reads `/etc/mujina-minerd.env`, and unless that file sets
 `MUJINA_CONFIG_PATH` itself, it tells the daemon to save to
 `/etc/mujina-minerd.env` too. Web UI changes therefore land in the file
 the init script reads, including for env files written before this
-default existed. The example file also sets the line explicitly.
+default existed, so the example file leaves the line commented out.
 
 `stop` and `restart` send SIGTERM and wait up to 20 s, so the daemon
 turns the hashboards off and leaves the fans at full speed before it
