@@ -99,8 +99,9 @@ that matters for ASICs is higher up: every mining worker exposes a
 the hw_trait implementations that peripheral and mgmt-MCU service
 drivers use.
 
-**Transport** carries raw bytes (USB serial today) and knows nothing
-about protocols.
+**Transport** carries raw bytes (USB serial, or the platform transport
+for boards built into the host, such as the Antminer S9) and knows
+nothing about protocols.
 
 Each board composes the above for its specific hardware and owns the
 lifecycle of what it builds.
@@ -113,9 +114,9 @@ lifecycle of what it builds.
                        +---- shares ----+
 ```
 
-**Job sources** produce mining work. A source might be a Stratum v1
-pool, a synthetic generator for testing, or anything else that
-supplies jobs. Multiple sources can run at once; the scheduler
+**Job sources** produce mining work. A source might be a Stratum v1 or
+Stratum V2 pool, a fallback wrapper around two pools, a synthetic
+generator for testing, or anything else that supplies jobs. Multiple sources can run at once; the scheduler
 mediates.
 
 **The scheduler** is the hub. It pulls work from registered sources,
@@ -191,7 +192,7 @@ warning when started with a non-loopback bind.
 
 ## Example compositions
 
-Three boards are implemented today, each using the abstractions
+The boards below are implemented today, each using the abstractions
 differently.
 
 **Bitaxe Gamma**, a single-chip board:
@@ -206,11 +207,21 @@ differently.
 - Peripherals: TMP1075 / TMP451 temperature sensors, RGB status LED
 - Management channel: RHAP over USB serial
 
+**Antminer S9** (experimental port), hashboards on the miner's own
+control board:
+- ASICs: 3 x 63 BM1387 (189 chips) on three hashboards
+- HashThreads exposed: 3 (one `HashThread` per hashboard)
+- Peripherals: `s9io` FPGA serial engines and fan controller over UIO,
+  PIC16F1704 voltage controllers over I2C, reset and plug-detect lines
+  as sysfs GPIOs, temperature sensors
+- Management channel: none; Mujina drives the control board directly
+- Transport: platform (`transport/platform.rs`)
+
 **CPU backend**, a virtual board:
 - ASICs: none; software SHA-256 instead
 - HashThreads exposed: N (configurable)
 - Peripherals: none
 - Management channel: none
 
-All three slot into the same scheduler, API, and job sources. That's
+All of them slot into the same scheduler, API, and job sources. That's
 the point of the abstractions above.

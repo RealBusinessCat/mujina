@@ -18,16 +18,24 @@ three 63-chip hashboards. Other units will differ.
   build the SD and NAND images are not in this repository yet.
   `contrib/antminer-s9/pin-mac.sh` keeps an SD card's Ethernet MAC
   address across re-flashes, and `contrib/antminer-s9/install-nand.sh`
-  installs a verified SD setup onto the onboard NAND flash (with
-  automatic backup, readback verification and rollback).
-- **NAND install.** On 2026-12-22, `install-nand.sh` was run once on
-  the live NAND of the tested S9i, which has Micron on-die-ECC NAND,
-  using a separately taken backup and `--skip-backup`. All five written
-  partitions passed readback verification, and the unit then booted
-  from NAND, ran all three chains and had shares accepted. The
+  installs a verified SD setup onto the onboard NAND flash. It backs
+  up the partitions it writes and verifies them by reading them back;
+  its backup and rollback have been tested with mocks only (see
+  below).
+- **NAND install.** On 2026-12-22, `install-nand.sh` was run three
+  times on the live NAND of the tested S9i, which has Micron on-die-ECC
+  NAND, each time with a separately taken backup and `--skip-backup`.
+  The first run, with an earlier version of the installer, hit an erase
+  I/O error on one partition and reported large ECC-failed counts, yet
+  still reported OK. The third run was clean: all five written
+  partitions passed readback verification. The unit then booted from
+  NAND and mined for 57 minutes (725 shares, 0 hardware errors, while
+  autotuning). A cold power-cycle boot from NAND is unproven. The
   installer's built-in backup, its rollback and restoring the stock
-  firmware have only been tested with mocks. Other NAND chips are
-  untested, and there is no long soak from NAND.
+  firmware have only been tested with mocks. The backup of the original
+  Braiins flash has uncorrectable ECC errors, so it may not restore
+  exactly. Other NAND chips are untested, and there is no long soak
+  from NAND.
 - **Efficiency.** At 450 / 375 / 450 MHz (chains J6 / J7 / J8) and
   8.20 V, Mujina measured about **75.8-76.0 J/TH** at the wall, drawing
   about **694-699 W**, with die temperatures around **65 °C** on the
@@ -46,13 +54,19 @@ three 63-chip hashboards. Other units will differ.
   was **9.149 TH/s** at **694.1 W** average wall power, or
   **75.9 J/TH** (see [24-hour soak test](#24-hour-soak-test)).
 - **Autotuner.** The current two-stage autotuner locked all three
-  chains at 7.95 V. Over the next 7 h 7 min, the locked tune averaged
-  **8.985 TH/s** at **668.7 W** average wall power, or about
-  **74.4 J/TH**, about 2 % better than the untuned 75.9 J/TH (see
-  [Autotuner after the lock](#autotuner-after-the-lock)). This is an
-  interim figure, not a soak: no 24-hour result with an autotuned
-  profile exists yet. A 5-minute window shortly after the lock read
-  71.2 J/TH, but that window was lucky and did not hold.
+  chains at 7.95 V. Over the next 7.28 h, the locked tune (build
+  `f40c4b1`) averaged **8.987 TH/s** at **668.7 W** average wall power,
+  or about **74.4 J/TH**, about 2 % better than the untuned 75.9 J/TH
+  (see [Autotuner after the lock](#autotuner-after-the-lock)). The fan
+  target (65 °C untuned, 70 °C tuned; about 5 W, roughly 0.5 of the
+  1.5 J/TH) and the build also changed, so the tuner does not get
+  credit for the whole difference, and the tuned run is shorter. The
+  tuned profile gives up about 1.8 % of hashrate. This is an interim
+  figure, not a soak: no 24-hour result with an autotuned profile
+  exists yet. A dashboard 5-minute reading shortly after the lock
+  showed 71.2 J/TH; that is the dashboard's share-based five-minute
+  estimate, and nonce counts over about the same five minutes give
+  9.04 TH/s and about 74.0 J/TH.
 
 ## Measurement methodology
 
@@ -208,41 +222,50 @@ objective. It locked all three chains about 75 minutes after boot, at
 7.95 V with base frequencies of 463 / 375 / 463 MHz (J6 / J7 / J8) and
 20 strong chips nudged up to 475-499 MHz.
 
-### Interim 7-hour result
+### Interim 7.28-hour result
 
 The table compares a `/api/v1/feed` snapshot taken 26 minutes after the
-lock with one taken 7 h 7 min later, with the same locked tune running
+lock with one taken 7.28 h later, with the same locked tune running
 throughout.
 
 | Metric | Interim result |
 |---|---|
-| Interval | 7 h 7 min (25,600 s of uptime) |
-| Valid nonces in the interval | 836,829 (chip difficulty 64) |
-| Nonce-rate hashrate over the interval | **8.985 TH/s** |
-| Average wall power over the interval | **668.7 W** |
+| Build | `f40c4b1`, booted from microSD |
+| Fan target | 70 °C (the untuned 24-hour soak used 65 °C) |
+| Interval | 7.28 h |
+| Nonce-rate hashrate over the interval | **8.987 TH/s** |
+| Average wall power over the interval (wall meter, time-weighted) | **668.7 W** |
 | Efficiency (wall, nonce rate) | about **74.4 J/TH** |
 | Hardware errors | 0 |
 | New duplicates | 0 (the 498 counted during tuning stayed unchanged) |
 | Shares | 6,485 more accepted, 0 rejected |
 
-This is an interim figure from about 7 hours, not a 24-hour result.
+This is an interim figure from 7.28 hours, not a 24-hour result.
 Compared with the untuned 24-hour baseline of 75.9 J/TH, it is about
-2 % better. Wall power over the interval stayed between 667.5 and
+2 % better. The tuner does not get credit for the whole difference: the
+fan target changed from 65 °C to 70 °C (about 5 W, roughly 0.5 of the
+1.5 J/TH), and the build changed too. The tuned run is also shorter
+(7.28 h against 24 h). The tuned profile gives up about 1.8 % of
+hashrate (8.987 against 9.149 TH/s). Wall power over the interval
+stayed between 667.5 and
 669.8 W.
 
 ### Short snapshot after the lock
 
 The `/api/v1/feed` snapshot taken 26 minutes after the lock is kept
-here for reference. Its 5-minute average turned out to be a lucky
-window: the 7-hour average above is the better guide.
+here for reference. Its 5-minute average is the dashboard's
+share-based five-minute estimate; nonce counts over about the same five
+minutes give 9.04 TH/s and about 74.0 J/TH. The 7.28-hour average above
+is the better guide.
 
 | Metric | Snapshot, 26 minutes after the lock |
 |---|---|
 | Hashrate, live | 9.213 TH/s |
-| Hashrate, 5-minute average | 9.39 TH/s |
+| Hashrate, 5-minute average (dashboard, share-based estimate) | 9.39 TH/s |
+| Hashrate, nonce count over about the same 5 minutes | 9.04 TH/s (about 74.0 J/TH at 669 W) |
 | Power | 669.2 W estimated by the power model; the wall meter read about the same (669.1 W) |
 | Efficiency, live | 72.6 J/TH |
-| Efficiency, 5-minute average | 71.2 J/TH (short, lucky window) |
+| Efficiency, 5-minute average (dashboard, share-based estimate) | 71.2 J/TH |
 | Shares since boot | 1,587 submitted, 1,587 accepted, 0 rejected, 0 stale |
 | Die temperature J6 / J7 / J8 | 69.5 / 59.3 / 70.1 °C |
 | Fans | 2,220 RPM at 70 % |
@@ -258,15 +281,28 @@ Notes:
   weak chips (two of them return only about 26 % and 31 % of the chain's
   median nonce count). Its Stage 2 result scored worse than its Stage 1
   point, so the final guard reverted the chain to 7.95 V / 375 MHz. The
-  saved log starts at the lock, so it does not show why Stage 1 stopped
-  at 375 MHz; the earlier autotuner version ran J7 cleanly at 7.95 V /
-  400 MHz, so the lock is probably conservative. The power model puts
+  J7 locked at 375 MHz because it scored 74.07 J/TH against 74.27 for
+  388 MHz when both were compared at the same moment; the difference is
+  within measurement noise. The power model puts
   the possible gain from a faster J7 at only about 0.4 J/TH.
 - The 498 duplicates are nonces a chip reported twice for the same work.
   They are dropped in the miner and never reach the pool. All of them
   were counted during tuning; none were counted after the lock.
-- The 7.95 V floor is the lowest voltage the PIC's one-byte setting can
-  encode, so the tuner cannot test lower voltages on this hardware.
+- 7.95 V is the lowest setting Mujina allows (the voltage controller's
+  one-byte range ends about 10 mV lower), so the tuner cannot test
+  lower voltages on this hardware. 7.95 V is proven on one miner over
+  about 7 hours only.
+- Weak chips: during the tuned run, 14 chips produced well below
+  normal. After a 62 s wall power cut and 27 minutes at 8.20 V, 13 of
+  them were at 96-106 % of their board's median, so they had most
+  likely stopped at the lower voltage. J8 chip 60 (57 %) and J7 chip 43
+  (55 %) are low even at 8.20 V. This is one miner and one run.
+- Known issue (2026-12-23): with build `f40c4b1`, starting straight at
+  the saved 7.95 V left boards slow every time it was tried. The new
+  code starts the boards at 8.20 V and steps down to the saved voltage;
+  it has passed simulated tests only so far and has not been run on a
+  miner. In our test, a stuck board needed the miner turned off at the
+  wall for about a minute and a start at 8.20 V.
 
 ## Untuned vs. autotuned (24-hour comparison)
 

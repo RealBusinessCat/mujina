@@ -66,11 +66,13 @@ APIs are still moving and parts of the docs lag the code.
 
 ## Quick Start
 
-Build Mujina and watch it run end to end, no mining hardware required.
+Build Mujina and start it with no mining hardware. With no pool it
+serves the API and web UI; add a pool URL and worker to watch the CPU
+backend hash end to end.
 On Debian or Ubuntu:
 
 ```bash
-git clone https://github.com/RealBusinessCat/mujina.git
+git clone -b s9-support https://github.com/RealBusinessCat/mujina.git
 cd mujina
 sudo apt-get install libudev-dev libssl-dev
 MUJINA_CPUMINER_THREADS=1 MUJINA_CPUMINER_DUTY=50 MUJINA_USB_DISABLE=1 \
@@ -145,7 +147,7 @@ interfaces mature.
 
 ### Connecting to a job source
 
-Point Mujina at a Stratum v1 mining pool:
+Point Mujina at a Stratum V1 or V2 mining pool:
 
 ```bash
 MUJINA_POOL_URL="stratum+tcp://pool.example.com:3333" \

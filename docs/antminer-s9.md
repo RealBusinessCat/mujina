@@ -205,6 +205,16 @@ init script reads `/etc/mujina-minerd.env`, and unless that file sets
 the init script reads, including for env files written before this
 default existed, so the example file leaves the line commented out.
 
+Upgrading an existing install: do not copy the example over your
+current `/etc/mujina-minerd.env`, because that would wipe its pool,
+tuning and fan settings. Edit your current file instead, then restart
+the service. The records file, `mujina-records.json`, is kept
+next to the settings file the web UI writes.
+
+On the Mujina SD image the settings file is `/boot/mujina.env`. Leave
+`MUJINA_CONFIG_PATH` unset there too, so web UI changes stay in that
+file.
+
 `stop` and `restart` send SIGTERM and wait up to 20 s, so the daemon
 turns the hashboards off and leaves the fans at full speed before it
 exits. The init script does not stop `bosminer` by itself; set
@@ -303,11 +313,17 @@ permanently onto the Antminer S9's onboard 256 MiB NAND flash with
 so the miner boots Mujina without a microSD card inserted.
 
 > **Warning: this step can leave the control board unable to boot from
-> NAND.** `install-nand.sh` erases and rewrites the onboard NAND. So far
-> it has been run once on one live S9i, with a separately taken backup
-> and `--skip-backup`; the partitions verified and the unit booted from
-> NAND. Its built-in backup, rollback and restore have only been tested
-> with mocks. It backs up every partition listed in `/proc/mtd`,
+> NAND.** `install-nand.sh` erases and rewrites the onboard NAND.
+> It has been run three times on one live S9i on 2026-12-22, each time
+> with a separately taken backup and `--skip-backup`. The first run,
+> with an earlier version of the installer, hit an erase I/O error on
+> one partition and reported large ECC-failed counts, yet still
+> reported OK. The third run was clean, and the miner then booted and
+> mined from NAND for 57 minutes. A cold power-cycle boot from NAND is
+> unproven. Its built-in backup, rollback and restore have only been
+> tested with mocks, and the backup of the original Braiins flash has
+> uncorrectable ECC errors, so it may not restore exactly.
+> It backs up every partition listed in `/proc/mtd`,
 > including `u-boot-env`.
 > A power cut, a bad payload or a bug during the write can leave NAND
 > unbootable. Booting from microSD (JP4 in the SD position) does not
@@ -399,13 +415,19 @@ so the miner boots Mujina without a microSD card inserted.
 Keep your `nand-backup-*` directory (and its `SHA256SUMS`) on your
 computer. The steps below write the backed-up partitions back. They
 have not yet been tested on hardware, and they do not restore any NAND
-area the installer did not back up. To restore the original NAND
-firmware:
+area the installer did not back up. If the original firmware's NAND
+gave ECC errors while it was being backed up, the restore writes those
+errors back. Our own backup of the original Braiins flash has
+uncorrectable ECC errors, so restoring the stock firmware exactly is
+not assured. To restore the original NAND firmware:
 
 1. Move jumper **JP4** to the SD position, insert the NAND-capable
    microSD card, and boot the miner.
-2. Copy the backup directory onto the miner (for example
-   `/tmp/nand-orig`). Its `RESTORE-MAP.txt` lists each
+2. Copy the backup directory onto the SD card, not into `/tmp`: `/tmp`
+   is RAM, and a restore of about 255 MB does not fit in its 248 MB.
+   Use `/boot/nand-orig` if the BOOT partition has about 260 MB free,
+   or any ext4 partition on the card, and check with `df -k` first.
+   Its `RESTORE-MAP.txt` lists each
    `<mtd-name>:<dump-file>` pair. On the tested S9i the partitions are
    `mtd0` boot, `mtd1` uboot, `mtd2` u-boot-env, `mtd3` fpga,
    `mtd4` kernel and `mtd5` rootfs, and each backup file is named
@@ -425,7 +447,7 @@ firmware:
 3. Re-flash the original dumps using the backup's own `SHA256SUMS`:
 
    ```sh
-   mujina-install-nand --payload-dir /tmp/nand-orig --map /tmp/nand-orig/RESTORE-MAP.txt --skip-backup
+   mujina-install-nand --payload-dir /boot/nand-orig --map /boot/nand-orig/RESTORE-MAP.txt --skip-backup
    ```
 
 4. Power off, move **JP4** back to NAND, remove the microSD card, and
@@ -446,7 +468,7 @@ malformed values stop startup with an error instead of being clamped.
 | `MUJINA_S9_CHAIN_VOLTAGES` | unset | `chain:volts,...` (7.95-9.2) | Optional per-chain voltage overrides, e.g. `6:8.15,7:8.30,8:8.15`. |
 | `MUJINA_S9_CHAIN_FREQS` | unset | `chain:mhz,...` (100-650) | Optional per-chain frequency overrides, e.g. `6:450,7:425,8:450`. |
 | `MUJINA_S9_CHIP_FREQS` | unset | `chain:chip[-chip]=mhz,...` (chains 6-8, chips 0-62, 100-650 MHz) | Optional per-chip PLL frequency overrides via unicast writes, e.g. `6:0=425,7:5-10=400`. |
-| `MUJINA_S9_MIDSTATES` | `4` | 1, 2, 4 | Midstates per work. 4 enables AsicBoost and needs version rolling (dummy jobs and most pools allow it); use 1 otherwise. |
+| `MUJINA_S9_MIDSTATES` | `4` | 1, 2, 4 | Midstates per work. 4 enables AsicBoost and needs version rolling (most pools allow it); use 1 otherwise. |
 | `MUJINA_S9_CHIP_DIFFICULTY` | `64` | power of two, 1-65536 | Difficulty at which chips report nonces. Higher means fewer, coarser hashrate samples. |
 | `MUJINA_S9_TARGET_TEMP_C` | `70` | 50-72 | Closed-loop fan target for the hottest board temperature. |
 | `MUJINA_S9_FAN_SPEED` | unset (closed loop) | 50-100 | Fixed fan duty in percent; disables closed-loop control. Cutoffs stay active. |
@@ -470,7 +492,7 @@ malformed values stop startup with an error instead of being clamped.
 | `MUJINA_USB_DISABLE` | unset | any value | Skip USB board discovery; set it on the S9. |
 | `MUJINA_API_LISTEN` | `127.0.0.1:7785` | address | Listen address of the REST API and web UI. A bare host gets port 7785. |
 | `MUJINA_CONFIG_PATH` | `/boot/mujina.env` | file path | Environment file the web UI writes pool settings to. |
-| `RUST_LOG` | `warn,mujina_miner=info` | log filter | `debug` adds per-nonce and register details. |
+| `RUST_LOG` | `warn,mujina_miner=info` | log filter | `debug` adds per-nonce and register details. The contrib init script and example file set `info`. |
 | `MUJINA_STOP_BOSMINER` | `0` | `0`, `1` | Init script only: `1` makes `start` stop `bosminer` first. |
 
 `mujina-minerd --help` lists the same variables.
@@ -644,6 +666,13 @@ its best working clock. Once a board holds the saved settings (or
 90 % of the expected rate, or a burst of below-target nonces, counts as a
 failure. Time without work, a pool reconnect or a board that is off
 restarts the window instead.
+
+Known issue (2026-12-23): with build `f40c4b1`, starting straight at
+the saved 7.95 V left boards slow every time it was tried. The walk
+above, which starts at the configured 8.20 V and steps down, is the
+fix. It has passed simulated tests only so far and has not been run on
+a miner. In our test, a stuck board needed the miner turned off at the
+wall for about a minute and a start at 8.20 V.
 
 The saved profile file is never changed. Each chain's
 `autotuner.chains[]` entry in the API reports `saved_voltage_v`,
@@ -868,7 +897,7 @@ from the miner itself). Set `MUJINA_API_LISTEN=0.0.0.0:7785` (or
 > **The web UI has no login.** Anyone who can reach the port can change
 > the pool and worker (and so redirect your hashrate), change the fan
 > mode, start a new autotune, or reboot the miner. The checks under
-> Security Controls only stop other websites from doing this through
+> Security controls only stop other websites from doing this through
 > your browser. Expose the port only on a network you trust, for
 > example through an SSH tunnel, and never forward it to the internet.
 
@@ -1012,7 +1041,7 @@ in `mujina-records.json` next to `MUJINA_CONFIG_PATH` (normally
 | `No hashboard on this connector.` | Normal for an empty connector. |
 | `only N fan(s) report RPM` | Fans not spinning or not connected. Fix the fans, or lower `MUJINA_S9_MIN_FANS` if fewer fans are fitted. |
 | `no s9io core answered` | The FPGA bitstream is not loaded or the UIO names differ. Check `/sys/class/uio/`. |
-| `PIC firmware version ... is not the verified` | Unsupported voltage controller firmware; the board is left unpowered. |
+| `PIC version mismatch on chain N: reported 0x.., expected 0x03` | Unsupported voltage controller firmware; the board is left unpowered. |
 | I2C errors from the voltage controller | Another miner still uses `/dev/i2c-0`. Stop it. |
 | Fewer than 63 chips answer enumeration | Reseat the ribbon cable; check the board's power. `MUJINA_S9_ENUM_RETRIES` adds attempts. |
 | `after switching to 1562500 baud only N of 63 chips answered` | Communication broke at the higher baud rate. Note the CRC error count in the message. |

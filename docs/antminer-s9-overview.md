@@ -7,6 +7,11 @@ to run or build on the port. Step-by-step instructions are in the
 [Antminer S9 guide](antminer-s9.md); the measurements are in
 [Antminer S9 results](antminer-s9-results.md).
 
+This is an unofficial port in the RealBusinessCat/mujina fork, not a
+256 Foundation release, and it comes with no warranty. It can damage
+hardware or leave NAND unbootable: read "Read this first" at the top of
+the [Antminer S9 guide](antminer-s9.md) before running anything.
+
 ## Contents
 
 - [What it is and why it matters](#what-it-is-and-why-it-matters)
@@ -26,8 +31,9 @@ all three stock hashboards (3 x 63 = 189 BM1387 chips).
 No hardware has to be changed, and no chip or voltage controller
 firmware is rewritten: Mujina talks to the existing FPGA design, the
 hashboard voltage controllers, the fans and the temperature sensors
-through standard Linux interfaces. The whole miner stays readable and
-changeable, with no developer fee. An open-source port also keeps old
+through standard Linux interfaces. Mujina's own code stays readable
+and changeable, with no developer fee; the FPGA bitstream is still a
+Braiins binary (see below). An open-source port also keeps old
 machines useful, and the S9 is the proof case for running Mujina on
 older hardware.
 
@@ -38,14 +44,14 @@ older hardware.
 | Hashing on all three hashboards | Works; every nonce is checked in software |
 | Stability, fixed settings | 24-hour soak completed: 0 hardware errors, 0 rejected shares, no restarts |
 | Efficiency, fixed settings | 75.9 J/TH at the wall over 24 hours (9.149 TH/s, 694.1 W) |
-| Efficiency, autotuned | About 74.4 J/TH over 7 h 7 min after the tuner locked (interim); the 24-hour autotuned soak has not finished yet |
+| Efficiency, autotuned | About 74.4 J/TH over 7.28 h after the tuner locked (interim, build `f40c4b1`); the 24-hour autotuned soak has not finished yet |
 | Fan, thermal and power safety | Works; cutoff and fan logic covered by unit tests |
 | Status web UI, JSON feed, Prometheus | Works; no login |
 | Stratum V1 pools | Works on live pools |
 | Fallback pool | Works; switching logic covered by unit tests |
 | Stratum V2 | Implemented and tested against a mock pool; not yet run against a live pool |
-| Booting without Braiins OS (SD card, NAND) | SD boot used for the measured runs; NAND installer run once on the live S9i, which then booted and mined from NAND; built-in backup and restore tested with mocks only |
-| Hardware coverage | One Antminer S9i fully tested; one S9j hashboard hashed briefly in an early bring-up test; plain S9 (batch 6+) expected to work but untested |
+| Booting without Braiins OS (SD card, NAND) | SD boot used for the measured runs; NAND installer run three times on the live S9i, which then booted and mined from NAND for 57 minutes; built-in backup and restore tested with mocks only |
+| Hardware coverage | One Antminer S9i fully tested; one short S9j hashboard test, from notes made at the time with no log; plain S9 (batch 6+) expected to work but untested |
 
 ## What works
 
@@ -54,10 +60,13 @@ code lives. Paths are relative to the repository root.
 
 ### Driving the S9 control board
 
-The S9's FPGA bitstream (Braiins' open-source `s9io` design) exposes
-one serial engine per hashboard connector, plus a fan controller, as
-memory-mapped register windows. Linux makes each window available as a
-UIO device, which Mujina maps and reads and writes directly. The
+The FPGA bitstream used in all tests is the `s9io` 1.0.2 build from
+Braiins OS 22.08.1 (build `0x5FCA47E9`). Braiins has published source
+only for an earlier version of this design (`s9io` 0.2), and this
+repository does not include the bitstream. It exposes one serial engine
+per hashboard connector, plus a fan controller, as memory-mapped
+register windows. Linux makes each window available as a UIO device,
+which Mujina maps and reads and writes directly. The
 hashboard voltage controllers (PIC16F1704 microcontrollers) sit on the
 I2C bus; reset and plug-detect lines are sysfs GPIOs. The register maps
 and protocols follow Braiins' GPL-3.0-or-later S9 work.
@@ -148,9 +157,9 @@ boots. It tunes **chains first, then chips**, because all 63 chips on a
 board share one supply voltage: pushing single chips harder tends to
 brown out their neighbours.
 
-1. **Stage 1** lowers each board's voltage in 50 mV steps down to the
-   7.95 V floor, then raises the clock in 12.5 MHz steps at the lowest
-   clean voltages. Every candidate is scored by the modeled wall
+1. **Stage 1** lowers each board's voltage in 50 mV steps (Efficiency
+   mode, the default) down to the 7.95 V floor, then raises the clock in
+   12.5 MHz steps at the lowest clean voltages. Every candidate is scored by the modeled wall
    efficiency of the whole miner, using a cautious hashrate estimate so
    a lucky measurement window cannot win.
 2. **Stage 2** first finds chips that are weak at any clock, then trims
@@ -205,11 +214,14 @@ verified nonces over the last minute.
 
 ### Pools: fallback and Stratum V2
 
-An optional fallback pool stays connected alongside the primary. Mining
-moves to the fallback after the primary has had no work for 30 s and
-moves back after the primary has been stable for 2 minutes. Pools can
+An optional fallback pool stays connected alongside the primary.
+Mining moves to the fallback 30 s after the primary disconnects (a
+Stratum V1 pool that stays connected but stops sending work is noticed
+after 2 minutes), and moves back after the primary has been stable for 2
+minutes. Pools can
 also use native Stratum V2 over its encrypted Noise connection, with an
-optional pool authority key that defeats man-in-the-middle attacks.
+optional pool authority key that protects against man-in-the-middle
+attacks.
 
 - Fallback: [`failover.rs`](../mujina-miner/src/job_source/failover.rs)
 - Stratum V2: [`stratum_v2/`](../mujina-miner/src/stratum_v2/) and
@@ -227,9 +239,12 @@ has the pieces that are specific to the S9:
   S9's onboard NAND, plus an emulator that checks a NAND boot without
   hardware
   ([`contrib/antminer-s9/u-boot/`](../contrib/antminer-s9/u-boot/));
-- an installer that copies a verified SD setup onto NAND with backup,
-  read-back checks and a rollback path. It was run once on the live
-  NAND of the tested S9i, and the unit then booted and mined from NAND
+- an installer that copies a verified SD setup onto NAND. It backs up
+  the partitions it writes and verifies them by reading them back; its
+  backup, rollback and restore have been tested with mocks only (see
+  [Known limitations](#known-limitations-and-next-steps)). It was run
+  three times on the live NAND of the tested S9i, and the unit then
+  booted and mined from NAND for 57 minutes
   ([`install-nand.sh`](../contrib/antminer-s9/install-nand.sh));
 - a tool that keeps an SD card's MAC address across re-flashes
   ([`pin-mac.sh`](../contrib/antminer-s9/pin-mac.sh));
@@ -258,26 +273,34 @@ has the pieces that are specific to the S9:
 - **Boot loader emulation.** `zynq-spl-nand-emu.py` runs the built
   boot loader through a NAND boot to the kernel entry point.
 - **Live hardware.** The first hashing tests ran on one hashboard of an
-  Antminer S9j, on top of its installed OS. The longest lasted about
-  90 seconds: 1.67 TH/s at 250 MHz, 0 hardware errors and 6 shares
-  accepted by a live pool. All the runs below were on one Antminer S9i
+  Antminer S9j, on top of its installed OS. This was one short test,
+  recorded only in notes made at the time; no log was kept. The notes
+  say the longest run lasted about 90 seconds: 1.67 TH/s at 250 MHz,
+  0 hardware errors and 6 shares accepted by a live pool. All the runs
+  below were on one Antminer S9i
   with three 63-chip hashboards.
   The Mujina runs booted from microSD, with power measured at the wall
-  by a plug-in meter:
+  by a plug-in meter, except the short snapshot row, where the power
+  model's 669.2 W and the meter's 669.1 W agreed to 0.1 W:
 
 | Run | Settings | Result |
 |---|---|---|
 | 24-hour soak, fixed settings | 450 / 375 / 450 MHz, 8.20 V | 9.149 TH/s, 694.1 W, **75.9 J/TH**; 0 hardware errors, 0 duplicates, 0 rejected shares, no restarts |
 | Braiins OS+ on the same unit (informal reference) | Settings not recorded | about 9.1 TH/s, 699 W, about 77 J/TH, from Braiins OS+'s own power estimate, not a wall meter |
-| Current autotuner, 7 h 7 min after the snapshot | 463 / 375 / 463 MHz base, 7.95 V | 8.985 TH/s, 668.7 W, **about 74.4 J/TH**; 0 hardware errors, 0 new duplicates, 0 rejected shares |
-| Current autotuner, short snapshot 26 minutes after lock | 463 / 375 / 463 MHz base, 7.95 V | 9.39 TH/s (5-minute average), about 669 W, 71.2 J/TH; a lucky window that did not hold |
+| Current autotuner, 7.28 h after the snapshot (build `f40c4b1`) | 463 / 375 / 463 MHz base, 7.95 V, 70 °C fan target | 8.987 TH/s, 668.7 W (wall meter), **about 74.4 J/TH**; 0 hardware errors, 0 new duplicates, 0 rejected shares |
+| Current autotuner, short snapshot 26 minutes after lock | 463 / 375 / 463 MHz base, 7.95 V | dashboard 5-minute reading (share-based estimate) 9.39 TH/s, 71.2 J/TH; nonce counts over about the same 5 minutes give 9.04 TH/s and about 74.0 J/TH |
 
 The Braiins OS+ row is a brief reading of its own estimate, not a
 controlled comparison, and nothing here shows that Mujina is more
-efficient than Braiins OS+. The 7-hour autotuned figure is interim and
-about 2 % better than the untuned 24-hour baseline. A 24-hour soak with
-the autotuned profile is running and has not finished, so there is no
-tuned 24-hour figure yet. The fixed-settings soak averaged 9.149 TH/s,
+efficient than Braiins OS+. The 7.28-hour autotuned figure is interim
+and about 2 % better than the untuned 24-hour baseline. The tuner does
+not get credit for the whole difference: the fan target also changed,
+from 65 °C in the untuned run to 70 °C in the tuned run (about 5 W,
+roughly 0.5 of the 1.5 J/TH), and the build changed too. The tuned run
+is also shorter (7.28 h against 24 h). The tuned profile gives up about
+1.8 % of hashrate. A 24-hour soak with the autotuned profile has not
+finished, so there is no tuned 24-hour figure yet.
+The fixed-settings soak averaged 9.149 TH/s,
 about 68 % of the S9i's 13.5 TH/s rating, because the settings favor
 efficiency over hashrate. See
 [Antminer S9 results](antminer-s9-results.md) for the full tables and
@@ -286,27 +309,37 @@ method.
 ## Known limitations and next steps
 
 - **One machine fully tested.** Every result above was measured on a
-  single S9i. An S9j has only hashed briefly on one hashboard, with an
-  early build. Plain S9 (batch 6 and later) uses the same control board
+  single S9i. One short test hashed on one hashboard of an S9j with an
+  early build, recorded only in notes made at the time; no log was
+  kept. Plain S9 (batch 6 and later) uses the same control board
   and hashboards and should work, but we have not run one. Next: test
   on more units, including boards with dead chips.
-- **No tuned 24-hour result yet.** The interim 7-hour figure is about
-  74.4 J/TH, about 2 % better than the untuned baseline. Next: finish
+- **No tuned 24-hour result yet.** The interim 7.28-hour figure is about
+  74.4 J/TH, about 2 % better than the untuned baseline. Part of that
+  difference comes from the fan target and the build, which also
+  changed between the two runs. Next: finish
   the 24-hour autotuned soak and publish it next to the untuned
   baseline.
-- **The sub-70 J/TH goal is not met.** The chains already sit at the
+- **Efficiency is still above 70 J/TH.** The chains already sit at the
   lowest voltage the hardware allows, and higher voltages cost more
   power than they return in hashrate.
 - **One weak hashboard.** Chain J7 has several weak chips and locked at
-  375 MHz against 463 MHz on the other two. Its lock is probably
-  conservative: an earlier tuner version ran it cleanly at 400 MHz.
-  The saved log starts at the lock, so it does not show why Stage 1
-  stopped where it did. The model puts the possible gain at only about
-  0.4 J/TH. Next: capture a full boot-to-lock log before changing the
-  tuner.
-- **7.95 V voltage floor.** The voltage controller takes a one-byte
-  setting, and 7.95 V is the lowest value it can encode, so lower
-  voltages cannot be tried.
+  375 MHz against 463 MHz on the other two. J7 locked at 375 MHz
+  because it scored 74.07 J/TH against 74.27 for 388 MHz when both were
+  compared at the same moment; the difference is within measurement
+  noise. The model puts the possible gain from a faster J7 at only
+  about 0.4 J/TH.
+- **7.95 V voltage floor.** 7.95 V is the lowest setting Mujina allows
+  (the voltage controller's one-byte range ends about 10 mV lower), so
+  lower voltages cannot be tried. 7.95 V is proven on one miner over
+  about 7 hours only.
+- **Known issue: slow boards after a start at the saved voltage
+  (2026-12-23).** With build `f40c4b1`, starting straight at the saved
+  7.95 V left boards slow every time it was tried. The new code starts
+  the boards at 8.20 V and steps down to the saved voltage; it has
+  passed simulated tests only so far and has not been run on a miner.
+  In our test, a stuck board needed the miner turned off at the wall
+  for about a minute and a start at 8.20 V.
 - **Stratum V2 not tested live.** It passes its tests against a mock
   pool but has not mined on a real Stratum V2 pool. Next: run it
   against a public Stratum V2 pool and record share acceptance.
@@ -316,17 +349,23 @@ method.
   protection, but that is not access control. Next: add an optional
   password or token.
 - **Power is estimated.** The S9 cannot measure its own power, so the
-  dashboard shows a model calibrated on one unit (within about 0.1 W of
-  the wall meter at the autotuner lock). Other units, PSUs and
+  dashboard shows a model calibrated on one unit (within about
+  0.1 W of the wall meter at the start and at the end of the interim
+  autotuned run). Other units, PSUs and
   temperatures may differ.
-- **NAND install proven only once.** On 2026-12-22 the installer wrote
-  the live NAND of the tested S9i (Micron on-die-ECC NAND), using a
-  separately taken backup and `--skip-backup`. The partitions passed
-  readback and the unit booted and mined from NAND. The installer's
-  built-in backup, its rollback and restoring the stock firmware have
-  only been tested with mocks. Other NAND chips are untested, and there
-  is no long soak from NAND. Next: run one full backup, install and
-  restore on hardware.
+- **NAND install tested on one unit.** On 2026-12-22 the installer was
+  run three times on the live NAND of the tested S9i (Micron on-die-ECC
+  NAND), each time with a separately taken backup and `--skip-backup`.
+  The first run, with an earlier version of the installer, hit an erase
+  I/O error on one partition and reported large ECC-failed counts, yet
+  still reported OK. The third run was clean. The miner then booted and
+  mined from NAND for 57 minutes (725 shares, 0 hardware errors, while
+  autotuning). A cold power-cycle boot from NAND is unproven. The
+  installer's own backup, rollback and restore have only been tested
+  with mock tools. The backup of the original Braiins flash has
+  uncorrectable ECC errors, so it may not restore exactly. Other NAND
+  chips are untested, and there is no long soak from NAND. Next: run
+  one full backup, install and restore on hardware.
 - **Bring-up watches the fans only at the start.** Chains start one at
   a time, and fan speed is not checked again until all chains are up.
   The chips get no work during bring-up, so they produce little heat.
@@ -340,8 +379,7 @@ method.
   the S9 monitor loop and configuration parsing into their own modules.
 - **Test gaps.** The hardware paths are only checked on real hardware;
   there is no hardware-in-the-loop test and no recorded capture replay
-  of a full bring-up. The full test suite also has to be run again on
-  the final commit before submission.
+  of a full bring-up.
 
 For upstreaming into mainline Mujina, the S9 code would also need to be
 split into reviewable pieces (BM1387 driver, S9 board, autotuner, web

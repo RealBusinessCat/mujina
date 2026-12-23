@@ -23,8 +23,9 @@ before booting an SD image.
 > hardware (one unit). **S9 (batch 6+)** and **S9j** share the same
 > Xilinx Zynq-7010 control board, 63-chip BM1387 hashboards, and
 > PIC16F1704 (`0x03`) voltage controller design, so support is inferred
-> from the shared architecture. Early builds hashed on one hashboard of
-> one S9j in tests of up to about 90 seconds; no full three-board run
+> from the shared architecture. An early build hashed on one hashboard
+> of one S9j in one short test of up to about 90 seconds, recorded only
+> in notes made at the time; no log was kept. No full three-board run
 > has been done on an S9j, and nothing has been run on a plain S9.
 
 ## How to identify your hardware
