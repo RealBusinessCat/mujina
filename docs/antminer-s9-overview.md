@@ -17,8 +17,8 @@ to run or build on the port. Step-by-step instructions are in the
 
 ## What it is and why it matters
 
-The Antminer S9 is the most widely deployed Bitcoin miner of the last
-decade, and it still runs on closed firmware. This port lets Mujina, the
+The Antminer S9 is one of the best-known Bitcoin miners of the last
+decade, and it ships with closed firmware. This port lets Mujina, the
 256 Foundation's open-source mining firmware, run directly on the S9's
 own control board (a Xilinx Zynq-7010 with a 32-bit ARM CPU) and drive
 all three stock hashboards (3 x 63 = 189 BM1387 chips).
@@ -45,7 +45,7 @@ older hardware.
 | Fallback pool | Works; switching logic covered by unit tests |
 | Stratum V2 | Implemented and tested against a mock pool; not yet run against a live pool |
 | Booting without Braiins OS (SD card, NAND) | SD boot used for the measured runs; NAND installer run once on the live S9i, which then booted and mined from NAND; built-in backup and restore tested with mocks only |
-| Hardware coverage | One Antminer S9i tested; S9 (batch 6+) and S9j expected to work but untested |
+| Hardware coverage | One Antminer S9i fully tested; one S9j hashboard hashed briefly in an early bring-up test; plain S9 (batch 6+) expected to work but untested |
 
 ## What works
 
@@ -258,14 +258,18 @@ has the pieces that are specific to the S9:
   temporary directories, without touching real NAND or a real miner.
 - **Boot loader emulation.** `zynq-spl-nand-emu.py` runs the built
   boot loader through a NAND boot to the kernel entry point.
-- **Live hardware.** All live runs were on one Antminer S9i with three
-  63-chip hashboards, booted from microSD, with power measured at the
-  wall by a plug-in meter:
+- **Live hardware.** The first hashing tests ran on one hashboard of an
+  Antminer S9j, on top of its installed OS. The longest lasted about
+  90 seconds: 1.67 TH/s at 250 MHz, 0 hardware errors and 6 shares
+  accepted by a live pool. All the runs below were on one Antminer S9i
+  with three 63-chip hashboards.
+  The Mujina runs booted from microSD, with power measured at the wall
+  by a plug-in meter:
 
 | Run | Settings | Result |
 |---|---|---|
 | 24-hour soak, fixed settings | 450 / 375 / 450 MHz, 8.20 V | 9.149 TH/s, 694.1 W, **75.9 J/TH**; 0 hardware errors, 0 duplicates, 0 rejected shares, no restarts |
-| Braiins OS+ on the same unit (informal reference) | Braiins defaults | about 9.1 TH/s, 699 W, about 77 J/TH, from Braiins OS+'s own power estimate, not a wall meter |
+| Braiins OS+ on the same unit (informal reference) | Settings not recorded | about 9.1 TH/s, 699 W, about 77 J/TH, from Braiins OS+'s own power estimate, not a wall meter |
 | Current autotuner, 7 h 7 min after the snapshot | 463 / 375 / 463 MHz base, 7.95 V | 8.985 TH/s, 668.7 W, **about 74.4 J/TH**; 0 hardware errors, 0 new duplicates, 0 rejected shares |
 | Current autotuner, short snapshot 26 minutes after lock | 463 / 375 / 463 MHz base, 7.95 V | 9.39 TH/s (5-minute average), about 669 W, 71.2 J/TH; a lucky window that did not hold |
 
@@ -282,10 +286,11 @@ method.
 
 ## Known limitations and next steps
 
-- **One machine tested.** Everything above was measured on a single
-  S9i. Plain S9 (batch 6 and later) and S9j use the same control board
-  and hashboards and should work, but nobody has run them yet. Next:
-  test on more units, including boards with dead chips.
+- **One machine fully tested.** Every result above was measured on a
+  single S9i. An S9j has only hashed briefly on one hashboard, with an
+  early build. Plain S9 (batch 6 and later) uses the same control board
+  and hashboards and should work, but we have not run one. Next: test
+  on more units, including boards with dead chips.
 - **No tuned 24-hour result yet.** The interim 7-hour figure is about
   74.4 J/TH, about 2 % better than the untuned baseline. Next: finish
   the 24-hour autotuned soak and publish it next to the untuned

@@ -87,7 +87,7 @@ wall-meter reading, so it is not comparable like for like.
 
 | Firmware | Settings | W | TH/s | J/TH |
 |---|---|---:|---:|---:|
-| Braiins OS+ 22.02.4-plus (informal reference) | Braiins defaults, own estimate | ~699 | ~9.1 | ~77 |
+| Braiins OS+ 22.02.4-plus (informal reference) | Settings not recorded, own estimate | ~699 | ~9.1 | ~77 |
 | Mujina, before the work FIFO fix | 450 / 375 / 450 MHz, 8.20 V | 676-679 | ~7.8 (nonce rate) | ~87 |
 | Mujina, pre-soak benchmark | 450 / 375 / 450 MHz, 8.20 V | 698.7 | 9.197 (nonce rate) | 76.0 |
 | Mujina, soak start (T=0) | 450 / 375 / 450 MHz, 8.20 V | 698.1 | 9.198 (nonce rate) | 75.9 |

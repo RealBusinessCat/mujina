@@ -11,7 +11,7 @@ before booting an SD image.
 | --- | --- | --- | --- | --- |
 | **Antminer S9i** (stock rating 13–14.5 TH/s) | Xilinx Zynq-7010 (XC7Z010, 512 MiB RAM) | 3 × 63 BM1387 (189 chips) | PIC16F1704 per board (fw `0x03`) | **Live-tested** |
 | **Antminer S9 (batch 6+)** (stock rating 10–14 TH/s) | Xilinx Zynq-7010 (XC7Z010, 512 MiB RAM) | 3 × 63 BM1387 (189 chips) | PIC16F1704 per board (fw `0x03`) | **Target (inferred)** |
-| **Antminer S9j** (stock rating 14–14.5 TH/s) | Xilinx Zynq-7010 (XC7Z010, 512 MiB RAM) | 3 × 63 BM1387 (189 chips) | PIC16F1704 per board (fw `0x03`) | **Target (inferred)** |
+| **Antminer S9j** (stock rating 14–14.5 TH/s) | Xilinx Zynq-7010 (XC7Z010, 512 MiB RAM) | 3 × 63 BM1387 (189 chips) | PIC16F1704 per board (fw `0x03`) | **Target (one hashboard, brief test)** |
 | Antminer S9 (batches 1–5, early "C5") | Non-Xilinx ("C5" / BeagleBone daughter board) | 3 × 63 BM1387 | Unregulated / no PIC | **Unsupported** |
 | Antminer S9k (stock rating 13.5–14 TH/s) | Ctrl_C43 (Zynq XC7Z007S) | 3 × 60 BM1393 (180 chips) | Different PIC + EEPROM | **Unsupported** |
 | Antminer S9 SE (stock rating 16–17 TH/s) | Ctrl_C43 (Zynq XC7Z007S) | 3 × 60 BM1393 (180 chips) | Different PIC + EEPROM | **Unsupported** |
@@ -23,8 +23,9 @@ before booting an SD image.
 > hardware (one unit). **S9 (batch 6+)** and **S9j** share the same
 > Xilinx Zynq-7010 control board, 63-chip BM1387 hashboards, and
 > PIC16F1704 (`0x03`) voltage controller design, so support is inferred
-> from the shared architecture and has not yet been independently
-> validated on plain S9 or S9j hardware.
+> from the shared architecture. Early builds hashed on one hashboard of
+> one S9j in tests of up to about 90 seconds; no full three-board run
+> has been done on an S9j, and nothing has been run on a plain S9.
 
 ## How to identify your hardware
 
