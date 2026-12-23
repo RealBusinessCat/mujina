@@ -100,18 +100,19 @@ ArtifactPool without sweeping billions of nonces from zero.
 
 ## Running Without a Pool
 
-Without `MUJINA_POOL_URL`, the miner uses a dummy job source that generates
-synthetic work:
+Without `MUJINA_POOL_URL` and `MUJINA_POOL_USER`, the daemon does not hash.
+It stays idle in the "Awaiting pool setup" state and serves the API and
+web UI. To exercise the full mining pipeline---job distribution, hashing,
+share detection---point it at a pool or a local replay pool:
 
 ```bash
 MUJINA_CPUMINER_THREADS=2 \
 MUJINA_USB_DISABLE=1 \
 MUJINA_LOG=debug \
+MUJINA_POOL_URL="stratum+tcp://127.0.0.1:3333" \
+MUJINA_POOL_USER="worker" \
 cargo run
 ```
-
-This exercises the full mining pipeline---job distribution, hashing, share
-detection---without any external dependencies.
 
 ## Running in a Container
 

@@ -9,13 +9,13 @@ before booting an SD image.
 
 | Model | Control board / SoC | Hashboards and ASICs | Voltage control | Status |
 | --- | --- | --- | --- | --- |
-| **Antminer S9i** (13–14.5 TH/s) | Xilinx Zynq-7010 (XC7Z010, 512 MiB RAM) | 3 × 63 BM1387 (189 chips) | PIC16F1704 per board (fw `0x03`) | **Live-tested** |
-| **Antminer S9 (batch 6+)** (10–14 TH/s) | Xilinx Zynq-7010 (XC7Z010, 512 MiB RAM) | 3 × 63 BM1387 (189 chips) | PIC16F1704 per board (fw `0x03`) | **Target (inferred)** |
-| **Antminer S9j** (14–14.5 TH/s) | Xilinx Zynq-7010 (XC7Z010, 512 MiB RAM) | 3 × 63 BM1387 (189 chips) | PIC16F1704 per board (fw `0x03`) | **Target (inferred)** |
+| **Antminer S9i** (stock rating 13–14.5 TH/s) | Xilinx Zynq-7010 (XC7Z010, 512 MiB RAM) | 3 × 63 BM1387 (189 chips) | PIC16F1704 per board (fw `0x03`) | **Live-tested** |
+| **Antminer S9 (batch 6+)** (stock rating 10–14 TH/s) | Xilinx Zynq-7010 (XC7Z010, 512 MiB RAM) | 3 × 63 BM1387 (189 chips) | PIC16F1704 per board (fw `0x03`) | **Target (inferred)** |
+| **Antminer S9j** (stock rating 14–14.5 TH/s) | Xilinx Zynq-7010 (XC7Z010, 512 MiB RAM) | 3 × 63 BM1387 (189 chips) | PIC16F1704 per board (fw `0x03`) | **Target (inferred)** |
 | Antminer S9 (batches 1–5, early "C5") | Non-Xilinx ("C5" / BeagleBone daughter board) | 3 × 63 BM1387 | Unregulated / no PIC | **Unsupported** |
-| Antminer S9k (13.5–14 TH/s) | Ctrl_C43 (Zynq XC7Z007S) | 3 × 60 BM1393 (180 chips) | Different PIC + EEPROM | **Unsupported** |
-| Antminer S9 SE (16–17 TH/s) | Ctrl_C43 (Zynq XC7Z007S) | 3 × 60 BM1393 (180 chips) | Different PIC + EEPROM | **Unsupported** |
-| Antminer S9 Hydro (18.5 TH/s) | Zynq (Hydro layout) | 4 × 54 BM1387 (216 chips) | T9+-style dsPIC + EEPROM | **Unsupported** |
+| Antminer S9k (stock rating 13.5–14 TH/s) | Ctrl_C43 (Zynq XC7Z007S) | 3 × 60 BM1393 (180 chips) | Different PIC + EEPROM | **Unsupported** |
+| Antminer S9 SE (stock rating 16–17 TH/s) | Ctrl_C43 (Zynq XC7Z007S) | 3 × 60 BM1393 (180 chips) | Different PIC + EEPROM | **Unsupported** |
+| Antminer S9 Hydro (stock rating 18.5 TH/s) | Zynq (Hydro layout) | 4 × 54 BM1387 (216 chips) | T9+-style dsPIC + EEPROM | **Unsupported** |
 | Antminer T9 | Zynq / C5 | 57 BM1387 per chain | Different PIC voltage formula | **Unsupported** |
 | Antminer T9+ | Zynq | 18 BM1387 × 3 chains (54/board) | dsPIC33 + AT24C02 EEPROM | **Unsupported** |
 

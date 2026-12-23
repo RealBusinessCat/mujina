@@ -2,6 +2,14 @@
 
 Open-source Bitcoin mining firmware.
 
+> **Unofficial fork.** This repository, RealBusinessCat/mujina, is a
+> fork of [256foundation/mujina](https://github.com/256foundation/mujina),
+> modified from 2026-12-17 onward to add experimental Antminer S9
+> support (see [docs/antminer-s9.md](docs/antminer-s9.md)) and the other
+> changes listed in its git history. It is not an official 256
+> Foundation release, and it is not affiliated with or endorsed by the
+> 256 Foundation, Bitmain or Braiins.
+
 ## Why Mujina
 
 You bought the hardware, but someone else controls the software. Whether
@@ -62,17 +70,18 @@ Build Mujina and watch it run end to end, no mining hardware required.
 On Debian or Ubuntu:
 
 ```bash
-git clone https://github.com/256foundation/mujina.git
+git clone https://github.com/RealBusinessCat/mujina.git
 cd mujina
 sudo apt-get install libudev-dev libssl-dev
 MUJINA_CPUMINER_THREADS=1 MUJINA_CPUMINER_DUTY=50 MUJINA_USB_DISABLE=1 \
   cargo run --bin mujina-minerd
 ```
 
-In this example, the CPU backend hashes in software against a dummy job
-source, exercising the full pipeline: job distribution, hashing, share
-detection, logging, and the API. When you're ready to mine for real,
-continue below.
+This example sets no pool, so the daemon stays idle in the "Awaiting
+pool setup" state and serves only the API and web UI. To make the CPU
+backend hash, also set a pool URL and worker as shown under
+[Connecting to a job source](#connecting-to-a-job-source). When you're
+ready to mine for real, continue below.
 
 ## Build Requirements
 
@@ -144,18 +153,15 @@ MUJINA_POOL_USER="your-address.worker" \
 cargo run --bin mujina-minerd
 ```
 
-`MUJINA_POOL_USER` defaults to `mujina-testing` and `MUJINA_POOL_PASS`
-defaults to `x`, so only `MUJINA_POOL_URL` is strictly required.
+Both `MUJINA_POOL_URL` and `MUJINA_POOL_USER` are required; without
+either, the daemon stays idle in the "Awaiting pool setup" state.
+`MUJINA_POOL_PASS` defaults to `x`.
 
-### Testing without a pool
+### Without a pool
 
-Omit `MUJINA_POOL_URL` to use a dummy job source that generates
-synthetic mining work. Useful for development without a network
-connection.
-
-```bash
-cargo run --bin mujina-minerd
-```
+Without `MUJINA_POOL_URL` and `MUJINA_POOL_USER`, the daemon does not
+hash. It stays idle in the "Awaiting pool setup" state and serves the
+API and web UI, where a pool can be entered.
 
 ### Controlling log output
 
@@ -268,3 +274,11 @@ GitHub.
 
 This project is licensed under the GNU General Public License v3.0 or
 later. See the [LICENSE](LICENSE) file for details.
+
+Some files keep the license of the project they come from:
+`contrib/antminer-s9/openwrt-files/etc/init.d/sysntpd` is from OpenWrt
+(GPL-2.0-only), and
+`contrib/antminer-s9/u-boot/antminer-s9-nand-boot.patch` changes U-Boot
+files under their own GPL-2.0 or GPL-2.0-or-later terms. Parts of the
+Antminer S9 driver are adapted from GPL-3.0-or-later code by Braiins
+Systems s.r.o.; see [Credits](docs/antminer-s9.md#credits).

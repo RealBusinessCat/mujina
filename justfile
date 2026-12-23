@@ -40,7 +40,7 @@ run:
 
 # Pass "baseline" for the full check with the hashrate band. Needs
 # the board powered. Set MUJINA_POOL_URL/MUJINA_POOL_USER to mine to
-# a pool, or leave them unset to mine to the daemon's dummy source.
+# a pool; without them the daemon stays idle (awaiting pool setup).
 #
 # Quick mining check on an attached Bitaxe Gamma
 [group('hw')]
