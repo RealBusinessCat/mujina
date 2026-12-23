@@ -353,12 +353,28 @@ pub(crate) async fn get_metrics(State(state): State<SharedState>) -> Response {
         .into_response()
 }
 
+/// A copy of the telemetry with every per-board list in connector order
+/// (J6, J7, J8), so every board list in the feed and on the page reads the
+/// same way whatever order the boards reported in.
+fn in_board_order(telemetry: &MinerTelemetry) -> MinerTelemetry {
+    let mut t = telemetry.clone();
+    for b in &mut t.boards {
+        b.chip_telemetry.sort_by_key(|c| c.chain);
+        b.chains_off.sort_unstable();
+        if let Some(at) = &mut b.autotuner {
+            at.chains.sort_by_key(|c| c.chain);
+        }
+    }
+    t
+}
+
 /// Builds a complete [`LiveFeed`] from miner telemetry and config state.
 pub fn build_live_feed(
     telemetry: &MinerTelemetry,
     rebooting: bool,
     config_path: &Path,
 ) -> LiveFeed {
+    let telemetry = &in_board_order(telemetry);
     let (state, state_reason) = derive_miner_state(telemetry, rebooting);
     let config = read_env_config_summary(config_path);
 
@@ -1572,6 +1588,80 @@ mod chip_health_tests {
             hw_errors: 0,
             below_target: 0,
             expected_nonces: 0,
+        }
+    }
+
+    /// A running board's chip list, for the order tests.
+    fn running(chain: u8) -> ChainChipsTelemetry {
+        ChainChipsTelemetry {
+            chain,
+            running: true,
+            freq_mhz: 450,
+            ramping: true,
+            voltage_v: 8.2,
+            hashrate_hs: None,
+            below_target: 0,
+            chips: vec![chip(0, 0, 0)],
+        }
+    }
+
+    /// Boards that report in any order, some switched off, always come
+    /// out as J6, J7, J8 in every board list of the feed.
+    #[test]
+    fn every_board_list_in_the_feed_is_in_connector_order() {
+        let cases: [(&[u8], &[u8]); 4] = [
+            (&[7, 8], &[6]),
+            (&[8, 6], &[7]),
+            (&[8], &[7, 6]),
+            (&[8, 6, 7], &[]),
+        ];
+        for (on, off) in cases {
+            let at_chains = on
+                .iter()
+                .map(|&chain| AutotunerChainStatus {
+                    chain,
+                    ..Default::default()
+                })
+                .collect();
+            let telemetry = MinerTelemetry {
+                boards: vec![BoardTelemetry {
+                    chip_telemetry: on.iter().map(|&c| running(c)).collect(),
+                    chains_off: off.to_vec(),
+                    autotuner: Some(AutotunerStatus {
+                        chains: at_chains,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            };
+            let sorted = in_board_order(&telemetry);
+            let b = &sorted.boards[0];
+            let mut want_on = on.to_vec();
+            want_on.sort_unstable();
+            let got: Vec<u8> = b.chip_telemetry.iter().map(|c| c.chain).collect();
+            assert_eq!(got, want_on, "chains for on={on:?}");
+            let got: Vec<u8> = b
+                .autotuner
+                .as_ref()
+                .unwrap()
+                .chains
+                .iter()
+                .map(|c| c.chain)
+                .collect();
+            assert_eq!(got, want_on, "autotuner chains for on={on:?}");
+            let feeds = build_chain_feeds(&sorted, &[]);
+            let got: Vec<u8> = feeds.iter().map(|c| c.chain).collect();
+            assert_eq!(got, want_on, "chain feed for on={on:?}");
+            let switches = build_hashboard_switches(&sorted, &[]);
+            let got: Vec<u8> = switches.iter().map(|s| s.chain).collect();
+            let mut want_all = [on, off].concat();
+            want_all.sort_unstable();
+            assert_eq!(got, want_all, "switches for on={on:?} off={off:?}");
+            // Reason lines name the boards in the same order.
+            let reason = warming_up_reason(&sorted).unwrap();
+            let names: Vec<String> = want_on.iter().map(|c| format!("J{c}")).collect();
+            assert_eq!(reason, format!("Raising the clock on {}", names.join(", ")));
         }
     }
 

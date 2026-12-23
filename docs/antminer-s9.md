@@ -1183,9 +1183,11 @@ prompt after a pool save, stay until dismissed or replaced.
 
 ### Hashboard switches
 
-The Hashboards card has an **On** / **Off** switch for each board (J6,
-J7, J8). A switch does not turn a board on or off straight away: it
-saves the choice, and the miner uses it **the next time it starts**.
+Each row of the Hashboards table has an **On** / **Off** switch beside
+the board's name. The rows are always in connector order (J6, J7, J8),
+whatever each board's state. A switch does not turn a board on or off
+straight away: it saves the choice, and the miner uses it **the next
+time it starts**.
 
 - The choice is saved as `MUJINA_S9_CHAINS_OFF` in the env file at
   `MUJINA_CONFIG_PATH`: a comma separated list of the connectors that

@@ -267,11 +267,16 @@
 
   function renderChains(chains, hashboards) {
     const tbody = el("chains-tbody");
+    // Rows are rebuilt every poll; a switch that had focus gets it back.
+    const focused = document.activeElement;
     tbody.replaceChildren();
-    // Boards switched off for this run: one plain "off" row each.
-    const offBoards = (hashboards || []).filter((b) => !b.on);
+    const boards = new Map((hashboards || []).map((b) => [b.chain, b]));
+    const live = new Map((Array.isArray(chains) ? chains : []).map((c) => [c.chain, c]));
+    // Every board gets a row: the switch list keeps a board that is off
+    // even when the telemetry no longer reports it.
+    const ids = [...new Set([...boards.keys(), ...live.keys()])].sort((a, b) => a - b);
 
-    if ((!Array.isArray(chains) || chains.length === 0) && offBoards.length === 0) {
+    if (ids.length === 0) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 9;
@@ -282,65 +287,96 @@
       return;
     }
 
-    for (const ch of chains) {
+    for (const id of ids) {
+      const b = boards.get(id);
+      const ch = live.get(id);
       const tr = document.createElement("tr");
-      tr.appendChild(makeCell("J" + ch.chain, "mono"));
-
-      const statusTd = document.createElement("td");
-      const badge = document.createElement("span");
-      // Chain status label and colour; a slow or restarting board never
-      // gets the healthy colour.
-      const chainBadges = {
-        running: ["hashing", "badge-running"],
-        tuning: ["tuning", "badge-tuning_chains"],
-        warming_up: ["warming up", "badge-booting"],
-        restarting: ["restarting", "badge-booting"],
-        below_expected: ["below expected", "badge-degraded"],
-      };
-      const [label, cls] = chainBadges[ch.status] || [ch.status, "badge-fault"];
-      setBadge(badge, label, cls);
-      statusTd.appendChild(badge);
-      tr.appendChild(statusTd);
-
-      tr.appendChild(metricCell("chain" + ch.chain + ":v", fmtNum(Number(ch.voltage_v), 2) + " V"));
-      tr.appendChild(metricCell("chain" + ch.chain + ":f", fmtCount(ch.base_freq_mhz) + " MHz"));
-      // Measured from this chain's own nonces; null for the first 30 s.
-      const ths = ch.hashrate_ths == null ? "measuring" : fmtNum(Number(ch.hashrate_ths), 2) + " TH/s";
-      tr.appendChild(metricCell("chain" + ch.chain + ":ths", ths));
-      tr.appendChild(metricCell("chain" + ch.chain + ":w", fmtNum(Number(ch.estimated_watts), 0) + " W"));
-
-      const pcb = ch.pcb_temp_c == null ? "—" : Number(ch.pcb_temp_c).toFixed(1) + "°C";
-      const die = ch.die_temp_c == null ? "—" : Number(ch.die_temp_c).toFixed(1) + "°C";
-      tr.appendChild(metricCell("chain" + ch.chain + ":temp", pcb + " / " + die));
-
-      tr.appendChild(
-        metricCell(
-          "chain" + ch.chain + ":nonces",
-          ch.valid_nonces + " / " + ch.duplicates + " / " + ch.hw_errors
-        )
-      );
-
-      const trimText =
-        ch.trimmed_down_chips > 0 || ch.nudged_up_chips > 0
-          ? "-" + ch.trimmed_down_chips + " / +" + ch.nudged_up_chips
-          : "—";
-      tr.appendChild(makeCell(trimText, "mono"));
+      tr.appendChild(boardCell(id, b));
+      if (b && !b.on) {
+        // Off for this run: no rates or temperatures, old or new.
+        tr.append(badgeCell("off", "badge-muted"), restCell("Switched off: no power, no work"));
+      } else if (!ch) {
+        tr.append(badgeCell("no data", "badge-muted"), restCell("No telemetry from this board yet"));
+      } else {
+        chainCells(tr, ch);
+      }
       tbody.appendChild(tr);
     }
-
-    for (const b of offBoards) {
-      const tr = document.createElement("tr");
-      tr.appendChild(makeCell("J" + b.chain, "mono"));
-      const statusTd = document.createElement("td");
-      const badge = document.createElement("span");
-      setBadge(badge, "off", "badge-muted");
-      statusTd.appendChild(badge);
-      tr.appendChild(statusTd);
-      const rest = makeCell("Switched off: no power, no work", "muted");
-      rest.colSpan = 7;
-      tr.appendChild(rest);
-      tbody.appendChild(tr);
+    if (focused && focused.classList && focused.classList.contains("switch") && focused.isConnected) {
+      focused.focus({ preventScroll: true });
     }
+  }
+
+  // First cell: the board name, its switch and the pending-change note.
+  function boardCell(id, b) {
+    const td = makeCell("", "mono hb-cell");
+    const name = document.createElement("span");
+    name.className = "hb-name";
+    name.textContent = "J" + id;
+    td.appendChild(name);
+    if (b) {
+      const sw = boardSwitch(b.chain);
+      td.append(sw.btn, sw.note);
+    }
+    return td;
+  }
+
+  function badgeCell(label, cls) {
+    const td = document.createElement("td");
+    const badge = document.createElement("span");
+    setBadge(badge, label, cls);
+    td.appendChild(badge);
+    return td;
+  }
+
+  // The rest of a row with no live numbers, across the seven data columns.
+  function restCell(text) {
+    const td = makeCell(text, "muted");
+    td.colSpan = 7;
+    return td;
+  }
+
+  // Status and numbers for a board that is reporting.
+  function chainCells(tr, ch) {
+    const statusTd = document.createElement("td");
+    const badge = document.createElement("span");
+    // Chain status label and colour; a slow or restarting board never
+    // gets the healthy colour.
+    const chainBadges = {
+      running: ["hashing", "badge-running"],
+      tuning: ["tuning", "badge-tuning_chains"],
+      warming_up: ["warming up", "badge-booting"],
+      restarting: ["restarting", "badge-booting"],
+      below_expected: ["below expected", "badge-degraded"],
+    };
+    const [label, cls] = chainBadges[ch.status] || [ch.status, "badge-fault"];
+    setBadge(badge, label, cls);
+    statusTd.appendChild(badge);
+    tr.appendChild(statusTd);
+
+    tr.appendChild(metricCell("chain" + ch.chain + ":v", fmtNum(Number(ch.voltage_v), 2) + " V"));
+    tr.appendChild(metricCell("chain" + ch.chain + ":f", fmtCount(ch.base_freq_mhz) + " MHz"));
+    // Measured from this chain's own nonces; null for the first 30 s.
+    const ths = ch.hashrate_ths == null ? "measuring" : fmtNum(Number(ch.hashrate_ths), 2) + " TH/s";
+    tr.appendChild(metricCell("chain" + ch.chain + ":ths", ths));
+    tr.appendChild(metricCell("chain" + ch.chain + ":w", fmtNum(Number(ch.estimated_watts), 0) + " W"));
+
+    const pcb = ch.pcb_temp_c == null ? "—" : Number(ch.pcb_temp_c).toFixed(1) + "°C";
+    const die = ch.die_temp_c == null ? "—" : Number(ch.die_temp_c).toFixed(1) + "°C";
+    tr.appendChild(metricCell("chain" + ch.chain + ":temp", pcb + " / " + die));
+
+    tr.appendChild(
+      metricCell(
+        "chain" + ch.chain + ":nonces",
+        ch.valid_nonces + " / " + ch.duplicates + " / " + ch.hw_errors
+      )
+    );
+
+    const trimText =
+      ch.trimmed_down_chips > 0 || ch.nudged_up_chips > 0
+        ? "-" + ch.trimmed_down_chips + " / +" + ch.nudged_up_chips
+        : "—";
+    tr.appendChild(makeCell(trimText, "mono"));
   }
 
   // Fan tiles are kept between polls (keyed by fan name) so the spinning
@@ -1005,54 +1041,48 @@
     }
   });
 
-  // Hashboard switches, one per board. A change is saved at once and takes
-  // effect the next time the miner starts; until then the note says so.
-  // The switches are built once and updated in place, so keyboard focus
-  // survives the 5 s refresh.
+  // Hashboard switches, one per board, shown in the board's table row. A
+  // change is saved at once and takes effect the next time the miner
+  // starts; until then the note in the row says so. Each switch is built
+  // once and moved into the rebuilt row, so it keeps its state and focus
+  // across the 5 s refresh.
   let switchSaving = false;
+  const boardSwitches = new Map();
 
+  function boardSwitch(chain) {
+    let sw = boardSwitches.get(chain);
+    if (sw) return sw;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "switch";
+    btn.id = "hb-switch-" + chain;
+    btn.setAttribute("role", "switch");
+    btn.setAttribute("aria-label", "Hashboard J" + chain);
+    btn.setAttribute("aria-describedby", "hb-note-" + chain);
+    const track = document.createElement("span");
+    track.className = "switch-track";
+    track.setAttribute("aria-hidden", "true");
+    track.appendChild(document.createElement("span")).className = "switch-thumb";
+    const text = document.createElement("span");
+    text.className = "switch-text";
+    btn.append(track, text);
+    btn.addEventListener("click", () => toggleHashboard(chain, btn));
+    const note = document.createElement("span");
+    note.className = "hb-switch-note muted small";
+    note.id = "hb-note-" + chain;
+    sw = { btn, note };
+    boardSwitches.set(chain, sw);
+    return sw;
+  }
+
+  // Updates every switch and the pending-change bar from the feed.
   function renderHashboardSwitches(boards) {
-    const box = el("hashboard-switches");
-    box.hidden = boards.length === 0;
-    const ids = boards.map((b) => b.chain).join(",");
-    if (box.dataset.chains !== ids) {
-      box.dataset.chains = ids;
-      box.replaceChildren();
-      for (const b of boards) {
-        const item = document.createElement("div");
-        item.className = "hb-switch";
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "switch";
-        btn.id = "hb-switch-" + b.chain;
-        btn.setAttribute("role", "switch");
-        btn.setAttribute("aria-label", "Hashboard J" + b.chain);
-        btn.setAttribute("aria-describedby", "hb-note-" + b.chain);
-        const track = document.createElement("span");
-        track.className = "switch-track";
-        track.setAttribute("aria-hidden", "true");
-        track.appendChild(document.createElement("span")).className = "switch-thumb";
-        const text = document.createElement("span");
-        text.className = "switch-text";
-        btn.append(track, text);
-        btn.addEventListener("click", () => toggleHashboard(b.chain, btn));
-        const name = document.createElement("span");
-        name.className = "hb-switch-name mono";
-        name.textContent = "J" + b.chain;
-        const note = document.createElement("span");
-        note.className = "hb-switch-note muted small";
-        note.id = "hb-note-" + b.chain;
-        item.append(name, btn, note);
-        box.appendChild(item);
-      }
-    }
     if (switchSaving) return;
     for (const b of boards) {
-      const btn = el("hb-switch-" + b.chain);
-      if (!btn) continue;
-      setSwitch(btn, b.on_after_restart);
+      const sw = boardSwitch(b.chain);
+      setSwitch(sw.btn, b.on_after_restart);
       // The switch shows the saved setting; the note shows what runs now.
-      el("hb-note-" + b.chain).textContent =
+      sw.note.textContent =
         b.on === b.on_after_restart
           ? ""
           : b.on
@@ -1067,7 +1097,7 @@
       const hadFocus = prompt.contains(document.activeElement);
       applyConfirm.disarm(false);
       if (hadFocus) {
-        const first = el("hashboard-switches").querySelector("button");
+        const first = el("chains-tbody").querySelector(".switch");
         if (first) first.focus();
       }
     }
@@ -1091,7 +1121,7 @@
       return;
     }
     switchSaving = true;
-    const all = document.querySelectorAll("#hashboard-switches .switch");
+    const all = document.querySelectorAll("#chains-tbody .switch");
     all.forEach((b) => { b.disabled = true; });
     btn.querySelector(".switch-text").textContent = "Saving…";
     try {

@@ -2457,13 +2457,19 @@ impl S9Board {
                 chips,
             });
         }
+        // Every board list in connector order (J6, J7, J8).
+        chip_telemetry.sort_by_key(|c| c.chain);
+        let mut autotuner = self.autotuner.status();
+        autotuner.chains.sort_by_key(|c| c.chain);
+        let mut chains_off = self.switched_off.clone();
+        chains_off.sort_unstable();
         BoardTelemetry {
             fans,
             temperatures,
             powers,
             chip_telemetry,
-            autotuner: Some(self.autotuner.status()),
-            chains_off: self.switched_off.clone(),
+            autotuner: Some(autotuner),
+            chains_off,
             fan_control: Some(FanControlStatus {
                 mode: if self.manual_percent.is_some() {
                     "manual".into()

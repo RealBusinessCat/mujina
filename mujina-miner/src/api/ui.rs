@@ -756,7 +756,7 @@ mod tests {
     #[test]
     fn hashboard_switches_are_accessible_and_apply_at_the_next_start() {
         assert!(APP_JS.contains(r#"btn.setAttribute("role", "switch");"#));
-        assert!(APP_JS.contains(r#"btn.setAttribute("aria-label", "Hashboard J" + b.chain);"#));
+        assert!(APP_JS.contains(r#"btn.setAttribute("aria-label", "Hashboard J" + chain);"#));
         assert!(APP_JS.contains(r#"btn.setAttribute("aria-checked", on ? "true" : "false");"#));
         assert!(APP_JS.contains(r#"textContent = on ? "On" : "Off";"#));
         assert!(
@@ -778,7 +778,41 @@ mod tests {
         assert!(INDEX_HTML.contains("Applies at next start."));
         assert!(STYLE_CSS.contains(".switch:focus-visible"));
         assert!(STYLE_CSS.contains(r#".switch[aria-checked="true"] .switch-track"#));
-        assert!(APP_JS.contains(r#"setBadge(badge, "off", "badge-muted");"#));
+        assert!(APP_JS.contains(r#"badgeCell("off", "badge-muted")"#));
         assert!(APP_JS.contains(r#""hashboards_off","#));
+    }
+
+    /// Each switch sits in its board's row beside the name: no separate
+    /// switch line, a 44 px target, and an off board keeps its row (and
+    /// switch) with no stale numbers.
+    #[test]
+    fn hashboard_switches_sit_in_their_board_rows() {
+        assert!(!INDEX_HTML.contains("hashboard-switches"));
+        assert!(APP_JS.contains("tr.appendChild(boardCell(id, b));"));
+        assert!(APP_JS.contains("td.append(sw.btn, sw.note);"));
+        assert!(APP_JS.contains(r##"document.querySelectorAll("#chains-tbody .switch")"##));
+        assert!(APP_JS.contains("focused.focus({ preventScroll: true });"));
+        assert!(APP_JS.contains(r#"restCell("Switched off: no power, no work")"#));
+        // Off wins over any telemetry still reported for the board.
+        let off = APP_JS.find("if (b && !b.on) {").expect("off branch");
+        let live = APP_JS.find("chainCells(tr, ch);").expect("live branch");
+        assert!(off < live);
+        assert!(STYLE_CSS.contains(".hb-cell .switch {\n  min-height: 44px;"));
+        // The pending-change bar stays.
+        assert!(INDEX_HTML.contains(r#"id="hashboard-pending""#));
+        assert!(INDEX_HTML.contains(r#"id="hashboard-apply-cancel-btn""#));
+    }
+
+    /// Rows are always in connector order (J6, J7, J8), numerically, from
+    /// every board the feed names, whatever each board's state.
+    #[test]
+    fn hashboard_rows_are_in_connector_order() {
+        assert!(APP_JS.contains(
+            "const ids = [...new Set([...boards.keys(), ...live.keys()])].sort((a, b) => a - b);"
+        ));
+        assert!(
+            !APP_JS.contains("offBoards"),
+            "no special case that appends off boards last"
+        );
     }
 }

@@ -1216,17 +1216,33 @@ tbody tr:last-child td {
 
 /* Hashboard switches: a track and thumb drawn from the theme colours, with
    the On/Off text beside them so the state never relies on colour alone. */
-.hashboard-switches {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 20px;
-  margin-bottom: var(--panel-head-gap);
+/* Each board's switch sits in the first cell of its table row, beside the
+   board name. The button is a 44 px touch target; the cell drops its
+   vertical padding so the row is no taller than the target. */
+td.hb-cell {
+  padding-block: 0;
 }
 
-.hb-switch {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.hb-name {
+  display: inline-block;
+  min-width: 2.2em;
+  vertical-align: middle;
+}
+
+.hb-cell .switch {
+  min-height: 44px;
+  vertical-align: middle;
+}
+
+.hb-switch-note {
+  display: block;
+  margin-top: -8px;
+  padding-bottom: 4px;
+  white-space: normal;
+}
+
+.hb-switch-note:empty {
+  display: none;
 }
 
 .switch {
