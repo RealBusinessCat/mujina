@@ -524,6 +524,15 @@
     });
   }
 
+  // Tab title: the active pool's worker in full (the feed gives the
+  // fallback's when that pool is active, and the primary's when the
+  // fallback has none), or "Mujina S9" without one, then " — " and the
+  // status words, for example "rigalpha — Degraded".
+  function tabTitle(pool, status) {
+    const worker = pool && typeof pool.worker === "string" ? pool.worker.trim() : "";
+    return (worker || "Mujina S9") + " — " + status;
+  }
+
   function renderFeed(feed) {
     const allowedStates = new Set([
       "booting",
@@ -539,8 +548,9 @@
     ]);
     const st = allowedStates.has(feed.state) ? feed.state : "booting";
     setBadge(el("state-badge"), feed.state_label || st, "badge-" + st);
-    // The tab title carries the status too, for tab strips and screen readers.
-    document.title = "Mujina S9 — " + (feed.state_label || st);
+    // The tab title names the active pool's worker, then the status, for
+    // tab strips and screen readers (set as text only, never as HTML).
+    document.title = tabTitle(feed.pool, feed.state_label || st);
     el("state-reason").textContent = feed.state_reason || "";
     el("state-dot").className = "state-dot dot-" + st;
     const detail = autotuneDetail(feed.autotuner, feed.state_reason);

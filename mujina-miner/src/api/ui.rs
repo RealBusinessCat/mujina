@@ -554,7 +554,12 @@ mod tests {
     #[test]
     fn healthy_status_reads_hashing() {
         assert!(APP_JS.contains(r#"running: ["hashing", "badge-running"]"#));
-        assert!(APP_JS.contains(r#"document.title = "Mujina S9 — " + (feed.state_label || st);"#));
+        assert!(
+            APP_JS.contains(r#"document.title = tabTitle(feed.pool, feed.state_label || st);"#)
+        );
+        assert!(APP_JS.contains(r#"return (worker || "Mujina S9") + " — " + status;"#));
+        // Text only: the title is never built as HTML.
+        assert!(!APP_JS.contains("title>\" +"));
         assert!(INDEX_HTML.contains("<title>Mujina S9 — Miner status</title>"));
         assert!(!INDEX_HTML.contains(">Running<"));
     }
