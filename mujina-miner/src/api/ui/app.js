@@ -6,6 +6,17 @@
   let timerId = null;
   let fanFormDirty = false;
   let fanSelectedMode = null;
+  // Last fan control state reported by the feed (used to redraw at once).
+  let fanControlReported = null;
+  // Fan setting accepted by the API but not yet reported by the feed. The
+  // board applies a request on its next 2 s monitor tick, so feed polls
+  // can still report the old mode for a few seconds after Apply.
+  let fanPending = null;
+  // Counts feed requests so an older response can never overwrite a newer one.
+  let feedRequests = 0;
+  let feedRendered = 0;
+  // How long to keep showing an applied setting the feed has not confirmed.
+  const FAN_PENDING_MAX_MS = 15000;
 
   const el = (id) => document.getElementById(id);
 
@@ -567,12 +578,16 @@
   }
 
   async function refresh() {
+    const seq = ++feedRequests;
     try {
       const resp = await fetch("/api/v1/feed", { cache: "no-store" });
       if (!resp.ok) {
         throw new Error("HTTP " + resp.status);
       }
       const data = await resp.json();
+      // Skip this response if a newer request was already rendered.
+      if (seq < feedRendered) return;
+      feedRendered = seq;
       renderFeed(data);
     } catch (_err) {
       setBadge(el("state-badge"), "Offline", "badge-fault");
@@ -589,11 +604,30 @@
     el("fan-manual-percent").disabled = !manual;
   }
 
-  function renderFanControl(fc) {
+  // True once the feed reports the mode (and manual speed) that was applied.
+  function fanPendingConfirmed(fc) {
+    if (!fc || fc.mode !== fanPending.mode) return false;
+    return fanPending.mode !== "manual" || fc.manual_percent === fanPending.percent;
+  }
+
+  function renderFanControl(reported) {
     const label = el("fan-mode-label");
-    if (!fc) {
+    fanControlReported = reported;
+    if (!reported) {
       label.textContent = "not reported";
       return;
+    }
+    let fc = reported;
+    if (fanPending) {
+      if (fanPendingConfirmed(reported) || Date.now() > fanPending.until) {
+        fanPending = null;
+      } else {
+        // Still waiting for the board: show the applied setting, not the old one.
+        fc = Object.assign({}, reported, {
+          mode: fanPending.mode,
+          manual_percent: fanPending.mode === "manual" ? fanPending.percent : null,
+        });
+      }
     }
     const pwm = typeof fc.pwm_percent === "number" ? fc.pwm_percent + "% PWM" : "—";
     let text =
@@ -672,6 +706,7 @@
     }
     const btn = el("fan-apply-btn");
     btn.disabled = true;
+    btn.textContent = "Applying...";
     setFanStatus("Applying...", true);
     try {
       const resp = await fetch("/api/v1/fan", {
@@ -688,12 +723,28 @@
       } else {
         setFanStatus(body.message || "Fan mode updated.", true);
         fanFormDirty = false;
+        // The API only records the request; the feed catches up on a later
+        // board tick. Show the accepted setting now and hold it until the
+        // feed confirms it (or the hold expires).
+        const appliedMode = body.mode === "manual" || body.mode === "auto" ? body.mode : mode;
+        fanPending = {
+          mode: appliedMode,
+          percent: typeof body.percent === "number"
+            ? body.percent
+            : typeof payload.percent === "number"
+              ? payload.percent
+              : null,
+          until: Date.now() + FAN_PENDING_MAX_MS,
+        };
+        fanSelectedMode = appliedMode;
+        renderFanControl(fanControlReported);
         refresh();
       }
     } catch (_err) {
       setFanStatus("Network error while changing fan mode.", false);
     } finally {
       btn.disabled = false;
+      btn.textContent = "Apply";
     }
   });
 

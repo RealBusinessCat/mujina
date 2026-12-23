@@ -98,4 +98,25 @@ mod tests {
         assert!(APP_JS.contains(r#"pool_pass: el("cfg-pool-pass").value"#));
         assert!(APP_JS.contains(r#"fallback_pool_pass: el("cfg-fallback-pass").value"#));
     }
+
+    /// Fan Apply shows busy feedback on the button and, on success, redraws
+    /// the Cooling controls from the API response and holds that setting
+    /// until the feed confirms it, so stale polls cannot snap it back.
+    #[test]
+    fn fan_apply_updates_cooling_controls_immediately() {
+        assert!(APP_JS.contains(r#"btn.textContent = "Applying...""#));
+        assert!(APP_JS.contains(r#"btn.textContent = "Apply""#));
+        assert!(APP_JS.contains("fanPending = {"));
+        assert!(APP_JS.contains("renderFanControl(fanControlReported);"));
+        assert!(APP_JS.contains("fanPendingConfirmed(reported)"));
+        assert!(APP_JS.contains("Date.now() > fanPending.until"));
+    }
+
+    /// Feed responses are numbered, and a response older than the one
+    /// already rendered is dropped.
+    #[test]
+    fn stale_feed_responses_are_ignored() {
+        assert!(APP_JS.contains("const seq = ++feedRequests;"));
+        assert!(APP_JS.contains("if (seq < feedRendered) return;"));
+    }
 }
