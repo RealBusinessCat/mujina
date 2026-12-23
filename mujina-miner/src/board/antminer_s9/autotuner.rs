@@ -175,6 +175,9 @@ pub enum AutotunerStage {
     Stage1ChainSweep,
     /// Stage 2: per-chip frequency trims and nudges.
     Stage2ChipTrim,
+    /// Start-up with a saved profile: chains came up at their baseline and
+    /// are being walked to the saved settings while hashing.
+    Resuming,
     /// Tuning has finished and the profile is applied.
     Locked,
 }
@@ -186,6 +189,7 @@ impl AutotunerStage {
             Self::Disabled => "disabled",
             Self::Stage1ChainSweep => "stage1_chain_sweep",
             Self::Stage2ChipTrim => "stage2_chip_trim",
+            Self::Resuming => "resuming",
             Self::Locked => "locked",
         }
     }
@@ -898,6 +902,52 @@ impl Autotuner {
         }
     }
 
+    /// Creates an autotuner that walks the chains from their baseline to a
+    /// loaded profile while they hash, instead of powering them up at the
+    /// saved settings. Chains powered up, reset and clocked straight at a
+    /// low saved voltage came up with about a third of their hashrate, and
+    /// stayed there, while the same settings reached under load held for
+    /// hours.
+    ///
+    /// Each `starts` entry is `(chain, chip_count, voltage_mv, freq_mhz)`,
+    /// the baseline the chain was brought up at. Per chain: measure the
+    /// baseline, step the voltage toward the saved one by `voltage_step_mv`
+    /// every `settle_duration` (the Stage 1 step size), apply the saved
+    /// clocks, then measure them over `verify_window`. A chain far below
+    /// the expected hashrate goes back to its baseline once, for the rest
+    /// of the run. The profile file is never rewritten here.
+    pub fn resume_profile(
+        config: AutotunerConfig,
+        starts: &[(u8, usize, u32, u32)],
+        profile: &TuneProfile,
+    ) -> Self {
+        let active: Vec<(u8, usize)> = starts.iter().map(|&(c, n, _, _)| (c, n)).collect();
+        let mut tuner = Self::from_loaded_profile(config, &active, profile);
+        for &(chain, _, base_v, base_f) in starts {
+            if let Some(st) = tuner.chains.get_mut(&chain) {
+                st.resume = Some(ResumeState {
+                    voltage_mv: st.voltage_mv,
+                    base_freq_mhz: st.base_freq_mhz,
+                    chip_freqs: st.chip_freqs,
+                    trimmed_down: st.trimmed_down,
+                    step: ResumeStep::Baseline(WindowPhase::ApplyPending),
+                    reference_ratio: 1.0,
+                });
+                // The chain runs at its baseline until the walk changes it.
+                st.stage1.baseline_voltage_mv = base_v;
+                st.stage1.baseline_freq_mhz = base_f;
+                st.voltage_mv = base_v;
+                st.base_freq_mhz = base_f;
+                st.chip_freqs = [base_f; EXPECTED_CHIPS_ON_CHAIN];
+                st.trimmed_down = [false; EXPECTED_CHIPS_ON_CHAIN];
+            }
+        }
+        if tuner.chains.values().any(|st| st.resume.is_some()) {
+            tuner.stage = AutotunerStage::Resuming;
+        }
+        tuner
+    }
+
     /// Creates a fresh autotuner starting at Stage 1 (chain sweep).
     ///
     /// Each entry is `(chain, chip_count, voltage_mv, base_freq_mhz)`, where
@@ -939,11 +989,14 @@ impl Autotuner {
         self.stage
     }
 
-    /// Whether a sweep or trim is running (not disabled and not locked).
+    /// Whether a sweep, trim or saved-profile start is running (not
+    /// disabled and not locked).
     pub fn is_tuning(&self) -> bool {
         matches!(
             self.stage,
-            AutotunerStage::Stage1ChainSweep | AutotunerStage::Stage2ChipTrim
+            AutotunerStage::Stage1ChainSweep
+                | AutotunerStage::Stage2ChipTrim
+                | AutotunerStage::Resuming
         )
     }
 
@@ -1080,10 +1133,10 @@ impl Autotuner {
             if snapshots.iter().any(|s| s.chain == chain) {
                 continue;
             }
-            let finished = if stage == "stage1" {
-                st.stage1.done
-            } else {
-                st.stage2.as_ref().is_none_or(|s| s.converged)
+            let finished = match stage {
+                "stage1" => st.stage1.done,
+                "resume" => st.is_locked(),
+                _ => st.stage2.as_ref().is_none_or(|s| s.converged),
             };
             if finished {
                 continue;
@@ -1161,6 +1214,21 @@ impl Autotuner {
                     }
                     self.stage = AutotunerStage::Locked;
                     self.restore_chip_difficulty(&mut actions);
+                }
+            }
+            AutotunerStage::Resuming => {
+                for snap in snapshots {
+                    if let Some(st) = self.chains.get_mut(&snap.chain) {
+                        step_resume(&self.config, snap, st, elapsed, &mut actions);
+                    }
+                }
+                self.lock_unreported_chains(elapsed, snapshots, "resume", &mut actions);
+                if self.chains.values().all(ChainState::is_locked) {
+                    info!(
+                        chains = self.chains.len(),
+                        "Saved-profile start-up finished; autotuner locked (profile file unchanged)."
+                    );
+                    self.stage = AutotunerStage::Locked;
                 }
             }
             AutotunerStage::Disabled | AutotunerStage::Locked => {}
@@ -1480,6 +1548,9 @@ struct ChainState {
     latest: Option<(f64, f64)>,
     /// Tuning ticket difficulty already requested from this chain.
     requested_difficulty: Option<u32>,
+    /// Walk to a saved profile after start-up (see
+    /// [`Autotuner::resume_profile`]); `None` outside a saved-profile start.
+    resume: Option<ResumeState>,
 }
 
 impl ChainState {
@@ -1513,6 +1584,7 @@ impl ChainState {
             inactive_for: Duration::ZERO,
             latest: None,
             requested_difficulty: None,
+            resume: None,
         }
     }
 
@@ -1538,17 +1610,26 @@ impl ChainState {
     }
 
     fn is_locked(&self) -> bool {
-        self.stage1.done && self.stage2.as_ref().is_some_and(|s| s.converged)
+        self.resume.as_ref().is_none_or(ResumeState::done)
+            && self.stage1.done
+            && self.stage2.as_ref().is_some_and(|s| s.converged)
     }
 
     fn stage_str(&self) -> &'static str {
-        if self.is_locked() {
+        if self.resume.as_ref().is_some_and(|r| !r.done()) {
+            "resuming"
+        } else if self.is_locked() {
             "locked"
         } else if self.stage2.is_some() {
             "stage2_chip_trim"
         } else {
             "stage1_chain_sweep"
         }
+    }
+
+    /// Nominal chain TH/s at the chain's current per-chip clocks.
+    fn nominal_ths(&self) -> f64 {
+        self.chip_count as f64 * NUM_CORES_ON_CHIP as f64 * self.mean_chip_freq() / 1e6
     }
 
     fn mean_chip_freq(&self) -> f64 {
@@ -2022,6 +2103,14 @@ fn lock_chain_at_baseline(
         freq_mhz,
         "Chain stopped hashing for too long; locking it at its baseline."
     );
+    return_to_baseline(chain, st, actions);
+}
+
+/// Put `chain` back on its baseline voltage and clock (no per-chip
+/// overrides) and mark every stage finished, including a saved-profile walk.
+fn return_to_baseline(chain: u8, st: &mut ChainState, actions: &mut Vec<TuneAction>) {
+    let voltage_mv = st.stage1.baseline_voltage_mv;
+    let freq_mhz = st.stage1.baseline_freq_mhz;
     if st.voltage_mv != voltage_mv {
         actions.push(TuneAction::SetChainVoltage { chain, voltage_mv });
     }
@@ -2036,6 +2125,253 @@ fn lock_chain_at_baseline(
     if let Some(s2) = st.stage2.as_mut() {
         s2.converged = true;
     }
+    if let Some(r) = st.resume.as_mut() {
+        r.step = ResumeStep::Done;
+    }
+}
+
+/// A saved profile being reached from the baseline after start-up.
+#[derive(Debug, Clone)]
+struct ResumeState {
+    /// Saved chain voltage the walk ends at.
+    voltage_mv: u32,
+    /// Saved base clock and per-chip clocks, applied at the saved voltage.
+    base_freq_mhz: u32,
+    chip_freqs: [u32; EXPECTED_CHIPS_ON_CHAIN],
+    trimmed_down: [bool; EXPECTED_CHIPS_ON_CHAIN],
+    step: ResumeStep,
+    /// Baseline measured/nominal yield (plus one sigma, at most 1.0): what
+    /// this chain can do, used to set the expected hashrate.
+    reference_ratio: f64,
+}
+
+impl ResumeState {
+    fn done(&self) -> bool {
+        matches!(self.step, ResumeStep::Done)
+    }
+}
+
+/// Steps of a saved-profile start, in order.
+#[derive(Debug, Clone)]
+enum ResumeStep {
+    /// Hashing at the baseline: confirm the chain hashes and measure it.
+    Baseline(WindowPhase),
+    /// Moving the voltage one step per settle time; holds the time settled.
+    StepVoltage(Duration),
+    /// At the saved voltage with the saved clocks: measure against expected.
+    Verify(WindowPhase),
+    Done,
+}
+
+/// Below this share of the expected hashrate (the baseline's yield at the
+/// saved clocks), a saved profile counts as far too slow and the chain goes
+/// back to its baseline. Bad starts measured 0.30-0.35 of nominal and did
+/// not recover in 10 minutes or after a reboot; good runs measure 0.97-1.0.
+const RESUME_MIN_YIELD: f64 = 0.85;
+
+/// Relative one-sigma Poisson noise of a window with `nonces` valid nonces.
+fn nonce_noise(nonces: u64) -> f64 {
+    if nonces == 0 {
+        1.0
+    } else {
+        1.0 / (nonces as f64).sqrt()
+    }
+}
+
+/// One voltage step from `from` toward `to`, never past it.
+fn step_toward(from: u32, to: u32, step: u32) -> u32 {
+    let step = step.max(1);
+    if from > to {
+        from.saturating_sub(step).max(to)
+    } else {
+        from.saturating_add(step).min(to)
+    }
+}
+
+/// Advances a settle-then-measure window held in `phase`. Once `window` has
+/// been measured, returns the chain's measured TH/s and valid nonces, counted
+/// the same way as the Stage 1 windows.
+fn measure_window(
+    config: &AutotunerConfig,
+    snap: &ChainSnapshot,
+    phase: &mut WindowPhase,
+    elapsed: Duration,
+    window: Duration,
+) -> Option<WindowSample> {
+    match phase {
+        WindowPhase::ApplyPending => {
+            *phase = WindowPhase::Settling {
+                elapsed: Duration::ZERO,
+            };
+            None
+        }
+        WindowPhase::Settling { elapsed: settled } => {
+            *settled = settled.saturating_add(elapsed);
+            if *settled >= config.settle_duration {
+                *phase = WindowPhase::Measuring {
+                    elapsed: Duration::ZERO,
+                    difficulty: snap.chip_difficulty.max(1),
+                    baseline: Box::new(snap.chips),
+                };
+            }
+            None
+        }
+        WindowPhase::Measuring {
+            elapsed: measured,
+            difficulty,
+            baseline,
+        } => {
+            let difficulty = *difficulty;
+            if snap.chip_difficulty.max(1) != difficulty {
+                // The ticket difficulty changed under the window: restart it.
+                *phase = WindowPhase::Settling {
+                    elapsed: Duration::ZERO,
+                };
+                return None;
+            }
+            *measured = measured.saturating_add(elapsed);
+            if *measured < window {
+                return None;
+            }
+            let count = snap.chip_count.min(EXPECTED_CHIPS_ON_CHAIN);
+            let (valid, _, _) = chain_delta_totals(&snap.chips, baseline, count);
+            let secs = measured.as_secs_f64().max(1e-6);
+            Some(WindowSample {
+                ths: nonces_to_ths(valid, difficulty, secs),
+                nonces: valid,
+            })
+        }
+    }
+}
+
+/// Advances one chain's saved-profile start (see [`Autotuner::resume_profile`]).
+/// The board's fan loop and thermal and fault protections keep running
+/// underneath; this only decides the voltage and clocks.
+fn step_resume(
+    config: &AutotunerConfig,
+    snap: &ChainSnapshot,
+    st: &mut ChainState,
+    elapsed: Duration,
+    actions: &mut Vec<TuneAction>,
+) {
+    let chain = snap.chain;
+    let Some(mut r) = st.resume.take() else {
+        return;
+    };
+    if r.done() {
+        st.resume = Some(r);
+        return;
+    }
+    if !snap.running || !snap.hashing {
+        if inactive_too_long(snap, st, elapsed) {
+            lock_chain_at_baseline(chain, st, "resume", actions);
+            r.step = ResumeStep::Done;
+        }
+        st.resume = Some(r);
+        return;
+    }
+    st.inactive_for = Duration::ZERO;
+
+    match &mut r.step {
+        ResumeStep::Baseline(phase) => {
+            if let Some(w) = measure_window(config, snap, phase, elapsed, config.stage1_window) {
+                let nominal = st.nominal_ths();
+                let ratio = if nominal > 0.0 { w.ths / nominal } else { 0.0 };
+                if ratio < config.min_efficiency_ratio {
+                    // Already short at the baseline: stepping down cannot
+                    // help, so stay on the baseline (it is already applied).
+                    warn!(
+                        chain,
+                        measured_ths = %format!("{:.3}", w.ths),
+                        nominal_ths = %format!("{nominal:.3}"),
+                        "Chain is slow even at its baseline; keeping the baseline instead of the saved profile."
+                    );
+                    r.step = ResumeStep::Done;
+                } else {
+                    r.reference_ratio = (ratio + nonce_noise(w.nonces)).min(1.0);
+                    info!(
+                        chain,
+                        measured_ths = %format!("{:.3}", w.ths),
+                        nominal_ratio = %format!("{ratio:.3}"),
+                        target_mv = r.voltage_mv,
+                        "Chain hashes at its baseline; stepping toward the saved profile."
+                    );
+                    r.step = ResumeStep::StepVoltage(Duration::ZERO);
+                }
+            }
+        }
+        ResumeStep::StepVoltage(settled) => {
+            *settled = settled.saturating_add(elapsed);
+            if *settled >= config.settle_duration {
+                if st.voltage_mv == r.voltage_mv {
+                    // At the saved voltage: apply the saved clocks.
+                    actions.push(TuneAction::SetChainFreq {
+                        chain,
+                        freq_mhz: r.base_freq_mhz,
+                    });
+                    for idx in 0..st.chip_count.min(EXPECTED_CHIPS_ON_CHAIN) {
+                        if r.chip_freqs[idx] != r.base_freq_mhz {
+                            actions.push(TuneAction::SetChipFreq {
+                                chain,
+                                chip: idx as u8,
+                                freq_mhz: r.chip_freqs[idx],
+                            });
+                        }
+                    }
+                    st.base_freq_mhz = r.base_freq_mhz;
+                    st.chip_freqs = r.chip_freqs;
+                    st.trimmed_down = r.trimmed_down;
+                    info!(
+                        chain,
+                        voltage_mv = r.voltage_mv,
+                        freq_mhz = r.base_freq_mhz,
+                        "Saved profile applied; measuring it against the expected hashrate."
+                    );
+                    r.step = ResumeStep::Verify(WindowPhase::ApplyPending);
+                } else {
+                    let next = step_toward(st.voltage_mv, r.voltage_mv, config.voltage_step_mv);
+                    actions.push(TuneAction::SetChainVoltage {
+                        chain,
+                        voltage_mv: next,
+                    });
+                    st.voltage_mv = next;
+                    *settled = Duration::ZERO;
+                }
+            }
+        }
+        ResumeStep::Verify(phase) => {
+            if let Some(w) = measure_window(config, snap, phase, elapsed, config.verify_window) {
+                let expected = st.nominal_ths() * r.reference_ratio;
+                let share = if expected > 0.0 {
+                    w.ths / expected
+                } else {
+                    0.0
+                };
+                // Fall back only on a shortfall well beyond counting noise.
+                if share + CLEAN_NOISE_SIGMAS * nonce_noise(w.nonces) < RESUME_MIN_YIELD {
+                    warn!(
+                        chain,
+                        measured_ths = %format!("{:.3}", w.ths),
+                        expected_ths = %format!("{expected:.3}"),
+                        baseline_mv = st.stage1.baseline_voltage_mv,
+                        baseline_mhz = st.stage1.baseline_freq_mhz,
+                        "Saved profile hashes far below expected after start-up; returning the chain to its baseline for this run (profile file kept)."
+                    );
+                    return_to_baseline(chain, st, actions);
+                } else {
+                    info!(
+                        chain,
+                        measured_ths = %format!("{:.3}", w.ths),
+                        expected_ths = %format!("{expected:.3}"),
+                        "Saved profile verified after start-up."
+                    );
+                }
+                r.step = ResumeStep::Done;
+            }
+        }
+        ResumeStep::Done => {}
+    }
+    st.resume = Some(r);
 }
 
 /// Step Stage 1 (voltage descent, frequency ascent, confirmation) for one chain.
@@ -3717,6 +4053,177 @@ mod tests {
                 .tick(Duration::from_secs(30), &[make_snap(6, 64, chips)])
                 .is_empty()
         );
+    }
+
+    /// A saved profile for chain 6: 7950 mV, 463 MHz, chip 3 at 475 MHz.
+    fn saved_profile() -> TuneProfile {
+        let mut chip_freqs = BTreeMap::new();
+        chip_freqs.insert(3, 475);
+        let mut chains = BTreeMap::new();
+        chains.insert(
+            6,
+            ChainProfile {
+                voltage_mv: 7_950,
+                base_freq_mhz: 463,
+                chip_freqs,
+            },
+        );
+        TuneProfile {
+            version: PROFILE_VERSION,
+            mode: AutotuneMode::Efficiency,
+            chains,
+            created_unix: None,
+        }
+    }
+
+    /// Drive a saved-profile start on chain 6 (mocked hardware) with 2 s
+    /// ticks. `factor(v, f)` is the share of nominal nonces a chip returns at
+    /// voltage `v` and clock `f`. Returns every action with its tick, and
+    /// the final voltage and per-chip clocks.
+    fn run_resume<F: Fn(u32, u32) -> f64>(
+        tuner: &mut Autotuner,
+        start: (u32, u32),
+        ticks: usize,
+        factor: F,
+    ) -> (
+        Vec<(usize, TuneAction)>,
+        u32,
+        [u32; EXPECTED_CHIPS_ON_CHAIN],
+    ) {
+        let (mut v, f0) = start;
+        let mut freqs = [f0; EXPECTED_CHIPS_ON_CHAIN];
+        let mut chips = [ChipStats::default(); EXPECTED_CHIPS_ON_CHAIN];
+        let mut frac = [0.0f64; EXPECTED_CHIPS_ON_CHAIN];
+        let mut log = Vec::new();
+        for t in 0..ticks {
+            for a in tuner.tick(Duration::from_secs(2), &[make_snap(6, 64, chips)]) {
+                match a {
+                    TuneAction::SetChainVoltage { voltage_mv, .. } => v = voltage_mv,
+                    TuneAction::SetChainFreq { freq_mhz, .. } => {
+                        freqs = [freq_mhz; EXPECTED_CHIPS_ON_CHAIN];
+                    }
+                    TuneAction::SetChipFreq { chip, freq_mhz, .. } => {
+                        freqs[usize::from(chip)] = freq_mhz;
+                    }
+                    TuneAction::SetChipDifficulty { .. } => {}
+                }
+                log.push((t, a));
+            }
+            for (i, c) in chips.iter_mut().enumerate() {
+                frac[i] += expected_chip_nonces(freqs[i], 64, 2.0) * factor(v, freqs[i]);
+                let whole = frac[i].floor();
+                c.valid_nonces += whole as u64;
+                frac[i] -= whole;
+            }
+        }
+        (log, v, freqs)
+    }
+
+    fn voltages(log: &[(usize, TuneAction)]) -> Vec<(usize, u32)> {
+        log.iter()
+            .filter_map(|&(t, a)| match a {
+                TuneAction::SetChainVoltage { voltage_mv, .. } => Some((t, voltage_mv)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn healthy_saved_profile_start_steps_down_after_hashing_and_stays() {
+        let (_dir, path) = tmp_profile("resume-healthy");
+        let cfg = test_config(AutotuneMode::Efficiency, path.clone());
+        let baseline_ticks = ((cfg.settle_duration + cfg.stage1_window).as_secs() / 2) as usize;
+        let mut tuner = Autotuner::resume_profile(
+            cfg,
+            &[(6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)],
+            &saved_profile(),
+        );
+
+        // It starts in its own stage, at the baseline, with nothing locked.
+        let st = tuner.status();
+        assert_eq!(st.stage, "resuming");
+        assert_eq!(st.chains[0].stage, "resuming");
+        assert!(!st.chains[0].locked);
+        assert_eq!(st.chains[0].voltage_v, 8.2);
+
+        let (log, v, freqs) = run_resume(&mut tuner, (8_200, 450), 400, |_, _| 1.0);
+        let steps = voltages(&log);
+        // No voltage change until the baseline has been measured hashing,
+        // then one Stage 1 step (100 mV here) at a time down to 7950, never past it.
+        assert!(
+            steps[0].0 >= baseline_ticks,
+            "stepped before hashing was confirmed"
+        );
+        let mvs: Vec<u32> = steps.iter().map(|&(_, mv)| mv).collect();
+        assert_eq!(mvs, vec![8_100, 8_000, 7_950]);
+        // The saved clocks are applied only after the last voltage step.
+        let first_clock = log
+            .iter()
+            .position(|(_, a)| matches!(a, TuneAction::SetChainFreq { .. }))
+            .expect("saved clocks applied");
+        assert!(log[first_clock].0 > steps[2].0);
+        // A healthy chain stays at the saved settings and locks.
+        assert_eq!(v, 7_950);
+        assert_eq!(freqs[0], 463);
+        assert_eq!(freqs[3], 475);
+        assert_eq!(tuner.stage(), AutotunerStage::Locked);
+        assert_eq!(tuner.status().stage, "locked");
+        assert!(tuner.status().chains[0].locked);
+        // Nothing is saved over the profile.
+        assert!(!path.exists());
+        assert!(!tuner.profile_saved());
+    }
+
+    #[test]
+    fn slow_saved_profile_falls_back_to_baseline_once_and_keeps_the_file() {
+        let (_dir, path) = tmp_profile("resume-slow");
+        saved_profile().save_atomic(&path).unwrap();
+        let before = fs::read(&path).unwrap();
+        let cfg = test_config(AutotuneMode::Efficiency, path.clone());
+        let mut tuner = Autotuner::resume_profile(
+            cfg,
+            &[(6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)],
+            &saved_profile(),
+        );
+
+        // A third of nominal below 8.1 V, as on the bad restarts.
+        let (log, v, freqs) = run_resume(&mut tuner, (8_200, 450), 400, |v, _| {
+            if v >= 8_100 { 1.0 } else { 0.33 }
+        });
+        let mvs: Vec<u32> = voltages(&log).iter().map(|&(_, mv)| mv).collect();
+        // Down to the saved voltage, then back to the baseline exactly once.
+        assert_eq!(mvs, vec![8_100, 8_000, 7_950, 8_200]);
+        assert_eq!((v, freqs[0], freqs[3]), (8_200, 450, 450));
+        assert_eq!(tuner.stage(), AutotunerStage::Locked);
+
+        // No second attempt: later ticks change nothing.
+        let (again, _, _) = run_resume(&mut tuner, (v, 450), 200, |_, _| 0.33);
+        assert!(again.is_empty(), "fallback repeated: {again:?}");
+        // The saved profile file is untouched.
+        assert_eq!(fs::read(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn chain_slow_at_baseline_never_steps_down() {
+        let (_dir, path) = tmp_profile("resume-weak");
+        let cfg = test_config(AutotuneMode::Efficiency, path);
+        let mut tuner = Autotuner::resume_profile(
+            cfg,
+            &[(6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)],
+            &saved_profile(),
+        );
+        let (log, v, _) = run_resume(&mut tuner, (8_200, 450), 200, |_, _| 0.5);
+        assert!(voltages(&log).is_empty());
+        assert_eq!(v, 8_200);
+        assert_eq!(tuner.stage(), AutotunerStage::Locked);
+    }
+
+    #[test]
+    fn resume_step_never_passes_its_target() {
+        assert_eq!(step_toward(8_200, 7_950, 100), 8_100);
+        assert_eq!(step_toward(8_000, 7_950, 100), 7_950);
+        assert_eq!(step_toward(7_950, 8_200, 100), 8_050);
+        assert_eq!(step_toward(8_150, 8_200, 100), 8_200);
     }
 
     #[test]

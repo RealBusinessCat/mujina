@@ -390,6 +390,7 @@ mod tests {
         assert!(!autotuner_stage_is_tuning("disabled"));
         assert!(autotuner_stage_is_tuning("stage1_chain_sweep"));
         assert!(autotuner_stage_is_tuning("stage2_chip_trim"));
+        assert!(autotuner_stage_is_tuning("resuming"));
         assert!(any_autotuner_tuning(["locked", "stage2_chip_trim"]));
         assert!(!any_autotuner_tuning(["locked"]));
         assert!(!any_autotuner_tuning(std::iter::empty()));

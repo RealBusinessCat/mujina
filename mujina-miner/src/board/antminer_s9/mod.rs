@@ -687,22 +687,6 @@ impl S9Config {
         )
     }
 
-    /// Overlay a validated [`TuneProfile`] onto per-chain voltages, base
-    /// frequencies, and per-chip overrides.
-    fn apply_tune_profile(&mut self, profile: &TuneProfile) {
-        for (&chain, cp) in &profile.chains {
-            if let Ok(v) = Voltage::new(cp.voltage_mv as f32 / 1000.0) {
-                self.chain_voltages.insert(chain, v);
-            }
-            self.chain_pll_hz
-                .insert(chain, cp.base_freq_mhz * 1_000_000);
-            self.chip_pll_hz.retain(|&(c, _), _| c != chain);
-            for (&chip, &freq_mhz) in &cp.chip_freqs {
-                self.chip_pll_hz.insert((chain, chip), freq_mhz * 1_000_000);
-            }
-        }
-    }
-
     /// Fan duty while bringing chains up.
     fn bring_up_fan_speed(&self) -> u8 {
         match self.fan {
@@ -1658,15 +1642,10 @@ impl S9Board {
             None
         };
 
-        // The chains come up at the saved profile's settings when there is
-        // one; a fresh tune always starts from the environment settings.
-        let env_config = config;
-        let mut effective_config = config.clone();
-        if let Some(ref profile) = loaded_profile {
-            effective_config.apply_tune_profile(profile);
-        }
-        let config = &effective_config;
-
+        // The chains always come up at the environment settings, even with a
+        // saved profile: powering up straight at a low saved voltage could
+        // leave a chain at about a third of its hashrate. The autotuner walks
+        // the chains to the saved settings once they are hashing.
         let mut board = Self {
             probe_chains: Vec::new(),
             loops: Vec::new(),
@@ -1689,7 +1668,7 @@ impl S9Board {
             low_fan_ticks: 0,
             active_fan_channels: initial_fan_rpm.map(|r| r > 0),
             autotuner: Autotuner::disabled(config.autotuner_config()),
-            autotune_config: env_config.clone(),
+            autotune_config: config.clone(),
             // Ignore reset requests made before this board came up.
             autotune_reset_seq: crate::api::autotune_reset::latest_seq(),
         };
@@ -1869,7 +1848,7 @@ impl S9Board {
             // Starting operating point per chain, measured first as the
             // autotuner's baseline reference. It comes from the environment
             // settings, never from a saved profile, so a new tune is fresh.
-            let tune_starts = env_config.tune_starts(&active_chains);
+            let tune_starts = config.tune_starts(&active_chains);
             let at_cfg = config.autotuner_config();
             board.autotuner = match config.autotune_policy {
                 AutotunePolicy::Off => Autotuner::disabled(at_cfg),
@@ -1878,9 +1857,9 @@ impl S9Board {
                         info!(
                             path = %config.tune_profile_path.display(),
                             chains = ?active_ids,
-                            "Autotuner locked to saved profile."
+                            "Walking chains to the saved autotuner profile."
                         );
-                        Autotuner::from_loaded_profile(at_cfg, &active_chains, profile)
+                        Autotuner::resume_profile(at_cfg, &tune_starts, profile)
                             .with_profile_created(profile.created_unix)
                     }
                     _ => {
@@ -2601,15 +2580,15 @@ mod tests {
             )]),
             created_unix: None,
         };
-        // Bring-up runs at the saved winner...
-        let mut effective = env_cfg.clone();
-        effective.apply_tune_profile(&profile);
-        assert_eq!(effective.tune_starts(&[(6, 63)]), vec![(6, 63, 7950, 375)]);
-        // ...but a fresh tune seeds from the configured settings.
-        assert_eq!(
-            env_cfg.tune_starts(&[(6, 63), (7, 63)]),
-            vec![(6, 63, 8300, 450), (7, 63, 8300, 350)]
-        );
+        // Bring-up and the tune starts use the configured settings; the
+        // saved profile is reached later, under load, by the autotuner.
+        let starts = env_cfg.tune_starts(&[(6, 63), (7, 63)]);
+        assert_eq!(starts, vec![(6, 63, 8300, 450), (7, 63, 8300, 350)]);
+        let tuner = Autotuner::resume_profile(env_cfg.autotuner_config(), &starts, &profile);
+        let st = tuner.status();
+        assert_eq!(st.stage, "resuming");
+        assert_eq!(st.chains[0].voltage_v, 8.3);
+        assert_eq!(st.chains[0].base_freq_mhz, 450);
     }
 
     #[test]

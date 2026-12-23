@@ -591,6 +591,17 @@ chain.7.voltage_mv=8300
 chain.7.freq_mhz=425
 ```
 
+With `MUJINA_S9_AUTOTUNE=auto` and a saved profile, the hashboards
+still power up at the configured settings (`MUJINA_S9_VOLTAGE`,
+`MUJINA_S9_FREQ_MHZ` and the per-chain overrides). Powering up and
+clocking a chain straight at a low saved voltage could leave it at about
+a third of its hashrate until the next start. The autotuner reports the
+stage `resuming` while it measures each chain at those settings, steps
+the voltage to the saved one in Stage 1 steps once the chain hashes,
+applies the saved clocks and measures again. A chain that hashes far
+below the expected rate at the saved settings goes back to the
+configured settings. The saved profile file is not changed.
+
 To start over, use **Force New Autotune** on the Autotuner card of the
 web UI (it asks "For real?" before it acts) or
 `POST /api/v1/autotune/reset`. Either one deletes the saved profile and
