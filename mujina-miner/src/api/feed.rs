@@ -197,6 +197,10 @@ pub struct ChainFeed {
     pub valid_nonces: u64,
     pub duplicates: u64,
     pub hw_errors: u64,
+    /// Nonces below the chip ticket target since the chain's hash thread
+    /// started, summed over its chips. Never counted as hashrate.
+    #[serde(default)]
+    pub below_target: u64,
     /// Chips the autotuner runs below the chain base frequency.
     pub trimmed_down_chips: usize,
     /// Chips the autotuner runs above the chain base frequency.
@@ -217,6 +221,14 @@ pub struct ChipFeed {
     /// is off); sweep-era duplicates do not count. Drives the health color.
     pub recent_duplicates: u64,
     pub hw_errors: u64,
+    /// Nonces from this chip below its ticket target (see the chain's).
+    #[serde(default)]
+    pub below_target: u64,
+    /// Valid nonces this chip should have returned over its hashing time at
+    /// its clocks and ticket difficulties, counted from the same start as
+    /// `valid_nonces` (see the API's chip telemetry).
+    #[serde(default)]
+    pub expected_nonces: u64,
     /// "error", "lagging", "trimmed" or "clean", for the chip matrix
     /// colors.
     pub health: String,
@@ -780,6 +792,8 @@ fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> V
                         duplicates: c.duplicates,
                         recent_duplicates: c.recent_duplicates,
                         hw_errors: c.hw_errors,
+                        below_target: c.below_target,
+                        expected_nonces: c.expected_nonces,
                         health: health.to_string(),
                     }
                 })
@@ -837,6 +851,7 @@ fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> V
                 valid_nonces,
                 duplicates,
                 hw_errors,
+                below_target: chain.below_target,
                 trimmed_down_chips: trimmed_down,
                 nudged_up_chips: nudged_up,
                 autotuner_stage: auto_chain.map(|ac| ac.stage.clone()),
@@ -1309,6 +1324,7 @@ mod chip_health_tests {
             recent_duplicates,
             hw_errors: 0,
             below_target: 0,
+            expected_nonces: 0,
         }
     }
 
@@ -1321,6 +1337,7 @@ mod chip_health_tests {
                 freq_mhz: 450,
                 voltage_v: 8.0,
                 hashrate_hs: None,
+                below_target: 0,
                 // Chip 0 duplicated only during the sweep; chip 1 still does.
                 chips: vec![chip(0, 48, 0), chip(1, 9, 5)],
             }],
@@ -1347,6 +1364,7 @@ mod chip_health_tests {
             freq_mhz: 450,
             voltage_v: 8.0,
             hashrate_hs,
+            below_target: 0,
             chips: vec![chip(0, 0, 0)],
         };
         let telemetry = MinerTelemetry {

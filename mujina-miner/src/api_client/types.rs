@@ -138,6 +138,11 @@ pub struct ChainChipsTelemetry {
     /// estimate is never shown.
     #[serde(default)]
     pub hashrate_hs: Option<u64>,
+    /// Nonces below the chip ticket target on all of this chain's chips
+    /// since its hash thread started (the sum of the chips' `below_target`).
+    /// They never count toward the hashrate.
+    #[serde(default)]
+    pub below_target: u64,
     pub chips: Vec<ChipTelemetry>,
 }
 
@@ -158,6 +163,13 @@ pub struct ChipTelemetry {
     pub recent_duplicates: u64,
     pub hw_errors: u64,
     pub below_target: u64,
+    /// Valid nonces this chip should have returned, accumulated over its
+    /// actual hashing time from its clock and the ticket difficulty in
+    /// force, and starting from zero together with `valid_nonces`. Subtract
+    /// two snapshots and compare the difference with the `valid_nonces`
+    /// difference to get the chip's yield over that span.
+    #[serde(default)]
+    pub expected_nonces: u64,
 }
 
 /// Fan status.

@@ -763,6 +763,16 @@ watts divided by hashrate.
   example when the voltage is too low for the frequency. Before this
   counter existed, such nonces inflated `valid_nonces` and the reported
   hashrate several times over while the pool share rate stayed flat.
+- `expected_nonces` (per chip, in the chips API and in `/api/v1/feed`)
+  is the number of valid nonces the chip should have returned: each
+  second of hashing adds what its clock gives at the ticket difficulty in
+  force (114 cores x MHz x 10^6 / (difficulty x 2^32)), and idle time
+  adds nothing. It starts from zero together with `valid_nonces`, also
+  when a board restarts, so the two stay comparable across clock and
+  difficulty changes. Take two snapshots (for example at 1 h and at 6-8 h)
+  and divide the `valid_nonces` difference by the `expected_nonces`
+  difference to get each chip's yield over that span. Each chain also
+  reports its `below_target` total in the feed.
 
 ### Voltage and frequency
 

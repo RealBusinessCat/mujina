@@ -641,6 +641,7 @@ mod tests {
                 freq_mhz: 450,
                 voltage_v: 8.15,
                 hashrate_hs: None,
+                below_target: 0,
                 chips: vec![ChipTelemetry {
                     chip: 0,
                     freq_mhz: 425,
@@ -649,6 +650,7 @@ mod tests {
                     recent_duplicates: 11,
                     hw_errors: 0,
                     below_target: 0,
+                    expected_nonces: 0,
                 }],
             }],
             ..Default::default()
@@ -896,6 +898,7 @@ mod tests {
             freq_mhz,
             voltage_v: 8.20,
             hashrate_hs: Some(3_000_000_000_000),
+            below_target: 0,
             chips: (0..63)
                 .map(|chip| ChipTelemetry {
                     chip,
@@ -909,6 +912,7 @@ mod tests {
                     recent_duplicates: 0,
                     hw_errors: 0,
                     below_target: 0,
+                    expected_nonces: 0,
                 })
                 .collect(),
         };

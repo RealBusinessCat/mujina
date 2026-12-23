@@ -107,7 +107,8 @@ use s9io::S9ioChain;
 use sensor::{NCT218_DIE_ESTIMATE_OFFSET_C, SensorModel, TempPoller, TempSensor, Temperature};
 use thermal::{FanController, FanCurve, ThermalGuard, ThermalLimits, ThermalVerdict};
 use thread::{
-    ChainHardware, ChainParams, ChainTelemetry, ChainTuneHandle, S9HashThread, TuneCommand,
+    ChainHardware, ChainParams, ChainTelemetry, ChainTuneHandle, ChipStats, S9HashThread,
+    TuneCommand,
 };
 
 /// Device type used to register and look up this board.
@@ -1530,6 +1531,38 @@ struct ChainLoop {
     /// health matrix counts duplicates from here on, so the ones autotune
     /// sweeps provoke do not stick to chips that are healthy now.
     dup_baseline: [u64; EXPECTED_CHIPS_ON_CHAIN],
+    /// Per-chip expected nonces, accumulated with `valid_nonces` (see
+    /// [`accumulate_expected_nonces`]).
+    expected_nonces: [f64; EXPECTED_CHIPS_ON_CHAIN],
+    /// Sum of the chain's valid nonces at the last tick, to notice when the
+    /// hash thread's counters start again from zero.
+    last_valid_nonces: u64,
+}
+
+/// Adds each chip's expected nonces for `dt_secs` of hashing at its clock
+/// `freqs` and the ticket difficulty in force, so `expected` stays
+/// comparable with the chips' cumulative `valid_nonces`: nothing is added
+/// while the chain is idle, and both start again from zero together when
+/// the counters restart. `last_valid` tracks the counters' sum.
+fn accumulate_expected_nonces(
+    expected: &mut [f64; EXPECTED_CHIPS_ON_CHAIN],
+    last_valid: &mut u64,
+    chips: &[ChipStats; EXPECTED_CHIPS_ON_CHAIN],
+    freqs: &[u32; EXPECTED_CHIPS_ON_CHAIN],
+    chip_difficulty: u32,
+    hashing: bool,
+    dt_secs: f64,
+) {
+    let valid: u64 = chips.iter().map(|c| c.valid_nonces).sum();
+    if valid < *last_valid {
+        *expected = [0.0; EXPECTED_CHIPS_ON_CHAIN];
+    }
+    *last_valid = valid;
+    if hashing && dt_secs > 0.0 {
+        for (e, &f) in expected.iter_mut().zip(freqs) {
+            *e += autotuner::expected_chip_nonces(f, chip_difficulty, dt_secs);
+        }
+    }
 }
 
 /// Everything the board owns while it runs.
@@ -1838,6 +1871,8 @@ impl S9Board {
                 telemetry,
                 join: Some(join),
                 dup_baseline: [0; EXPECTED_CHIPS_ON_CHAIN],
+                expected_nonces: [0.0; EXPECTED_CHIPS_ON_CHAIN],
+                last_valid_nonces: 0,
             });
         }
 
@@ -2134,6 +2169,15 @@ impl S9Board {
                 current_a: None,
                 power_w: None,
             });
+            accumulate_expected_nonces(
+                &mut l.expected_nonces,
+                &mut l.last_valid_nonces,
+                &c.chips,
+                &l.chip_freq_mhz,
+                c.chip_difficulty,
+                c.running && c.hashing,
+                f64::from(dt_secs.max(0.0)),
+            );
             let chip_count = l.chips.min(EXPECTED_CHIPS_ON_CHAIN);
             let chips = (0..chip_count)
                 .map(|idx| {
@@ -2146,6 +2190,7 @@ impl S9Board {
                         recent_duplicates: st.duplicates.saturating_sub(l.dup_baseline[idx]),
                         hw_errors: st.hw_errors,
                         below_target: st.below_target,
+                        expected_nonces: l.expected_nonces[idx].round() as u64,
                     }
                 })
                 .collect();
@@ -2155,6 +2200,7 @@ impl S9Board {
                 freq_mhz: l.freq_mhz,
                 voltage_v,
                 hashrate_hs: c.measured_hashrate.filter(|_| c.running).map(u64::from),
+                below_target: c.chips[..chip_count].iter().map(|s| s.below_target).sum(),
                 chips,
             });
         }
@@ -2557,6 +2603,37 @@ mod tests {
         assert_eq!(c.pll_hz_for(6), 450_000_000);
         assert_eq!(c.pll_hz_for(7), 425_000_000);
         assert_eq!(c.pll_hz_for(8), 350_000_000);
+    }
+
+    #[test]
+    fn expected_nonces_follow_clock_difficulty_idle_and_restart() {
+        let mut expected = [0.0; EXPECTED_CHIPS_ON_CHAIN];
+        let mut last = 0;
+        let mut chips = [ChipStats::default(); EXPECTED_CHIPS_ON_CHAIN];
+        let mut freqs = [450; EXPECTED_CHIPS_ON_CHAIN];
+        let one = |f, d, s| autotuner::expected_chip_nonces(f, d, s);
+        // 60 s at 450 MHz, difficulty 64.
+        accumulate_expected_nonces(&mut expected, &mut last, &chips, &freqs, 64, true, 60.0);
+        let a = one(450, 64, 60.0);
+        assert!((expected[0] - a).abs() < 1e-9);
+        // Clock change on chip 3 only: it accrues at its new clock.
+        freqs[3] = 475;
+        chips[0].valid_nonces = 10;
+        accumulate_expected_nonces(&mut expected, &mut last, &chips, &freqs, 64, true, 60.0);
+        assert!((expected[0] - 2.0 * a).abs() < 1e-9);
+        assert!((expected[3] - (a + one(475, 64, 60.0))).abs() < 1e-9);
+        // Difficulty 16 gives four times the nonces for the same time.
+        accumulate_expected_nonces(&mut expected, &mut last, &chips, &freqs, 16, true, 60.0);
+        assert!((expected[0] - (2.0 * a + one(450, 16, 60.0))).abs() < 1e-9);
+        assert!((one(450, 16, 60.0) - 4.0 * a).abs() < 1e-9);
+        // Idle adds nothing.
+        let before = expected;
+        accumulate_expected_nonces(&mut expected, &mut last, &chips, &freqs, 16, false, 600.0);
+        assert_eq!(expected, before);
+        // Counters restarting (a board restart) start both again from zero.
+        chips[0].valid_nonces = 0;
+        accumulate_expected_nonces(&mut expected, &mut last, &chips, &freqs, 64, true, 60.0);
+        assert!((expected[0] - a).abs() < 1e-9);
     }
 
     #[test]

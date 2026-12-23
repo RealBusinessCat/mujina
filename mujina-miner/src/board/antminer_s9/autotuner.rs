@@ -2826,7 +2826,7 @@ fn step_stage1(
 const MAX_NOMINAL_RATIO: f64 = 1.05;
 
 /// Expected diff-`chip_difficulty` nonces from one chip at `freq_mhz`.
-fn expected_chip_nonces(freq_mhz: u32, chip_difficulty: u32, secs: f64) -> f64 {
+pub(super) fn expected_chip_nonces(freq_mhz: u32, chip_difficulty: u32, secs: f64) -> f64 {
     let hashes = (NUM_CORES_ON_CHIP as f64) * f64::from(freq_mhz) * 1e6 * secs;
     hashes / (f64::from(chip_difficulty.max(1)) * 2f64.powi(32))
 }
