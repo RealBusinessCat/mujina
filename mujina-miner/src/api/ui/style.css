@@ -270,15 +270,51 @@ tbody tr:last-child td {
   gap: 12px;
 }
 
+/* Square fan tiles with a small fan icon, name, RPM and PWM. */
 .fan-card {
   background: var(--panel-alt);
   border: 1px solid var(--border);
   border-radius: 5px;
-  padding: 8px 12px;
-  min-width: 160px;
+  padding: 8px;
+  width: 112px;
+  height: 112px;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
   gap: 2px;
+  text-align: center;
+}
+
+.fan-icon {
+  width: 30px;
+  height: 30px;
+  fill: var(--blue, #58a6ff);
+  transform-origin: center center;
+}
+
+.fan-icon.spinning {
+  animation: fan-spin 1.6s linear infinite;
+}
+
+@keyframes fan-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Stopped fan: icon stays red and pulses gently as a warning. */
+.fan-card.fan-stalled .fan-icon {
+  fill: var(--red);
+  animation: fan-alert 1.8s ease-in-out infinite;
+}
+
+@keyframes fan-alert {
+  0%, 100% { opacity: 1; transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
+  50% { opacity: 0.55; transform: scale(1.1); filter: drop-shadow(0 0 4px var(--red)); }
+}
+
+.fan-rpm {
+  font-size: 13px;
 }
 
 .legend {
@@ -324,6 +360,9 @@ tbody tr:last-child td {
   display: grid;
   grid-template-columns: repeat(21, minmax(14px, 1fr));
   gap: 3px;
+  /* Room for edge chips to grow during the slow pulse without clipping. */
+  padding: 3px;
+  overflow: visible;
 }
 
 .chip-cell {
@@ -343,9 +382,38 @@ tbody tr:last-child td {
 .chip-lagging { background: #9e6a03; }
 .chip-error { background: #da3633; }
 
+/* Blue (trimmed), yellow (lagging) and red (error) chips breathe slowly
+   with a matching glow. Green (clean) chips stay steady. */
+.chip-cell.chip-trimmed,
+.chip-cell.chip-lagging,
+.chip-cell.chip-error {
+  position: relative;
+  z-index: 1;
+  transform-origin: center center;
+  animation: chip-breathe 2.4s ease-in-out infinite;
+}
+
+.chip-cell.chip-trimmed { --chip-glow: rgba(31, 111, 235, 0.75); }
+.chip-cell.chip-lagging { --chip-glow: rgba(210, 153, 34, 0.75); }
+.chip-cell.chip-error { --chip-glow: rgba(218, 54, 51, 0.8); }
+
+@keyframes chip-breathe {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 transparent; }
+  50% { transform: scale(1.12); box-shadow: 0 0 6px 2px var(--chip-glow); }
+}
+
 /* One soft pulse when a chip's state or counters change between polls. */
 .chip-pulse {
   animation: chip-pulse 900ms ease-out 1;
+}
+
+/* Keep breathing while the one-shot update flash plays on top. */
+.chip-cell.chip-trimmed.chip-pulse,
+.chip-cell.chip-lagging.chip-pulse,
+.chip-cell.chip-error.chip-pulse {
+  animation:
+    chip-breathe 2.4s ease-in-out infinite,
+    chip-pulse 900ms ease-out 1;
 }
 
 @keyframes chip-pulse {
@@ -377,7 +445,17 @@ tbody tr:last-child td {
 
 @media (prefers-reduced-motion: reduce) {
   .chip-pulse,
-  .metric-pop {
+  .metric-pop,
+  .chip-cell.chip-trimmed,
+  .chip-cell.chip-lagging,
+  .chip-cell.chip-error,
+  .chip-cell.chip-trimmed.chip-pulse,
+  .chip-cell.chip-lagging.chip-pulse,
+  .chip-cell.chip-error.chip-pulse {
+    animation: none;
+  }
+  .fan-icon.spinning,
+  .fan-card.fan-stalled .fan-icon {
     animation: none;
   }
 }
@@ -637,9 +715,12 @@ tbody tr:last-child td {
 }
 
 /* Compact fan controls inside the half-width Cooling card. */
+/* Square tiles also inside the half-width Cooling card. */
 .split-grid .fan-card {
   min-width: 0;
-  padding: 6px 10px;
+  width: 96px;
+  height: 96px;
+  padding: 6px;
 }
 
 .split-grid .fan-control {
@@ -662,17 +743,14 @@ tbody tr:last-child td {
   padding: 2px 4px;
 }
 
-/* Keep the fan RPM readouts and the compact fan-mode controls on one line. */
+/* Keep the fan tiles side by side. */
 .split-grid .fans-strip {
   display: inline-flex;
+  flex-wrap: nowrap;
   gap: 8px;
 }
 
-.split-grid .fan-card {
-  flex-direction: row;
-  align-items: baseline;
-  gap: 6px;
-}
+
 
 .split-grid .panel[aria-label="Cooling"] {
   display: flex;
@@ -692,6 +770,53 @@ tbody tr:last-child td {
   padding-top: 0;
   border-top: none;
 }
+
+/* Fan tiles on their own row, fan mode controls on the row below. */
+.split-grid .panel[aria-label="Cooling"] .fans-strip {
+  flex: 1 0 100%;
+}
+
+.split-grid .panel[aria-label="Cooling"] .fan-control {
+  flex: 1 0 100%;
+}
+
+.fan-mode-caption {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Fan mode controls: the label may change length (Auto vs Manual text),
+   so let it shrink/ellipsize and keep the toggle, slider and Apply button
+   together as one non-wrapping group on the same line. */
+/* The half-width Cooling card is too narrow for the mode text, toggle,
+   slider and Apply button on one line. The mode text gets the first row
+   and the controls the second, so nothing moves when the text changes
+   between Auto and Manual. */
+.fan-control {
+  flex-wrap: wrap;
+}
+
+.fan-control-break {
+  flex-basis: 100%;
+  height: 0;
+}
+
+#fan-mode-label {
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.fan-mode-toggle,
+.fan-manual-field,
+.fan-control .btn {
+  flex-shrink: 0;
+}
+
+.split-grid .panel[aria-label="Cooling"] .fan-control {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 
 /* Energy since boot under the power reading. */
 #stat-energy {

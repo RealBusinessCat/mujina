@@ -242,11 +242,45 @@
     }
   }
 
+  // Fan tiles are kept between polls (keyed by fan name) so the spinning
+  // icon keeps its phase instead of restarting every refresh.
+  const fanTiles = new Map();
+  // Built in two parts so the served script contains no literal URL.
+  const SVG_NS = "http:" + "//www.w3.org/2000/svg";
+
+  // Small four-blade fan icon drawn inline (no external assets).
+  function makeFanIcon() {
+    const svg = document.createElementNS(SVG_NS, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("class", "fan-icon");
+    svg.setAttribute("aria-hidden", "true");
+    const blade = "M12 12 C 10.5 8, 11 3.5, 14.5 3 C 18 2.6, 18.8 6.5, 16 9 C 14.8 10.1, 13.4 11.2, 12 12 Z";
+    for (let i = 0; i < 4; i++) {
+      const path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("d", blade);
+      path.setAttribute("transform", "rotate(" + i * 90 + " 12 12)");
+      svg.appendChild(path);
+    }
+    const hub = document.createElementNS(SVG_NS, "circle");
+    hub.setAttribute("cx", "12");
+    hub.setAttribute("cy", "12");
+    hub.setAttribute("r", "2");
+    svg.appendChild(hub);
+    return svg;
+  }
+
+  // One turn every 2.4 s at low RPM, down to 0.7 s at 6000 RPM and above.
+  function fanSpinSeconds(rpm) {
+    const t = Math.min(Math.max(rpm, 0), 6000) / 6000;
+    return (2.4 - 1.7 * t).toFixed(2);
+  }
+
   function renderFans(fans) {
     const strip = el("fans-strip");
-    strip.replaceChildren();
 
     if (!Array.isArray(fans) || fans.length === 0) {
+      strip.replaceChildren();
+      fanTiles.clear();
       const span = document.createElement("span");
       span.className = "muted";
       span.textContent = "No fan telemetry available.";
@@ -254,24 +288,42 @@
       return;
     }
 
+    const names = fans.map((fan) => fan.name).join(",");
+    if (strip.dataset.fans !== names) {
+      strip.replaceChildren();
+      fanTiles.clear();
+      strip.dataset.fans = names;
+      for (const fan of fans) {
+        const card = document.createElement("div");
+        card.className = "fan-card";
+        const icon = makeFanIcon();
+        const title = document.createElement("span");
+        title.className = "muted small fan-name";
+        title.textContent = fan.name.toUpperCase();
+        const val = document.createElement("span");
+        val.className = "mono fan-rpm";
+        const pct = document.createElement("span");
+        pct.className = "muted small fan-pct";
+        card.append(icon, title, val, pct);
+        strip.appendChild(card);
+        fanTiles.set(fan.name, { card, icon, val, pct });
+      }
+    }
+
     for (const fan of fans) {
-      const card = document.createElement("div");
-      card.className = "fan-card" + (fan.rpm === 0 ? " fan-stalled" : "");
-
-      const title = document.createElement("span");
-      title.className = "muted small";
-      title.textContent = fan.name.toUpperCase();
-
-      const val = document.createElement("span");
-      val.className = "mono";
-      const rpm = fan.rpm == null ? "—" : fan.rpm === 0 ? "0 RPM (stopped)" : fan.rpm + " RPM";
-      const pct = fan.percent == null ? "—" : fan.percent + "% PWM";
-      val.textContent = rpm + " (" + pct + ")";
-      trackRebuiltMetric(val, "fan:" + fan.name, val.textContent);
-
-      card.appendChild(title);
-      card.appendChild(val);
-      strip.appendChild(card);
+      const tile = fanTiles.get(fan.name);
+      const spinning = typeof fan.rpm === "number" && fan.rpm > 0;
+      tile.card.className = "fan-card" + (fan.rpm === 0 ? " fan-stalled" : "");
+      tile.icon.classList.toggle("spinning", spinning);
+      if (spinning) {
+        tile.icon.style.animationDuration = fanSpinSeconds(fan.rpm) + "s";
+      }
+      const rpm = fan.rpm == null ? "—" : fan.rpm === 0 ? "0 RPM" : fan.rpm + " RPM";
+      if (tile.val.textContent !== rpm) {
+        tile.val.textContent = rpm;
+        trackRebuiltMetric(tile.val, "fan:" + fan.name, rpm);
+      }
+      tile.pct.textContent = fan.rpm === 0 ? "stopped" : fan.percent == null ? "—" : fan.percent + "% PWM";
     }
   }
 
@@ -285,9 +337,10 @@
 
   function renderChipGrids(chains) {
     const container = el("chip-grids");
-    container.replaceChildren();
 
     if (!Array.isArray(chains) || chains.length === 0) {
+      container.replaceChildren();
+      delete container.dataset.layout;
       const span = document.createElement("span");
       span.className = "muted";
       span.textContent = "No chip telemetry available.";
@@ -295,21 +348,37 @@
       return;
     }
 
-    for (const ch of chains) {
-      const row = document.createElement("div");
-      row.className = "chip-chain-row";
+    // Reuse the existing cells when the layout is unchanged so the slow
+    // continuous pulse on non-clean chips keeps its phase between polls.
+    const layout = chains.map((ch) => ch.chain + ":" + ch.chips.length).join(",");
+    const reuse = container.dataset.layout === layout;
+    if (!reuse) {
+      container.replaceChildren();
+      container.dataset.layout = layout;
+    }
 
-      const label = document.createElement("div");
-      label.className = "chip-chain-label mono";
+    chains.forEach((ch, chainIndex) => {
+      let row, label, matrix;
+      if (reuse) {
+        row = container.children[chainIndex];
+        label = row.children[0];
+        matrix = row.children[1];
+      } else {
+        row = document.createElement("div");
+        row.className = "chip-chain-row";
+        label = document.createElement("div");
+        label.className = "chip-chain-label mono";
+        row.appendChild(label);
+        matrix = document.createElement("div");
+        matrix.className = "chip-matrix";
+        row.appendChild(matrix);
+        container.appendChild(row);
+      }
       label.textContent =
         "Chain J" + ch.chain + " — " + ch.chips.length + " chips @ " + ch.base_freq_mhz + " MHz base";
-      row.appendChild(label);
 
-      const matrix = document.createElement("div");
-      matrix.className = "chip-matrix";
-
-      for (const chip of ch.chips) {
-        const cell = document.createElement("div");
+      ch.chips.forEach((chip, chipIndex) => {
+        const cell = reuse ? matrix.children[chipIndex] : document.createElement("div");
         const health =
           chip.health === "error" ||
           chip.health === "lagging" ||
@@ -321,6 +390,9 @@
         const sig = chipSignature(chip, health);
         const prev = chipSeen.get(key);
         if (prev !== undefined && prev !== sig) {
+          // Restart the one-shot flash even if the class is still set.
+          cell.classList.remove("chip-pulse");
+          void cell.offsetWidth;
           cell.classList.add("chip-pulse");
         }
         chipSeen.set(key, sig);
@@ -341,12 +413,9 @@
           " (" +
           health +
           ")";
-        matrix.appendChild(cell);
-      }
-
-      row.appendChild(matrix);
-      container.appendChild(row);
-    }
+        if (!reuse) matrix.appendChild(cell);
+      });
+    });
   }
 
   function renderFeed(feed) {

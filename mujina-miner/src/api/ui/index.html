@@ -131,8 +131,10 @@
         <span class="muted">No fan telemetry yet.</span>
       </div>
       <div class="fan-control" id="fan-control">
-        <span class="muted small">Fan mode:</span>
+        <span class="muted small fan-mode-caption">Fan mode:</span>
         <span id="fan-mode-label" class="mono">—</span>
+        <!-- Forces the toggle, slider and Apply button onto their own stable row. -->
+        <span class="fan-control-break" aria-hidden="true"></span>
         <div class="fan-mode-toggle" role="group" aria-label="Fan mode">
           <button id="fan-mode-auto" type="button" class="btn btn-small">Auto</button>
           <button id="fan-mode-manual" type="button" class="btn btn-small">Manual</button>
