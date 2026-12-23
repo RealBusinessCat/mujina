@@ -821,12 +821,16 @@ counting noise), or when at least 3 chips (about 5 % of a board) that
 were fine at the configured settings give under 40 % of their expected
 nonces in the same window. One or two weak chips do not fail a window:
 a marginal chip at about 55 % of normal dips under 40 % in roughly 8 %
-of windows by counting noise alone. Such chips are logged once each, with
-the chip number and voltage, and the walk goes on; the restart reason
-names the chips ("3 chips (12, 40, 60) went silent or far below
-expected"). The chips weak at the first clean check at the configured
-settings are logged too, one line per board with each chip's share of
-its expected nonces. A slow chain can show any one of these without the
+of windows by counting noise alone. After every checked window (the
+check at the configured settings, the saved clocks, each voltage step,
+the final check, the 300 s running checks and the clock steps after a
+slow restart), one log line per board names every chip that was silent
+or under 40 % of its expected nonces, with its share, the voltage and
+the clock: "J8 weak chips at 8.20 V / 450 MHz (configured-settings
+check), share of expected nonces: 12 (31 %), 40 (0 %)". There is no line
+when no chip is weak. The walk goes on; the restart reason names the
+chips that restart a board ("3 chips (12, 40, 60) went silent or far
+below expected"). A slow chain can show any one of these without the
 others. Below-target nonces never count toward the measured hashrate.
 
 Every board start ramps its clock, at program start and at every

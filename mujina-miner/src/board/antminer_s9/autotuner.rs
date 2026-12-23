@@ -969,8 +969,6 @@ impl Autotuner {
                     reference_ratio: 1.0,
                     last_good_mv: base_v,
                     weak_at_baseline: [false; EXPECTED_CHIPS_ON_CHAIN],
-                    weak_logged: [false; EXPECTED_CHIPS_ON_CHAIN],
-                    baseline_weak_logged: false,
                     watch_dropped: [false; EXPECTED_CHIPS_ON_CHAIN],
                     outcome: ResumeOutcome::Walking,
                     reason: String::new(),
@@ -2764,10 +2762,6 @@ struct ResumeState {
     last_good_mv: u32,
     /// Chips already weak at the baseline; only new ones count as dropouts.
     weak_at_baseline: [bool; EXPECTED_CHIPS_ON_CHAIN],
-    /// Weak chips already logged on the walk (one line per chip per run).
-    weak_logged: [bool; EXPECTED_CHIPS_ON_CHAIN],
-    /// The chips weak at the first clean baseline check have been logged.
-    baseline_weak_logged: bool,
     /// Chips that dropped out in the previous watch window (see
     /// [`ResumeStep::Watch`]); cleared when hashing stops or on a restart.
     watch_dropped: [bool; EXPECTED_CHIPS_ON_CHAIN],
@@ -3086,43 +3080,38 @@ fn weak_chip_shares(st: &ChainState, w: &ResumeSample) -> String {
         .join(", ")
 }
 
-/// Logs, once per chip, the one or two weak chips that are not enough to
-/// restart the board (see [`DROPPED_CHIPS_FOR_RESTART`]); the walk goes on.
-fn log_marginal_chips(chain: u8, st: &ChainState, r: &mut ResumeState, w: &ResumeSample) {
-    let dropped = dropped_chips(st, r, w);
-    if dropped.len() >= DROPPED_CHIPS_FOR_RESTART {
-        return;
-    }
-    for i in dropped {
-        if !r.weak_logged[i] {
-            r.weak_logged[i] = true;
-            info!(
-                chain,
-                chip = i,
-                voltage_mv = st.voltage_mv,
-                "J{chain} chip {i} is weak at {:.2} V ({:.0} % of its expected nonces); \
-                 carrying on, one or two weak chips do not restart a board.",
-                st.voltage_mv as f32 / 1000.0,
-                w.share[i] * 100.0
-            );
-        }
+/// What a checked window of the start-up walk is called in the log.
+fn window_name(step: &ResumeStep) -> &'static str {
+    match step {
+        ResumeStep::Baseline(_) => "configured-settings check",
+        ResumeStep::Clocks(_) => "saved-clocks check",
+        ResumeStep::StepVoltage(_) => "voltage step",
+        ResumeStep::Verify(_) => "final check",
+        ResumeStep::Watch(_) => "running check",
+        ResumeStep::Ramp(_) => "slow-restart clock step",
+        ResumeStep::Restarting { .. } | ResumeStep::Done => "restart",
     }
 }
 
-/// Logs the chips weak at the first clean check at the configured
-/// settings, one line per board. Log only: nothing changes because of it.
-fn log_baseline_weak_chips(chain: u8, st: &ChainState, r: &mut ResumeState, w: &ResumeSample) {
-    if r.baseline_weak_logged {
+/// Names every weak chip of a checked window (silent or under
+/// [`WEAK_CHIP_SHARE`] of its expected nonces), with the share it gave
+/// and the voltage and clock, in one line per board and window, and only
+/// when there is one. Log only: what restarts a board is unchanged.
+/// `note` is added to the end of the line.
+fn log_weak_chips(chain: u8, st: &ChainState, step: &ResumeStep, w: &ResumeSample, note: &str) {
+    let weak = weak_chip_shares(st, w);
+    if weak.is_empty() {
         return;
     }
-    r.baseline_weak_logged = true;
-    let weak = weak_chip_shares(st, w);
-    if !weak.is_empty() {
-        info!(
-            chain,
-            "J{chain} chips weak at the configured settings (share of expected nonces): {weak}"
-        );
-    }
+    info!(
+        chain,
+        voltage_mv = st.voltage_mv,
+        freq_mhz = st.base_freq_mhz,
+        "J{chain} weak chips at {:.2} V / {} MHz ({}), share of expected nonces: {weak}{note}",
+        st.voltage_mv as f32 / 1000.0,
+        st.base_freq_mhz,
+        window_name(step)
+    );
 }
 
 /// A clean window at the baseline voltage: no below-target burst and at
@@ -3503,16 +3492,10 @@ fn advance_resume(
     let Some(w) = measure_window(config, snap, &freqs, phase, elapsed, window) else {
         return;
     };
-    // On the walk and while watching, log the one or two weak chips that
-    // do not fail a window by themselves.
-    if matches!(
-        r.step,
-        ResumeStep::Clocks(_)
-            | ResumeStep::StepVoltage(_)
-            | ResumeStep::Verify(_)
-            | ResumeStep::Watch(_)
-    ) {
-        log_marginal_chips(chain, st, r, &w);
+    // Name every weak chip of every checked window (the running check
+    // adds its note below).
+    if !matches!(r.step, ResumeStep::Watch(_)) {
+        log_weak_chips(chain, st, &r.step, &w, "");
     }
 
     match r.step {
@@ -3547,7 +3530,6 @@ fn advance_resume(
             let ratio = if nominal > 0.0 { w.ths / nominal } else { 0.0 };
             r.reference_ratio = (ratio + nonce_noise(w.nonces)).min(1.0);
             r.weak_at_baseline = w.weak;
-            log_baseline_weak_chips(chain, st, r, &w);
             if r.target_idx >= r.targets.len() {
                 // Restarted after the last walk failed: stay here.
                 let reason = r.walk_reason.clone();
@@ -3615,17 +3597,18 @@ fn advance_resume(
             for &i in &dropped {
                 r.watch_dropped[i] = true;
             }
-            if dropped.len() >= DROPPED_CHIPS_FOR_RESTART
+            let note = if dropped.len() >= DROPPED_CHIPS_FOR_RESTART
                 && repeated.len() < DROPPED_CHIPS_FOR_RESTART
             {
-                info!(
-                    chain,
-                    chips = %chip_list(&dropped),
-                    "J{chain}: {} chips ({}) weak in this window; restarting only if the same chips are weak in the next.",
+                format!(
+                    "; {} of them ({}) were fine at the baseline: restarting only if the same chips are weak in the next window",
                     dropped.len(),
                     chip_list(&dropped)
-                );
-            }
+                )
+            } else {
+                String::new()
+            };
+            log_weak_chips(chain, st, &r.step, &w, &note);
             let why = hashrate_shortfall(st, r, &w, WATCH_MIN_YIELD).or_else(|| {
                 (repeated.len() >= DROPPED_CHIPS_FOR_RESTART).then(|| {
                     format!(
@@ -6033,6 +6016,100 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// A log writer for tests: everything logged on this thread while
+    /// `f` runs, without colours.
+    fn capture_logs(f: impl FnOnce()) -> String {
+        #[derive(Clone, Default)]
+        struct Buf(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+        impl std::io::Write for Buf {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(data);
+                Ok(data.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buf = Buf::default();
+        let writer = buf.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, f);
+        let bytes = buf.0.lock().unwrap().clone();
+        String::from_utf8(bytes).unwrap()
+    }
+
+    /// The weak-chip lines of a log.
+    fn weak_lines(log: &str) -> Vec<String> {
+        log.lines()
+            .filter(|l| l.contains(" weak chips at "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn every_checked_window_names_its_weak_chips_in_one_line() {
+        let (_dir, _path, mut tuner) = resume_tuner_for("resume-weak-log", &[6]);
+        // Chip 60 gives about 30 % from the start: weak at 8.20 V and on every
+        // step, but one weak chip never restarts the board.
+        let mut b = board(6);
+        b.chip_shares = vec![(60, 0.3)];
+        let mut boards = [b];
+        let log = capture_logs(|| {
+            drive(&mut tuner, &mut boards, 0, 450 + 2 * 155);
+        });
+        assert!(boards[0].restarts.is_empty());
+        assert_eq!(state_of(&tuner, 6), "held");
+        let lines = weak_lines(&log);
+        let expected = [
+            "J6 weak chips at 8.20 V / 450 MHz (configured-settings check), share of expected nonces: 60 (",
+            "J6 weak chips at 8.20 V / 463 MHz (saved-clocks check), share of expected nonces: 60 (",
+            "J6 weak chips at 8.10 V / 463 MHz (voltage step), share of expected nonces: 60 (",
+            "J6 weak chips at 8.00 V / 463 MHz (voltage step), share of expected nonces: 60 (",
+            "J6 weak chips at 7.95 V / 463 MHz (voltage step), share of expected nonces: 60 (",
+            "J6 weak chips at 7.95 V / 463 MHz (final check), share of expected nonces: 60 (",
+            "J6 weak chips at 7.95 V / 463 MHz (running check), share of expected nonces: 60 (",
+            "J6 weak chips at 7.95 V / 463 MHz (running check), share of expected nonces: 60 (",
+        ];
+        assert_eq!(lines.len(), expected.len(), "{lines:#?}");
+        for (line, want) in lines.iter().zip(expected) {
+            assert!(line.contains(want), "{line}\nwanted: {want}");
+        }
+    }
+
+    #[test]
+    fn three_new_weak_chips_in_a_running_check_are_named_with_the_note_on_the_same_line() {
+        let mut result = None;
+        let log = capture_logs(|| {
+            result = Some(watch_windows("weak-watch", &[], &[&[12, 40, 41]]));
+        });
+        let (_tuner, b, _) = result.unwrap();
+        let lines = weak_lines(&log);
+        assert_eq!(lines.len(), 1, "{lines:#?}");
+        assert!(
+            lines[0].contains(
+                "J6 weak chips at 7.95 V / 463 MHz (running check), share of expected nonces: \
+                 12 (0 %), 40 (0 %), 41 (0 %); 3 of them (12, 40, 41) were fine at the baseline: \
+                 restarting only if the same chips are weak in the next window"
+            ),
+            "{}",
+            lines[0]
+        );
+        assert!(b.restarts.is_empty());
+    }
+
+    #[test]
+    fn a_healthy_start_logs_no_weak_chip_line() {
+        let (_dir, _path, mut tuner) = resume_tuner_for("resume-weak-none", &[6]);
+        let mut boards = [board(6)];
+        let log = capture_logs(|| {
+            drive(&mut tuner, &mut boards, 0, 600);
+        });
+        assert!(weak_lines(&log).is_empty(), "{log}");
     }
 
     #[test]
