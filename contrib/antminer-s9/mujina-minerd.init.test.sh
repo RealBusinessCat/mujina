@@ -99,5 +99,13 @@ printf 'MUJINA_S9_CHAINS_OFF=\n' > "$TMP/mujina-minerd.env"
 check "empty MUJINA_S9_CHAINS_OFF is not passed (all boards on)" \
 	"$(run_start | grep -c '^MUJINA_S9_CHAINS_OFF=')" "0"
 
+# 7. The settings list matches the program's documented settings.
+if sh "$HERE/mujina-minerd.init.settings.test.sh" "$SCRIPT" > "$TMP/settings.log"; then
+	pass=$((pass + 1))
+else
+	fail=$((fail + 1))
+	cat "$TMP/settings.log"
+fi
+
 echo "mujina-minerd.init tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
