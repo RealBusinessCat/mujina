@@ -3,6 +3,7 @@
 | File | Purpose |
 |------|---------|
 | `mujina-minerd.init` | OpenWrt/BusyBox init script, installed as `/etc/init.d/mujina-minerd`. |
+| `mujina-minerd.init.test.sh` | Off-target tests for the init script (config path default, accepted pool URL schemes): `sh contrib/antminer-s9/mujina-minerd.init.test.sh`. |
 | `mujina-minerd.env.example` | Example configuration, installed as `/etc/mujina-minerd.env`. Every setting is commented out except `MUJINA_S9_ENABLE`, `MUJINA_USB_DISABLE`, `RUST_LOG`, `MUJINA_STOP_BOSMINER` and `MUJINA_CONFIG_PATH`. |
 | `pin-mac.sh` | Deployer tool (run on your computer) that keeps an SD card's Ethernet MAC address when the card is re-flashed. |
 | `pin-mac.test.sh` | Tests for `pin-mac.sh`: `sh contrib/antminer-s9/pin-mac.test.sh`. |

@@ -4,6 +4,8 @@
 # OpenWrt/BusyBox init script for mujina-minerd on an Antminer S9.
 # Install as /etc/init.d/mujina-minerd (chmod 755). Settings are read
 # from /etc/mujina-minerd.env (KEY=value lines; never sourced as shell).
+# Unless that file sets MUJINA_CONFIG_PATH, the daemon is told to save web
+# UI settings back to the same file, so changes survive a restart.
 
 START=99
 STOP=10
@@ -28,7 +30,7 @@ is_allowed_key() {
 		MUJINA_POOL_AUTHORITY_PUBKEY|\
 		MUJINA_FALLBACK_POOL_URL|MUJINA_FALLBACK_POOL_USER|MUJINA_FALLBACK_POOL_PASS|\
 		MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY|\
-		MUJINA_API_LISTEN|MUJINA_CONFIG_PATH)
+		MUJINA_API_LISTEN|MUJINA_CONFIG_PATH|MUJINA_DUMMY_SOURCE)
 			return 0 ;;
 		*)
 			return 1 ;;
@@ -38,7 +40,7 @@ is_allowed_key() {
 validate_kv() {
 	local key="$1" val="$2"
 	case "$key" in
-		MUJINA_STOP_BOSMINER|MUJINA_S9_ENABLE|MUJINA_USB_DISABLE|MUJINA_S9_PROBE_ONLY|MUJINA_S9_ALLOW_PARTIAL_CHAIN|MUJINA_S9_DUMP_PIC_CAL)
+		MUJINA_STOP_BOSMINER|MUJINA_S9_ENABLE|MUJINA_USB_DISABLE|MUJINA_S9_PROBE_ONLY|MUJINA_S9_ALLOW_PARTIAL_CHAIN|MUJINA_S9_DUMP_PIC_CAL|MUJINA_DUMMY_SOURCE)
 			case "$val" in 0|1) return 0 ;; *) return 1 ;; esac ;;
 		MUJINA_S9_FREQ_MHZ|MUJINA_S9_VOLTAGE_MV|MUJINA_S9_MIDSTATES|\
 		MUJINA_S9_CHIP_DIFFICULTY|MUJINA_S9_FAN_SPEED|MUJINA_S9_MIN_FANS|\
@@ -55,8 +57,10 @@ validate_kv() {
 		MUJINA_S9_CHIP_FREQS)
 			[ "${#val}" -le 4096 ] && printf '%s' "$val" | grep -qE '^[6-8]:[0-9]{1,2}(-[0-9]{1,2})?=[0-9]{3}(,[6-8]:[0-9]{1,2}(-[0-9]{1,2})?=[0-9]{3})*$' ;;
 		MUJINA_POOL_URL|MUJINA_FALLBACK_POOL_URL)
+			# Only the schemes the daemon supports; TLS URLs would pass here
+			# and then fail at runtime.
 			case "$val" in
-				stratum+tcp://*|stratum2+tcp://*|sv2://*|stratum+ssl://*|stratum+tls://*) return 0 ;;
+				stratum+tcp://*|stratum2+tcp://*|sv2://*) return 0 ;;
 				*) return 1 ;;
 			esac ;;
 		MUJINA_POOL_AUTHORITY_PUBKEY|MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY)
@@ -92,6 +96,7 @@ start_service() {
 	local usb_disable="1"
 	local rust_log="info"
 	local stop_bosminer="0"
+	local config_path=""
 	local clean="" line="" key="" val=""
 
 	set --
@@ -123,11 +128,14 @@ start_service() {
 				MUJINA_USB_DISABLE) usb_disable="$val" ;;
 				RUST_LOG) rust_log="$val" ;;
 				MUJINA_STOP_BOSMINER) stop_bosminer="$val" ;;
+				MUJINA_CONFIG_PATH) config_path="$val" ;;
 				*) set -- "$@" "$key=$val" ;;
 			esac
 		done < "$clean"
 		rm -f "$clean"
 	fi
+	# Web UI saves go to the file this script reads, unless it names another.
+	[ -n "$config_path" ] || config_path="$ENV_FILE"
 
 	# Only one miner may drive the FPGA, fans and voltage controllers.
 	if [ "$stop_bosminer" = "1" ] && [ -x /etc/init.d/bosminer ]; then
@@ -140,6 +148,7 @@ start_service() {
 		"MUJINA_S9_ENABLE=$s9_enable" \
 		"MUJINA_USB_DISABLE=$usb_disable" \
 		"RUST_LOG=$rust_log" \
+		"MUJINA_CONFIG_PATH=$config_path" \
 		"$@"
 	procd_set_param stdout 1
 	procd_set_param stderr 1

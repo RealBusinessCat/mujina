@@ -199,10 +199,11 @@ To start at boot: `/etc/init.d/mujina-minerd enable`.
 
 The web UI saves pool settings to `MUJINA_CONFIG_PATH`, which defaults
 to `/boot/mujina.env` (the BOOT partition of the Mujina SD image). This
-init script reads `/etc/mujina-minerd.env`, so the example environment
-file sets `MUJINA_CONFIG_PATH=/etc/mujina-minerd.env`. Keep that line:
-without it, pool changes made in the web UI go to `/boot/mujina.env`,
-which this init script never reads.
+init script reads `/etc/mujina-minerd.env`, and unless that file sets
+`MUJINA_CONFIG_PATH` itself, it tells the daemon to save to
+`/etc/mujina-minerd.env` too. Web UI changes therefore land in the file
+the init script reads, including for env files written before this
+default existed. The example file also sets the line explicitly.
 
 `stop` and `restart` send SIGTERM and wait up to 20 s, so the daemon
 turns the hashboards off and leaves the fans at full speed before it
@@ -901,7 +902,7 @@ in `mujina-records.json` next to `MUJINA_CONFIG_PATH` (normally
 | Message or symptom | Cause and fix |
 |--------------------|---------------|
 | The daemon starts but never mentions the S9. | `MUJINA_S9_ENABLE=1` is not set, or no pool is configured (the log shows `Awaiting pool setup`). Set `MUJINA_POOL_URL` and `MUJINA_POOL_USER`. |
-| Pool changes saved in the web UI have no effect. | They apply on the next start, so reboot. With the init script, check that `MUJINA_CONFIG_PATH=/etc/mujina-minerd.env` is set in `/etc/mujina-minerd.env` (see [Persistent install](#persistent-install)). |
+| Pool changes saved in the web UI have no effect. | They apply on the next start, so reboot. With the init script, check that `/etc/mujina-minerd.env` does not set `MUJINA_CONFIG_PATH` to another file (see [Persistent install](#persistent-install)). |
 | `no hashboard came up` | No board detected, or bring-up failed on every board. Check the ribbon cables and the `Chain bring-up failed` lines above. |
 | `No hashboard on this connector.` | Normal for an empty connector. |
 | `only N fan(s) report RPM` | Fans not spinning or not connected. Fix the fans, or lower `MUJINA_S9_MIN_FANS` if fewer fans are fitted. |
