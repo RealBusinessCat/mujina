@@ -15,21 +15,37 @@ The API currently has no authentication or encryption, so
 binding to a non-localhost address exposes it to the network
 without access control. These will be addressed later.
 
-### Security hardening
+## Security hardening
 
 - Every response includes OWASP baseline security headers
   (`Content-Security-Policy`, `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`,
   `Cross-Origin-Opener-Policy`, and `Cross-Origin-Resource-Policy`),
-  and `/api/*` responses set `Cache-Control: no-store`.
-- Request bodies are capped at 16 KiB (`413 Payload Too Large` above the
-  limit) and handlers enforce a 15-second timeout.
-- State-changing requests (`PATCH /api/v0/miner`) require the custom
-  CSRF header `X-Mujina-Action: 1`. Cross-site `Sec-Fetch-Site` values
-  and mismatched `Origin`/`Host` headers are rejected with `403 Forbidden`.
+  and `/api/*` and `/metrics` responses set `Cache-Control: no-store`.
+- Request bodies are capped at 16 KiB (`413 Payload Too Large` above
+  the limit) and handlers enforce a 15-second timeout.
+- A `Host` header that is not an IP address, `localhost` or a
+  `.local` name is rejected with `421 Misdirected Request`, which
+  blocks DNS-rebinding attacks.
+- Every state-changing request (`POST`, `PUT`, `PATCH`, `DELETE`)
+  requires the custom CSRF header `X-Mujina-Action: 1`. Cross-site
+  `Sec-Fetch-Site` values and mismatched `Origin`/`Host` headers are
+  rejected with `403 Forbidden`.
+
+These checks protect against attacks from other web pages; they are
+not access control. Anyone who can reach the port can still use the API.
 
 An OpenAPI spec is served at `/api/v0/openapi.json`. A Swagger
 UI is available at `/swagger-ui` for interactive browsing.
+
+## Antminer S9 dashboard endpoints
+
+The Antminer S9 web UI also uses a small set of endpoints outside
+`/api/v0`: `GET /api/v1/feed`, `GET /metrics`, and `POST` requests to
+`/api/v1/config`, `/api/v1/fan`, `/api/v1/autotune/reset` and
+`/api/v1/reboot`. Despite the prefix they are not a stable successor
+of the v0 API. They are described in
+[the Antminer S9 guide](antminer-s9.md#web-ui-and-live-data-feeds).
 
 ## Versioning
 
