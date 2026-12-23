@@ -1025,7 +1025,19 @@
             ? "On now, off after restart"
             : "Off now, on after restart";
     }
-    el("hashboard-pending").hidden = !boards.some((b) => b.on !== b.on_after_restart);
+    const pending = boards.some((b) => b.on !== b.on_after_restart);
+    const prompt = el("hashboard-pending");
+    // The prompt going away (switch flipped back) also drops an armed
+    // "For real?", returning focus to the switches if it was in the prompt.
+    if (!pending && !prompt.hidden) {
+      const hadFocus = prompt.contains(document.activeElement);
+      applyConfirm.disarm(false);
+      if (hadFocus) {
+        const first = el("hashboard-switches").querySelector("button");
+        if (first) first.focus();
+      }
+    }
+    prompt.hidden = !pending;
   }
 
   function setSwitch(btn, on) {
@@ -1074,15 +1086,18 @@
     }
   }
 
-  // Ask for confirmation, then request a graceful reboot. Shared by the
-  // header Reboot Miner button, the pool prompt's Reboot Now button and
-  // the hashboard switches' Apply now button.
-  async function requestReboot(btn, question) {
+  // Ask the browser's confirm box, then request a graceful reboot. Used by
+  // the header Reboot Miner button and the pool prompt's Reboot Now button.
+  function requestReboot(btn, question) {
     const ok = window.confirm(
       question || "Shut down hashboards cleanly and reboot this Antminer S9 now?"
     );
-    if (!ok) return;
+    if (ok) sendReboot(btn);
+  }
 
+  // Request a graceful reboot without asking again. The caller has
+  // already confirmed (browser box or an inline "For real?").
+  async function sendReboot(btn) {
     btn.disabled = true;
     setActionStatus("Initiating graceful reboot...", true);
 
@@ -1118,12 +1133,51 @@
     requestReboot(el("reboot-btn"));
   });
 
-  el("hashboard-apply-btn").addEventListener("click", () => {
-    requestReboot(
-      el("hashboard-apply-btn"),
-      "Apply the hashboard switches now? The whole miner reboots, and all hashboards stop for about a minute."
-    );
-  });
+  // How long an inline "For real?" / "Nevermind" pair stays up.
+  const INLINE_CONFIRM_MS = 15000;
+
+  // Inline two-step confirmation shared by Force New Autotune and the
+  // hashboard Apply now button. The first click swaps the trigger for a
+  // "For real?" button and a "Nevermind" button, and moves focus to
+  // Nevermind. Nevermind, or INLINE_CONFIRM_MS passing, puts the trigger
+  // back and sends nothing. Focus returns to the trigger, but on a
+  // timeout only when it was on one of the two buttons, so focus is never
+  // taken from elsewhere. Only "For real?" calls onConfirm, once.
+  function inlineConfirm(trigger, confirmBtn, cancelBtn, onConfirm) {
+    let timer = null;
+    function disarm(restoreFocus) {
+      if (timer) clearTimeout(timer);
+      timer = null;
+      confirmBtn.hidden = true;
+      cancelBtn.hidden = true;
+      trigger.hidden = false;
+      if (restoreFocus) trigger.focus();
+    }
+    trigger.addEventListener("click", () => {
+      trigger.hidden = true;
+      confirmBtn.hidden = false;
+      cancelBtn.hidden = false;
+      cancelBtn.focus();
+      timer = setTimeout(() => {
+        const active = document.activeElement;
+        disarm(active === confirmBtn || active === cancelBtn);
+      }, INLINE_CONFIRM_MS);
+    });
+    cancelBtn.addEventListener("click", () => disarm(true));
+    confirmBtn.addEventListener("click", () => {
+      disarm(true);
+      onConfirm();
+    });
+    return { disarm };
+  }
+
+  // Apply now reboots the whole miner; the prompt text beside it says so.
+  const applyConfirm = inlineConfirm(
+    el("hashboard-apply-btn"),
+    el("hashboard-apply-confirm-btn"),
+    el("hashboard-apply-cancel-btn"),
+    () => sendReboot(el("hashboard-apply-btn"))
+  );
 
   refresh();
   timerId = window.setInterval(refresh, REFRESH_MS);
@@ -1131,25 +1185,11 @@
     if (timerId !== null) window.clearInterval(timerId);
   });
 
-  // Fresh Autotune: first click arms a "For real?" confirmation that hides
-  // itself after 6 seconds; only the confirmation sends the request.
+  // Force New Autotune: the first click shows "For real?" and "Nevermind"
+  // for INLINE_CONFIRM_MS (15 s); only "For real?" sends the request.
   (function setupRetune() {
     const btn = el("retune-btn");
-    const confirmBtn = el("retune-confirm-btn");
-    let armTimer = null;
-    function disarm() {
-      if (armTimer) clearTimeout(armTimer);
-      armTimer = null;
-      confirmBtn.hidden = true;
-      btn.hidden = false;
-    }
-    btn.addEventListener("click", () => {
-      btn.hidden = true;
-      confirmBtn.hidden = false;
-      armTimer = setTimeout(disarm, 6000);
-    });
-    confirmBtn.addEventListener("click", async () => {
-      disarm();
+    inlineConfirm(btn, el("retune-confirm-btn"), el("retune-cancel-btn"), async () => {
       btn.disabled = true;
       try {
         const resp = await fetch("/api/v1/autotune/reset", {

@@ -82,6 +82,7 @@
         <div class="stat-actions">
           <button id="retune-btn" type="button" class="btn btn-secondary btn-small">Force New Autotune</button>
           <button id="retune-confirm-btn" type="button" class="btn btn-danger btn-small" hidden>For real?</button>
+          <button id="retune-cancel-btn" type="button" class="btn btn-secondary btn-small" hidden>Nevermind</button>
         </div>
       </div>
     </section>
@@ -180,8 +181,10 @@
       <!-- One switch per hashboard; a change applies at the next start. -->
       <div id="hashboard-switches" class="hashboard-switches" role="group" aria-label="Hashboard switches" hidden></div>
       <div id="hashboard-pending" class="reboot-prompt" role="status" hidden>
-        <span class="reboot-prompt-text">Applies at next start. The switches are saved; the miner uses them the next time it starts.</span>
+        <span class="reboot-prompt-text">Applies at next start. The switches are saved; the miner uses them the next time it starts. Apply now reboots the whole miner, and all hashboards stop for about a minute.</span>
         <button id="hashboard-apply-btn" type="button" class="btn btn-danger btn-small">Apply now</button>
+        <button id="hashboard-apply-confirm-btn" type="button" class="btn btn-danger btn-small" hidden>For real?</button>
+        <button id="hashboard-apply-cancel-btn" type="button" class="btn btn-secondary btn-small" hidden>Nevermind</button>
       </div>
       <div id="hashboard-status" class="action-status" role="status" aria-live="polite"></div>
       <div class="table-wrap">

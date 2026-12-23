@@ -557,6 +557,43 @@ mod tests {
         assert!(!APP_JS.contains("hashrate_ths).toFixed"));
     }
 
+    /// Force New Autotune and Apply now share one inline "For real?" /
+    /// "Nevermind" helper: Nevermind is a plain secondary button, the pair
+    /// hides after 15 s, focus moves to Nevermind and back to the trigger,
+    /// and only "For real?" sends anything. Apply now no longer asks the
+    /// browser box as well; the other reboot buttons still do.
+    #[test]
+    fn nevermind_puts_the_confirmations_back_without_sending() {
+        for (trigger, yes, no) in [
+            ("retune-btn", "retune-confirm-btn", "retune-cancel-btn"),
+            (
+                "hashboard-apply-btn",
+                "hashboard-apply-confirm-btn",
+                "hashboard-apply-cancel-btn",
+            ),
+        ] {
+            assert!(INDEX_HTML.contains(&format!(r#"id="{trigger}""#)));
+            assert!(INDEX_HTML.contains(&format!(
+                r#"<button id="{yes}" type="button" class="btn btn-danger btn-small" hidden>For real?</button>"#
+            )));
+            assert!(INDEX_HTML.contains(&format!(
+                r#"<button id="{no}" type="button" class="btn btn-secondary btn-small" hidden>Nevermind</button>"#
+            )));
+            assert!(APP_JS.contains(&format!(r#"el("{no}")"#)));
+        }
+        assert!(APP_JS.contains("const INLINE_CONFIRM_MS = 15000;"));
+        assert!(APP_JS.contains("}, INLINE_CONFIRM_MS);"));
+        assert!(!APP_JS.contains("6000);"), "the old 6 s timer is gone");
+        assert!(APP_JS.contains("cancelBtn.focus();"));
+        assert!(APP_JS.contains(r#"cancelBtn.addEventListener("click", () => disarm(true));"#));
+        assert!(APP_JS.contains("disarm(active === confirmBtn || active === cancelBtn);"));
+        // Only the confirm button runs the action.
+        assert_eq!(APP_JS.matches("onConfirm();").count(), 1);
+        assert_eq!(APP_JS.matches("function inlineConfirm(").count(), 1);
+        assert!(!APP_JS.contains("Apply the hashboard switches now?"));
+        assert!(APP_JS.contains("if (ok) sendReboot(btn);"));
+    }
+
     /// The hashboard switches are real switches that save for the next
     /// start, say so, confirm before turning a board off, and reuse the
     /// reboot flow for "Apply now".
@@ -579,11 +616,8 @@ mod tests {
             APP_JS.contains("setSwitch(btn, wasOn);"),
             "reverts on failure"
         );
-        assert!(APP_JS.contains(
-            r#"requestReboot(
-      el("hashboard-apply-btn"),"#
-        ));
-        assert!(APP_JS.contains("all hashboards stop for about a minute"));
+        assert!(APP_JS.contains(r#"() => sendReboot(el("hashboard-apply-btn"))"#));
+        assert!(INDEX_HTML.contains("all hashboards stop for about a minute"));
         assert!(INDEX_HTML.contains(r#"<button id="hashboard-apply-btn" type="button" class="btn btn-danger btn-small">Apply now</button>"#));
         assert!(INDEX_HTML.contains("Applies at next start."));
         assert!(STYLE_CSS.contains(".switch:focus-visible"));
