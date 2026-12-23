@@ -23,6 +23,7 @@ use tracing::Level;
 use utoipa_axum::router::OpenApiRouter;
 use utoipa_swagger_ui::SwaggerUi;
 
+use super::hashrate_history::NonceRate;
 use super::{
     commands::SchedulerCommand,
     control::{self, RebootHook},
@@ -117,28 +118,38 @@ pub async fn serve(
     });
 
     // Sample the aggregate hashrate and wall power every 10 s into the
-    // rolling-average history, independent of any HTTP client.
+    // rolling-average history, independent of any HTTP client. The hashrate
+    // is the work the chains verified since the previous sample; boards that
+    // do not count their nonces keep the scheduler's share-based estimate.
     tokio::spawn({
         let rx = miner_telemetry_rx.clone();
         let sampler_registry = board_registry.clone();
         let shutdown = shutdown.clone();
         async move {
             let mut interval = tokio::time::interval(Duration::from_secs(10));
+            let mut meter = super::hashrate_history::NonceWorkMeter::default();
             loop {
                 tokio::select! {
                     _ = shutdown.cancelled() => break,
                     _ = interval.tick() => {
-                        let hs = rx.borrow().hashrate as f64;
-                        let watts = super::records::observe_current(&rx, &sampler_registry);
                         let now = std::time::Instant::now();
-                        super::hashrate_history::record_global_with_power(now, hs, watts);
-                        super::feed::record_energy_sample(now, watts);
-                        // Consider the since-boot best after recording, so the newest
-                        // sample is part of the sustained 15-minute window.
                         let boards = sampler_registry
                             .lock()
                             .unwrap_or_else(|e| e.into_inner())
                             .boards();
+                        let hs = match meter.sample(now, &boards) {
+                            NonceRate::Rate(hs) => Some(hs),
+                            // The first reading only sets the starting totals.
+                            NonceRate::Starting => None,
+                            NonceRate::NotCounted => Some(rx.borrow().hashrate as f64),
+                        };
+                        let watts = super::records::observe_current(&rx, &sampler_registry);
+                        if let Some(hs) = hs {
+                            super::hashrate_history::record_global_with_power(now, hs, watts);
+                        }
+                        super::feed::record_energy_sample(now, watts);
+                        // Consider the since-boot best after recording, so the newest
+                        // sample is part of the sustained one-hour window.
                         let stages = boards
                             .iter()
                             .filter_map(|b| b.autotuner.as_ref())
@@ -647,6 +658,7 @@ mod tests {
                 ramping: false,
                 voltage_v: 8.15,
                 hashrate_hs: None,
+                valid_work: None,
                 below_target: 0,
                 chips: vec![ChipTelemetry {
                     chip: 0,
@@ -905,6 +917,7 @@ mod tests {
             ramping: false,
             voltage_v: 8.20,
             hashrate_hs: Some(3_000_000_000_000),
+            valid_work: None,
             below_target: 0,
             chips: (0..63)
                 .map(|chip| ChipTelemetry {

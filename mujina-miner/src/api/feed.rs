@@ -108,10 +108,14 @@ pub struct LiveFeed {
     pub uptime_secs: u64,
     /// Mining is paused through the API.
     pub paused: bool,
+    /// Current hashrate: the sum of the chains' `hashrate_ths`, measured
+    /// from their own verified nonces. On boards that do not count their
+    /// nonces it is the scheduler's estimate from pool shares instead.
     pub hashrate_hs: u64,
     pub hashrate_ths: f64,
-    /// Rolling 5 min / 1 h / 24 h hashrate averages (TH/s), null before the
-    /// first sample in that window.
+    /// Rolling 5 min / 1 h / 24 h hashrate averages (TH/s) of the verified
+    /// work, sampled every 10 s; null before the first sample in that
+    /// window.
     pub hashrate_5m_ths: Option<f64>,
     pub hashrate_1h_ths: Option<f64>,
     pub hashrate_24h_ths: Option<f64>,
@@ -141,8 +145,9 @@ pub struct PowerSummary {
     pub estimated: bool,
     pub wall_watts: f64,
     pub efficiency_j_per_th: Option<f64>,
-    /// Lowest valid steady estimated efficiency since the program started
-    /// (J/TH); empty again after every restart, never saved.
+    /// Lowest one-hour efficiency since the program started (J/TH), counted
+    /// only after an hour of steady hashing with the autotuner finished;
+    /// empty again after every restart, never saved.
     pub best_efficiency_j_per_th: Option<f64>,
     /// Rolling power-weighted 5 min / 1 h / 24 h efficiency (J/TH), null
     /// until that window holds enough powered samples.
@@ -401,7 +406,7 @@ pub fn build_live_feed(
     let (mut power, chain_watts) = estimate_power(telemetry, &fans);
     super::records::configure_from_config(config_path);
     // The since-boot best efficiency only counts once autotuning is finished and the
-    // miner has then hashed steadily for 15 minutes.
+    // miner has then hashed steadily for an hour.
     super::records::observe_sustained_efficiency(
         std::time::Instant::now(),
         super::records::autotuner_stages(telemetry),
@@ -450,7 +455,8 @@ pub fn build_live_feed(
             .filter(|v| !v.is_empty())
     };
 
-    let hashrate_ths = round3(telemetry.hashrate as f64 / 1e12);
+    let hashrate_hs = current_hashrate_hs(telemetry);
+    let hashrate_ths = round3(hashrate_hs as f64 / 1e12);
 
     LiveFeed {
         schema_version: FEED_SCHEMA_VERSION,
@@ -459,7 +465,7 @@ pub fn build_live_feed(
         state_reason,
         uptime_secs: telemetry.uptime_secs,
         paused: telemetry.paused,
-        hashrate_hs: telemetry.hashrate,
+        hashrate_hs,
         hashrate_ths,
         hashrate_5m_ths: to_ths(windows.m5_hs),
         hashrate_1h_ths: to_ths(windows.h1_hs),
@@ -855,6 +861,22 @@ fn warming_up_reason(telemetry: &MinerTelemetry) -> Option<String> {
     (!measuring.is_empty()).then(|| format!("Measuring hashrate on {}", measuring.join(", ")))
 }
 
+/// The miner's current hashrate in H/s. When the boards count their
+/// verified nonces it is the sum of the running chains' own measured
+/// rates, so the boards always add up to the total (a chain still in its
+/// first 30 s adds 0). Otherwise it is the scheduler's estimate from
+/// pool shares.
+pub fn current_hashrate_hs(telemetry: &MinerTelemetry) -> u64 {
+    let chains = || telemetry.boards.iter().flat_map(|b| &b.chip_telemetry);
+    if !chains().any(|c| c.valid_work.is_some()) {
+        return telemetry.hashrate;
+    }
+    chains()
+        .filter(|c| c.running)
+        .filter_map(|c| c.hashrate_hs)
+        .sum()
+}
+
 /// Estimates wall power draw (W) and efficiency (J/TH) from live telemetry.
 ///
 /// Uses measured `power_w` when hardware reports it; otherwise applies the
@@ -875,7 +897,7 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
     }
 
     if has_measured {
-        let ths = telemetry.hashrate as f64 / 1e12;
+        let ths = current_hashrate_hs(telemetry) as f64 / 1e12;
         let eff = (ths > 0.001).then(|| round1(measured_watts / ths));
         return (
             PowerSummary {
@@ -924,7 +946,7 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
         0.0
     };
 
-    let ths = telemetry.hashrate as f64 / 1e12;
+    let ths = current_hashrate_hs(telemetry) as f64 / 1e12;
     let efficiency_j_per_th = (ths > 0.001 && wall_watts > 0.0).then(|| round1(wall_watts / ths));
 
     (
@@ -1624,6 +1646,7 @@ mod chip_health_tests {
             ramping: true,
             voltage_v: 8.2,
             hashrate_hs: None,
+            valid_work: None,
             below_target: 0,
             chips: vec![chip(0, 0, 0)],
         }
@@ -1699,6 +1722,7 @@ mod chip_health_tests {
                 ramping: false,
                 voltage_v: 8.0,
                 hashrate_hs: None,
+                valid_work: None,
                 below_target: 0,
                 // Chip 0 duplicated only during the sweep; chip 1 still does.
                 chips: vec![chip(0, 48, 0), chip(1, 9, 5)],
@@ -1727,6 +1751,7 @@ mod chip_health_tests {
             ramping: false,
             voltage_v: 8.0,
             hashrate_hs,
+            valid_work: None,
             below_target: 0,
             chips: vec![chip(0, 0, 0)],
         };
@@ -1750,6 +1775,48 @@ mod chip_health_tests {
     }
 
     #[test]
+    fn total_hashrate_is_the_sum_of_the_chains_or_the_scheduler_fallback() {
+        let chain =
+            |chain: u8, running: bool, hashrate_hs: Option<u64>, valid_work| ChainChipsTelemetry {
+                chain,
+                running,
+                hashrate_hs,
+                valid_work,
+                ..Default::default()
+            };
+        let mut telemetry = MinerTelemetry {
+            // The scheduler's share-based estimate.
+            hashrate: 9_700_000_000_000,
+            boards: vec![BoardTelemetry {
+                chip_telemetry: vec![
+                    chain(6, true, Some(3_400_000_000_000), Some(10)),
+                    chain(7, true, Some(2_700_000_000_000), Some(10)),
+                    chain(8, true, Some(3_300_000_000_000), Some(10)),
+                ],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let feeds = build_chain_feeds(&telemetry, &[]);
+        let chains_sum: f64 = feeds.iter().filter_map(|c| c.hashrate_ths).sum();
+        assert_eq!(current_hashrate_hs(&telemetry), 9_400_000_000_000);
+        assert!((chains_sum - 9.4).abs() < 1e-9, "the boards add up");
+
+        // A chain still measuring and a switched-off chain add nothing.
+        telemetry.boards[0].chip_telemetry[1].hashrate_hs = None;
+        telemetry.boards[0].chip_telemetry[2].running = false;
+        assert_eq!(current_hashrate_hs(&telemetry), 3_400_000_000_000);
+
+        // Boards that do not count their nonces keep the scheduler's value.
+        for c in &mut telemetry.boards[0].chip_telemetry {
+            c.valid_work = None;
+        }
+        assert_eq!(current_hashrate_hs(&telemetry), 9_700_000_000_000);
+        telemetry.boards.clear();
+        assert_eq!(current_hashrate_hs(&telemetry), 9_700_000_000_000);
+    }
+
+    #[test]
     fn a_board_ramping_its_clock_is_warming_up_not_below_expected() {
         let chain = |chain: u8, ramping: bool| ChainChipsTelemetry {
             chain,
@@ -1759,6 +1826,7 @@ mod chip_health_tests {
             voltage_v: 8.2,
             // Measured, but under the expected rate for 450 MHz.
             hashrate_hs: Some(1_000_000_000_000),
+            valid_work: None,
             below_target: 0,
             chips: vec![chip(0, 0, 0)],
         };

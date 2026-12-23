@@ -1139,6 +1139,11 @@ The page at `/` refreshes every 5 s and shows:
   miner state with its reason and autotuner progress, the time of the
   last update, and a **Reboot Miner** button (asks for confirmation).
 - **Summary cards:** total hashrate with 5 min / 1 h / 1 day averages;
+  the total is the sum of the chains' own rates below, and the averages
+  and every efficiency figure use the same verified nonces, each counted
+  at the chip ticket difficulty in force when it was found (pool shares
+  are too few to measure an S9 closely: about one per second per board,
+  so a 15-minute average can be off by about 2 %);
   estimated power, energy used since boot and its estimated cost, with
   a **Power price, $ per kWh** field at the bottom right of the card;
   estimated efficiency with
@@ -1319,8 +1324,10 @@ and `Est.` in the UI.
 The best efficiency is a since-boot value: it starts empty every time
 the program starts, the same clock as "Since boot" under Est. Power.
 It is only recorded once tuning has finished (autotuner locked or
-disabled) and the miner has then hashed steadily for 15 minutes, so a
-short lucky window during tuning cannot set it. Only the all-time best
+disabled) and the miner has then hashed steadily for an hour, and it is
+the average over that hour, so a short lucky window cannot set it. The
+hour starts again after the autotuner locks and after any gap in the
+power samples. Only the all-time best
 share difficulty and the number of blocks found survive a restart. They
 are kept in `mujina-records.json` next to `MUJINA_CONFIG_PATH`
 (normally `/boot/mujina-records.json`). A records file from an older

@@ -147,6 +147,13 @@ pub struct ChainChipsTelemetry {
     /// estimate is never shown.
     #[serde(default)]
     pub hashrate_hs: Option<u64>,
+    /// Running total of this chain's verified work in difficulty-1 units
+    /// (2^32 hashes each) since its hash thread started. Each valid nonce
+    /// adds the chip ticket difficulty in force when it was found;
+    /// duplicates and hardware errors add nothing. None for boards that do
+    /// not count their nonces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub valid_work: Option<u64>,
     /// Nonces below the chip ticket target on all of this chain's chips
     /// since its hash thread started (the sum of the chips' `below_target`).
     /// They never count toward the hashrate.

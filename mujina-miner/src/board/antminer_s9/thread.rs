@@ -235,6 +235,10 @@ pub struct ChainTelemetry {
     /// before that and while idle.
     pub measured_hashrate: Option<HashRate>,
     pub valid_nonces: u64,
+    /// Running total of verified work (difficulty-1 units) since the hash
+    /// thread started: each valid nonce adds the ticket difficulty in force
+    /// when it was checked. Duplicates and hardware errors add nothing.
+    pub valid_work: u64,
     pub hw_errors: u64,
     pub shares: u64,
     /// Set when the chain was shut down by a fault.
@@ -260,6 +264,7 @@ impl Default for ChainTelemetry {
             hashrate: HashRate::default(),
             measured_hashrate: None,
             valid_nonces: 0,
+            valid_work: 0,
             hw_errors: 0,
             shares: 0,
             fault: None,
@@ -1233,6 +1238,7 @@ impl<H: ChainHardware> HashLoop<H> {
             tel.hashrate = hashrate;
             tel.measured_hashrate = measured;
             tel.valid_nonces = self.counters.valid;
+            tel.valid_work = self.counters.valid_work;
             tel.hw_errors = self.counters.hw_errors;
             tel.shares = self.counters.shares;
             tel.chips = self.counters.chips;
@@ -1261,6 +1267,7 @@ impl<H: ChainHardware> HashLoop<H> {
             tel.hashrate = hashrate;
             tel.measured_hashrate = measured;
             tel.valid_nonces = c.valid;
+            tel.valid_work = c.valid_work;
             tel.hw_errors = c.hw_errors;
             tel.shares = c.shares;
             tel.chips = c.chips;

@@ -198,7 +198,9 @@ scripts, and as Prometheus metrics (`/metrics`). Pool settings saved
 in the web UI are validated before they are written, so a saved value
 cannot add extra lines to the settings file. Each chain's hashrate on
 the dashboard and in the feed is measured from that chain's own
-verified nonces over the last minute.
+verified nonces over the last minute; the total is their sum, and the
+rolling averages, the efficiency figures and the best efficiency since
+boot (a one-hour average) use the same verified nonces.
 
 - UI: [`mujina-miner/src/api/ui/`](../mujina-miner/src/api/ui/) and
   [`ui.rs`](../mujina-miner/src/api/ui.rs)
@@ -385,6 +387,7 @@ method.
   `mod.rs` (about 2,700 lines) do too much in one place. Next: split
   the autotuner into its stages and the profile file format, and move
   the S9 monitor loop and configuration parsing into their own modules.
+  Split `autotuner.rs` into smaller modules, each with its own tests.
 - **Test gaps.** The hardware paths are only checked on real hardware;
   there is no hardware-in-the-loop test and no recorded capture replay
   of a full bring-up.

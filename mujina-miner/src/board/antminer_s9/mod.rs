@@ -2453,6 +2453,7 @@ impl S9Board {
                 ramping: c.ramp_mhz.is_some(),
                 voltage_v,
                 hashrate_hs: c.measured_hashrate.filter(|_| c.running).map(u64::from),
+                valid_work: Some(c.valid_work),
                 below_target: c.chips[..chip_count].iter().map(|s| s.below_target).sum(),
                 chips,
             });

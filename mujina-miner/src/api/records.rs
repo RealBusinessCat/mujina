@@ -90,13 +90,13 @@ impl Records {
     /// Consider a sustained efficiency reading for the since-boot best.
     /// Returns true if a new best was set. Nothing is written to disk.
     ///
-    /// `sustained_15m_j_per_th` is the power-weighted 15-minute efficiency,
+    /// `sustained_1h_j_per_th` is the power-weighted one-hour efficiency,
     /// and is `None` until powered samples have arrived continuously for at
-    /// least 15 minutes (see `hashrate_history::sustained_efficiency_15m`).
+    /// least an hour (see `hashrate_history::sustained_efficiency_1h`).
     /// Short warmup periods or share-variance spikes therefore cannot set a
     /// bogus best.
-    pub fn observe_efficiency(&mut self, sustained_15m_j_per_th: Option<f64>) -> bool {
-        let Some(candidate) = sustained_15m_j_per_th.filter(|e| e.is_finite() && *e > 0.0) else {
+    pub fn observe_efficiency(&mut self, sustained_1h_j_per_th: Option<f64>) -> bool {
+        let Some(candidate) = sustained_1h_j_per_th.filter(|e| e.is_finite() && *e > 0.0) else {
             return false;
         };
         let candidate = (candidate * 10.0).round() / 10.0;
@@ -271,9 +271,9 @@ pub fn configure_from_config(config_path: &Path) {
 }
 
 /// Feed an efficiency sample into the process-wide records.
-pub fn observe_efficiency_global(sustained_15m_j_per_th: Option<f64>) {
+pub fn observe_efficiency_global(sustained_1h_j_per_th: Option<f64>) {
     with_records(|r| {
-        r.observe_efficiency(sustained_15m_j_per_th);
+        r.observe_efficiency(sustained_1h_j_per_th);
     });
 }
 
@@ -282,22 +282,20 @@ pub fn record_share_global(difficulty: f64, is_block: bool) {
     with_records(|r| r.record_share(difficulty, is_block));
 }
 
-/// Consider the sustained 15-minute efficiency at `now` for the
+/// Consider the sustained one-hour efficiency at `now` for the
 /// since-boot best.
 ///
 /// `autotuner_stages` are the stage strings reported by the boards. If any
 /// autotuner is still tuning, the efficiency window restarts, so the best
 /// efficiency is only recorded after tuning has finished (locked or
-/// disabled) and 15 minutes of steady-state hashing have followed.
+/// disabled) and an hour of steady-state hashing has followed.
 pub fn observe_sustained_efficiency<'a>(
     now: std::time::Instant,
     autotuner_stages: impl IntoIterator<Item = &'a str>,
 ) {
     let tuning = super::hashrate_history::any_autotuner_tuning(autotuner_stages);
     super::hashrate_history::note_global_autotuner(now, tuning);
-    observe_efficiency_global(super::hashrate_history::global_sustained_efficiency_15m(
-        now,
-    ));
+    observe_efficiency_global(super::hashrate_history::global_sustained_efficiency_1h(now));
 }
 
 /// Autotuner stage strings reported by the boards in `telemetry`.
@@ -342,7 +340,7 @@ mod tests {
     #[test]
     fn efficiency_record_needs_a_sustained_reading_and_only_updates_lower() {
         let mut r = Records::default();
-        // No sustained 15-minute window yet.
+        // No sustained one-hour window yet.
         assert!(!r.observe_efficiency(None));
         assert!(!r.observe_efficiency(Some(f64::NAN)));
         assert!(!r.observe_efficiency(Some(0.0)));
