@@ -904,8 +904,10 @@ mod tests {
         assert_eq!((at, limit), (t0 + MAX_WORK_GAP, MAX_WORK_GAP));
         assert!(why.contains("accepted share"));
 
-        // Fresh work keeps the connection until the idle limit is nearer.
-        let (at, _, limit) = liveness_deadline(t0, Some(later));
+        // Work newer than the idle limit minus the work gap (here 400 s
+        // after the last frame): the read-idle limit is nearer and applies.
+        let fresh = t0 + Duration::from_secs(400);
+        let (at, _, limit) = liveness_deadline(t0, Some(fresh));
         assert_eq!(limit, READ_IDLE_TIMEOUT);
         assert_eq!(at, t0 + READ_IDLE_TIMEOUT);
         assert!(MAX_WORK_GAP < READ_IDLE_TIMEOUT);
