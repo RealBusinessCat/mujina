@@ -150,7 +150,8 @@ pub struct PoolSummary {
     pub url: Option<String>,
     pub worker: Option<String>,
     pub connected: bool,
-    /// Share difficulty last set by the primary pool.
+    /// Share difficulty of the job being mined, from whichever pool is
+    /// active (the failover forwards only the active pool's jobs).
     pub difficulty: Option<f64>,
     pub shares: SharesSummary,
     /// Which configured pool is mining now: "primary" or "fallback".
@@ -301,6 +302,9 @@ pub fn build_live_feed(
     power.efficiency_24h_j_per_th = windows.h24_j_per_th.map(round1);
     let chains = build_chain_feeds(telemetry, &chain_watts);
 
+    // The scheduler sees one source. With a fallback pool configured it is
+    // the failover switch, whose jobs (and so the difficulty below) always
+    // come from the active pool.
     let primary_source = telemetry.sources.first();
     let failover = crate::job_source::failover::status();
     let fallback_active = failover
