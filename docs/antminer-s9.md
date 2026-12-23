@@ -2,8 +2,12 @@
 
 Mujina can drive all three hashboards (189 BM1387 chips) of an Antminer
 S9 from the S9's own control board (Xilinx Zynq-7010, 32-bit ARMv7). On
-the tested S9i it has completed a 24-hour soak at fixed settings with 0
-hardware errors and 0 rejected shares; see
+one test S9i at 450 / 375 / 450 MHz and 8.20 V, a 23 h 58 m soak
+averaged 9.149 TH/s and 694.1 W at the wall (75.9 J/TH), with 0
+duplicates, 0 hardware errors, 0 pool rejects and no restarts. That
+soak ran a fixed-settings build from microSD with a Stratum V1 pool;
+the autotuner, Stratum V2, the fallback pool, the web UI and NAND boot
+were not part of it. See
 [antminer-s9-results.md](antminer-s9-results.md) for the measurements
 and [antminer-s9-overview.md](antminer-s9-overview.md) for a plain
 overview of what the port does and what is still missing.
@@ -15,6 +19,44 @@ pool's jobs. Every nonce is checked in software before it is reported as
 a share. Without a pool URL and worker the daemon stays idle in the
 "Awaiting pool setup" state with the hashboards off, and serves the web
 UI so a pool can be entered there.
+
+> **Read this first.** This S9 port is experimental and unofficial (see
+> the fork notice in the [README](../README.md)). You use it at your own
+> risk.
+>
+> - **No warranty.** Mujina is free software under GPL-3.0-or-later and
+>   comes with NO WARRANTY, to the extent permitted by law (sections 15
+>   and 16 of [LICENSE](../LICENSE)). The authors are not liable for
+>   damage to your miner or property, or for lost mining income.
+> - **It can damage hardware.** Wrong voltage, frequency, fan or
+>   temperature settings can permanently damage hashboards, the power
+>   supply or the control board. The protections under
+>   [Safety behavior](#safety-behavior) are software and can fail.
+>   Raising frequency or voltage above the defaults is overclocking; do
+>   it at your own risk.
+> - **Electrical and fire hazard.** An S9 draws hundreds of watts and
+>   can exceed a kilowatt. Use a correctly rated circuit, outlet and
+>   power supply, keep cables in good condition and the miner away from
+>   anything flammable, and do not leave it unattended until you trust
+>   your setup. Disconnect power before touching hashboards, cables or
+>   the PSU.
+> - **Warranty.** Installing third-party firmware may void any
+>   manufacturer or seller warranty.
+> - **NAND writes can make the control board unbootable.** Read the
+>   warning under
+>   [Permanent NAND installation](#permanent-nand-installation) first.
+> - **No login on the web UI or API.** Anyone who can reach the port can
+>   change your pool or reboot the miner; see
+>   [Web UI and live data feeds](#web-ui-and-live-data-feeds).
+> - **Secure SSH access.** The steps below log in as `root` over SSH.
+>   Before you expose the miner on a network, set a root password
+>   (`passwd`) or install your SSH public key, if the image does not
+>   already do so.
+> - **Not affiliated.** Antminer and Bitmain are names of Bitmain
+>   Technologies; Braiins and Braiins OS are names of Braiins Systems.
+>   They are used only to identify compatible hardware and software.
+>   This port is not affiliated with or endorsed by Bitmain, Braiins or
+>   the 256 Foundation.
 
 ## Contents
 
@@ -156,10 +198,11 @@ logread -f | grep mujina
 To start at boot: `/etc/init.d/mujina-minerd enable`.
 
 The web UI saves pool settings to `MUJINA_CONFIG_PATH`, which defaults
-to `/boot/mujina.env` (the BOOT partition of the Mujina SD image). With
-this init script, set `MUJINA_CONFIG_PATH=/etc/mujina-minerd.env` in
-the environment file so that pool changes made in the web UI are the
-ones the service reads on its next start.
+to `/boot/mujina.env` (the BOOT partition of the Mujina SD image). This
+init script reads `/etc/mujina-minerd.env`, so the example environment
+file sets `MUJINA_CONFIG_PATH=/etc/mujina-minerd.env`. Keep that line:
+without it, pool changes made in the web UI go to `/boot/mujina.env`,
+which this init script never reads.
 
 `stop` and `restart` send SIGTERM and wait up to 20 s, so the daemon
 turns the hashboards off and leaves the fans at full speed before it
@@ -178,7 +221,7 @@ To go back to Braiins OS mining:
 
 ## SD card MAC address
 
-A generic Mujina SD image for the S9 contains no MAC address. On the
+An unofficial Mujina S9 port SD image contains no MAC address. On the
 first boot from a card, the miner generates a random locally
 administered unicast address (`02:xx:xx:xx:xx:xx`) and saves it as
 `mac-address.txt` on the card's BOOT partition (the FAT partition that
@@ -258,6 +301,18 @@ permanently onto the Antminer S9's onboard 256 MiB NAND flash with
 [`contrib/antminer-s9/install-nand.sh`](../contrib/antminer-s9/install-nand.sh)
 so the miner boots Mujina without a microSD card inserted.
 
+> **Warning: this step can leave the control board unable to boot from
+> NAND.** `install-nand.sh` erases and rewrites the onboard NAND. So far
+> it has been run once on one live S9i, with a separately taken backup
+> and `--skip-backup`; the partitions verified and the unit booted from
+> NAND. Its built-in backup, rollback and restore have only been tested
+> with mocks. It backs up only the partitions it is about to write, not
+> the whole NAND chip (for example, not the `u-boot-env` partition).
+> A power cut, a bad payload or a bug during the write can leave NAND
+> unbootable. Booting from microSD (JP4 in the SD position) does not
+> depend on NAND and is the recovery path. Continue only if you accept
+> the risk of losing the stock firmware.
+
 ### Prerequisites
 
 - **Boot from microSD** with jumper **JP4** (next to the microSD slot)
@@ -307,6 +362,18 @@ so the miner boots Mujina without a microSD card inserted.
    `nandwrite -p`, it reads the partition back with `nanddump` and
    verifies the SHA-256 hash.
 
+   After the install, and before you remove or re-flash the card, copy
+   the backup directory off the SD card to your computer and check it
+   there, for example:
+
+   ```sh
+   scp -r root@<miner>:/boot/nand-backup-<timestamp> ./nand-backup
+   cd nand-backup && sha256sum -c SHA256SUMS
+   ```
+
+   The backup stays on the SD card unless you chose another
+   `--backup-dir`, and removing or re-flashing the card loses it.
+
 3. Switch back to NAND boot:
 
    1. Power off cleanly (`poweroff`, wait for the LEDs to stop, then
@@ -317,7 +384,10 @@ so the miner boots Mujina without a microSD card inserted.
 ### Backup and recovery
 
 Keep your `nand-backup-*` directory (and its `SHA256SUMS`) on your
-computer. To restore the original NAND firmware at any time:
+computer. The steps below write the backed-up partitions back. They
+have not yet been tested on hardware, and they do not restore any NAND
+area the installer did not back up. To restore the original NAND
+firmware:
 
 1. Move jumper **JP4** to the SD position, insert the NAND-capable
    microSD card, and boot the miner.
@@ -325,13 +395,20 @@ computer. To restore the original NAND firmware at any time:
    `/tmp/nand-orig`) and create a partition map file listing each
    `<mtd-name>:<dump-file>` pair from `proc-mtd.txt`, e.g.:
 
+   On the tested S9i the partitions are `mtd0` boot, `mtd1` uboot,
+   `mtd2` u-boot-env, `mtd3` fpga, `mtd4` kernel and `mtd5` rootfs, and
+   the installer names each backup file `<device>-<partition>.bin`:
+
    ```text
    boot:mtd0-boot.bin
    uboot:mtd1-uboot.bin
-   fpga:mtd2-fpga.bin
-   kernel:mtd3-kernel.bin
-   rootfs:mtd4-rootfs.bin
+   fpga:mtd3-fpga.bin
+   kernel:mtd4-kernel.bin
+   rootfs:mtd5-rootfs.bin
    ```
+
+   Check the names against your backup's `proc-mtd.txt` and file list.
+   The default backup does not include `mtd2` (`u-boot-env`).
 
 3. Re-flash the original dumps using the backup's own `SHA256SUMS`:
 
@@ -344,8 +421,8 @@ computer. To restore the original NAND firmware at any time:
 
 ## Configuration reference
 
-Everything is set through environment variables. Unsafe or malformed
-values stop startup with an error instead of being clamped.
+Everything is set through environment variables. Out-of-range or
+malformed values stop startup with an error instead of being clamped.
 
 | Variable | Default | Allowed | Meaning |
 |----------|---------|---------|---------|
@@ -475,8 +552,8 @@ wall-meter calibration.
    reverts to it if rig J/TH is more than 1 % worse or hashrate drops by
    more than 3 %. The profile is then written atomically (temp file +
    `fsync` + `rename`) to `MUJINA_S9_TUNE_PROFILE` and the autotuner
-   transitions to `locked`, stopping all further hunting for multi-day
-   stability. A full tune takes about 45-90 minutes.
+   transitions to `locked`, and then stops changing settings. A
+   24-hour autotuned soak is still pending (see the results page).
 
 The chip matrix colors chips by duplicates counted since the tuner
 locked, so duplicates provoked by the sweep do not mark a healthy chip;
@@ -588,17 +665,35 @@ Check it with `file`: it should say `ELF 32-bit ... ARM ... statically linked`.
 | Hashboard reset      | sysfs GPIO 888 + N - 1 (low = reset)                 |
 | Hashboard present    | sysfs GPIO 897 + N - 1 (high = present)              |
 
-The S9 uses connectors J6, J7 and J8. Register maps and protocol details
-follow Braiins' GPL-3.0-or-later open-source S9 work (the
-`zynq-io-am1-s9` FPGA design and the `bosminer-am1-s9` driver).
+The S9 uses connectors J6, J7 and J8.
+
+### Credits
+
+Parts of the S9 driver are adapted from the Braiins Open-Source
+Initiative, Copyright (C) 2019 Braiins Systems s.r.o., licensed
+GPL-3.0-or-later: the `bosminer-am1-s9` driver (PLL divider search,
+register layouts, PIC protocol, sensor probing and unit-test vectors)
+and the `zynq-io-am1-s9` FPGA design and its `s9io` register map.
+Braiins' PIC code in turn credits Bitmain's GPL-3.0 `bmminer`. The
+U-Boot SD-boot environment starts from OpenWrt's
+`120-antminer-s9-restore-sdboot-capability.patch`. Braiins and OpenWrt
+do not endorse this port.
+
+The Mujina favicon is from mujina.org (256foundation/mujina-website).
+The header wordmark appears to be drawn from the Bridge OFFicer
+typeface by Iconian Fonts, which is free for noncommercial use. Both
+remain the property of their owners and are not covered by this
+repository's license.
 
 ## Tuning takeaways
 
 Empirical results from manual per-chain and per-chip sweeps on one
 live-tested S9i with three 63-chip boards, made before the autotuner
-existed. Treat the numbers as a starting point for your own unit, not as
-guaranteed settings. Wall power is measured at the wall, so it includes
-the PSU and fans. Efficiency (J/TH) is wall watts divided by hashrate.
+existed and before the work FIFO fix, so their hashrates are lower than
+later runs at the same settings. Treat the numbers as a starting point
+for your own unit, not as guaranteed settings. Wall power is measured at
+the wall, so it includes the PSU and fans. Efficiency (J/TH) is wall
+watts divided by hashrate.
 
 ### Measuring hashrate
 
@@ -620,14 +715,18 @@ the PSU and fans. Efficiency (J/TH) is wall watts divided by hashrate.
 | 350 MHz / 8.30 V uniform | ~577 | ~6.5 | ~86 | Quiet, cool overnight profile. |
 | 450 MHz / 8.30 V uniform | ~732 | ~8.3-8.4 | ~87-88 | Reference point. |
 | 450 MHz, `MUJINA_S9_CHAIN_FREQS=6:475,7:450,8:475` | ~757 | ~8.7 | ~87 | More hashrate, same efficiency, hotter. |
-| 450 MHz / 8.20 V uniform | ~683 | ~6.6 | ~100 | One chain browned out (`below_target` in the thousands). |
+| 450 MHz / 8.20 V uniform | ~683 | ~6.6 | ~103 | One chain browned out (`below_target` in the thousands). |
 | 450 MHz / 8.20 V, `MUJINA_S9_CHAIN_FREQS=7:375` | ~679 | ~7.6-8.0 | ~85-87 | Browned-out chain recovered; ~53 W below the reference. |
 
 - Lowering the voltage on the stronger chains by 0.05-0.10 V with
   `MUJINA_S9_CHAIN_VOLTAGES` cost more hashrate than it saved in watts.
-- No per-chain setting clearly beat uniform 450 MHz / 8.30 V on
-  efficiency. The useful trade-off was power: the 8.20 V profile with
-  the weak chain slowed down used about 53 W less at similar J/TH.
+- In these sweeps, no per-chain setting clearly beat uniform 450 MHz /
+  8.30 V on efficiency. The useful trade-off was power: the 8.20 V
+  profile with the weak chain slowed down used about 53 W less at
+  similar J/TH. After the work FIFO fix, 450 / 375 / 450 MHz at 8.20 V
+  measured 76.0 J/TH (see
+  [antminer-s9-results.md](antminer-s9-results.md)); the uniform
+  450 MHz / 8.30 V setting was not measured again after the fix.
 - Chains differ. On the tested unit one chain browned out as a whole at
   8.20 V / 450 MHz while the other two stayed healthy.
 
@@ -666,8 +765,11 @@ from the miner itself). Set `MUJINA_API_LISTEN=0.0.0.0:7785` (or
 `0.0.0.0:80` on a dedicated S9 SD or NAND image) to open it to your LAN.
 
 > **The web UI has no login.** Anyone who can reach the port can change
-> the pool, the fan mode, start a new autotune, or reboot the miner.
-> Only expose it on a network you trust.
+> the pool and worker (and so redirect your hashrate), change the fan
+> mode, start a new autotune, or reboot the miner. The checks under
+> Security Controls only stop other websites from doing this through
+> your browser. Expose the port only on a network you trust, for
+> example through an SSH tunnel, and never forward it to the internet.
 
 ### Dashboard
 
@@ -689,7 +791,9 @@ The page at `/` refreshes every 5 s and shows:
   `MUJINA_CONFIG_PATH` and offers **Reboot Now**, because pool changes
   apply on the next start. Saved passwords are never sent back to the
   browser; leaving a password field empty keeps the saved one.
-- **Hashboards:** per chain status, voltage, base frequency, hashrate,
+- **Hashboards:** per chain status, voltage, base frequency, hashrate
+  (the measured total split between the chains by clock speed, not a
+  per-chain measurement),
   estimated power, PCB and die temperature, valid nonces / duplicates /
   hardware errors, and the number of chips the autotuner trimmed or
   nudged.
@@ -782,7 +886,7 @@ in `mujina-records.json` next to `MUJINA_CONFIG_PATH` (normally
 | Message or symptom | Cause and fix |
 |--------------------|---------------|
 | The daemon starts but never mentions the S9. | `MUJINA_S9_ENABLE=1` is not set, or no pool is configured (the log shows `Awaiting pool setup`). Set `MUJINA_POOL_URL` and `MUJINA_POOL_USER`. |
-| Pool changes saved in the web UI have no effect. | They apply on the next start, so reboot. With the init script, also set `MUJINA_CONFIG_PATH=/etc/mujina-minerd.env` (see [Persistent install](#persistent-install)). |
+| Pool changes saved in the web UI have no effect. | They apply on the next start, so reboot. With the init script, check that `MUJINA_CONFIG_PATH=/etc/mujina-minerd.env` is set in `/etc/mujina-minerd.env` (see [Persistent install](#persistent-install)). |
 | `no hashboard came up` | No board detected, or bring-up failed on every board. Check the ribbon cables and the `Chain bring-up failed` lines above. |
 | `No hashboard on this connector.` | Normal for an empty connector. |
 | `only N fan(s) report RPM` | Fans not spinning or not connected. Fix the fans, or lower `MUJINA_S9_MIN_FANS` if fewer fans are fitted. |
