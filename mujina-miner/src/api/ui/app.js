@@ -666,10 +666,58 @@
     setFanButtons(fanSelectedMode || fc.mode);
   }
 
-  function setFanStatus(msg, ok) {
-    const node = el("fan-control-status");
+  // Green success confirmations fade out and clear after a few seconds so
+  // no stale message lingers. Errors stay visible until the next update.
+  const STATUS_HOLD_MS = 4500;
+  const STATUS_FADE_MS = 350;
+  // Pending fade/clear timers, one pair per status element.
+  const statusTimers = new Map();
+
+  // Cancel any pending fade or clear for this element, and undo a fade
+  // that is already in progress.
+  function cancelStatusClear(node) {
+    const timers = statusTimers.get(node);
+    if (timers) {
+      window.clearTimeout(timers.fade);
+      window.clearTimeout(timers.clear);
+      statusTimers.delete(node);
+    }
+    node.classList.remove("status-fading");
+  }
+
+  // Schedule a success message to fade out, then clear its text and class.
+  function scheduleStatusClear(node, baseClass) {
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const clear = () => {
+      node.textContent = "";
+      node.className = baseClass;
+      statusTimers.delete(node);
+    };
+    const timers = { fade: null, clear: null };
+    timers.fade = window.setTimeout(() => {
+      if (reduceMotion) {
+        clear();
+        return;
+      }
+      node.classList.add("status-fading");
+      timers.clear = window.setTimeout(clear, STATUS_FADE_MS);
+    }, STATUS_HOLD_MS);
+    statusTimers.set(node, timers);
+  }
+
+  // Show a status message. baseClass keeps the element's layout classes
+  // (for example "action-status pool-action-status").
+  function setStatus(node, baseClass, msg, ok) {
+    cancelStatusClear(node);
     node.textContent = msg;
-    node.className = "action-status " + (ok ? "status-ok" : "status-err");
+    node.className = baseClass + (msg ? " " + (ok ? "status-ok" : "status-err") : "");
+    // Only finished success messages auto-clear. In-progress messages
+    // (ending in "...") stay until their result replaces them.
+    if (ok && msg && !msg.endsWith("...")) scheduleStatusClear(node, baseClass);
+  }
+
+  function setFanStatus(msg, ok) {
+    setStatus(el("fan-control-status"), "action-status", msg, ok);
   }
 
   el("fan-mode-auto").addEventListener("click", () => {
@@ -753,9 +801,7 @@
   });
 
   function setActionStatus(msg, ok) {
-    const node = el("action-status");
-    node.textContent = msg;
-    node.className = "action-status " + (ok ? "status-ok" : "status-err");
+    setStatus(el("action-status"), "action-status pool-action-status", msg, ok);
   }
 
   // Copy the saved pool settings into the edit form. Password inputs stay

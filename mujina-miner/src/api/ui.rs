@@ -300,4 +300,74 @@ mod tests {
         assert!(APP_JS.contains(r#"fetch("/api/v1/config"#));
         assert!(APP_JS.contains(r#""X-Mujina-Action": "1"#));
     }
+
+    /// Both status helpers go through setStatus, which holds a green
+    /// success message for 4.5 s, fades it (350 ms CSS transition), then
+    /// clears its text and status class.
+    #[test]
+    fn success_status_messages_fade_and_clear() {
+        assert!(
+            APP_JS.contains(r#"setStatus(el("fan-control-status"), "action-status", msg, ok);"#)
+        );
+        assert!(APP_JS.contains(
+            r#"setStatus(el("action-status"), "action-status pool-action-status", msg, ok);"#
+        ));
+        assert!(APP_JS.contains("const STATUS_HOLD_MS = 4500;"));
+        assert!(APP_JS.contains("const STATUS_FADE_MS = 350;"));
+        assert!(APP_JS.contains(
+            r#"if (ok && msg && !msg.endsWith("...")) scheduleStatusClear(node, baseClass);"#
+        ));
+        assert!(APP_JS.contains(r#"node.classList.add("status-fading");"#));
+        assert!(APP_JS.contains("timers.clear = window.setTimeout(clear, STATUS_FADE_MS);"));
+        assert!(APP_JS.contains("}, STATUS_HOLD_MS);"));
+        // Clearing resets the text and drops the ok/err/fading classes.
+        assert!(APP_JS.contains("node.textContent = \"\";\n      node.className = baseClass;"));
+        assert!(STYLE_CSS.contains(".action-status.status-fading {"));
+        assert!(STYLE_CSS.contains("transition: opacity 350ms ease;"));
+        assert!(STYLE_CSS.contains(
+            "@media (prefers-reduced-motion: reduce) {\n  .action-status {\n    transition: none;"
+        ));
+        assert!(APP_JS.contains("if (reduceMotion) {\n        clear();\n        return;\n      }"));
+    }
+
+    /// Every new message for an element cancels that element's pending
+    /// fade/clear first, so a newer message is never cleared early by an
+    /// older timer. Errors are never scheduled to clear.
+    #[test]
+    fn new_status_message_resets_timer_and_errors_stay() {
+        let set_status = APP_JS
+            .split("function setStatus(node, baseClass, msg, ok) {")
+            .nth(1)
+            .and_then(|rest| rest.split("\n  }").next())
+            .expect("setStatus body");
+        let cancel = set_status.find("cancelStatusClear(node);").expect("cancel");
+        let schedule = set_status
+            .find("scheduleStatusClear(node, baseClass)")
+            .expect("schedule");
+        assert!(cancel < schedule);
+        assert!(APP_JS.contains("window.clearTimeout(timers.fade);"));
+        assert!(APP_JS.contains("window.clearTimeout(timers.clear);"));
+        assert!(APP_JS.contains(r#"node.classList.remove("status-fading");"#));
+        // The schedule call is guarded by "ok", so error messages stay.
+        assert!(set_status.contains("if (ok &&"));
+        // Timers are tracked per element.
+        assert!(APP_JS.contains("statusTimers.set(node, timers);"));
+        assert!(APP_JS.contains("statusTimers.get(node)"));
+    }
+
+    /// The actionable "Pool settings saved. Reboot the miner..." prompt is
+    /// its own element with Reboot Now / Dismiss buttons; no timer hides it.
+    #[test]
+    fn pool_reboot_prompt_is_not_auto_hidden() {
+        assert!(INDEX_HTML.contains(
+            r#"<div id="pool-reboot-prompt" class="reboot-prompt" role="status" hidden>"#
+        ));
+        assert!(!APP_JS.contains(r#"setStatus(el("pool-reboot-prompt")"#));
+        assert!(!APP_JS.contains(r#"scheduleStatusClear(el("pool-reboot-prompt")"#));
+        // Only Edit (or its own Dismiss button) hides the prompt.
+        let hides = APP_JS
+            .matches(r#"el("pool-reboot-prompt").hidden = true;"#)
+            .count();
+        assert_eq!(hides, 2);
+    }
 }

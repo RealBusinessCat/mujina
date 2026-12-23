@@ -476,6 +476,12 @@ tbody tr:last-child td {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .action-status {
+    transition: none;
+  }
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
@@ -557,6 +563,13 @@ tbody tr:last-child td {
 
 .action-status {
   font-size: 13px;
+  opacity: 1;
+  transition: opacity 350ms ease;
+}
+
+/* Success confirmations fade out before their text is cleared. */
+.action-status.status-fading {
+  opacity: 0;
 }
 
 .status-ok { color: #56d364; }
