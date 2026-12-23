@@ -19,15 +19,22 @@
 //! hashrate: the measured ratio to nominal **minus one Poisson sigma**, so a
 //! lucky window never wins and a real shortfall always costs.
 //!
-//! 1. **Stage 1 (Chain search, baseline first):** Each chain measures its
-//!    starting point as the reference to beat, then *descends* in voltage in
+//! 1. **Stage 1 (Chain search, baseline first):** Every board is first
+//!    restarted and checked, so chips stopped at an earlier start take
+//!    part. Each chain then measures its starting point as the reference
+//!    to beat, then *descends* in voltage in
 //!    fine steps at constant frequency (one frequency fallback per voltage)
 //!    until it stops being clean or reaches the PIC floor, then *ascends* in
 //!    fine frequency steps on the two lowest clean voltages. A lane stops
 //!    only when the chain is no longer clean or the score regresses by more
-//!    than the measurement noise. Confirmation re-measures the baseline and
-//!    the best points, and the winner always gets at least
-//!    `confirm_windows` windows before it is adopted. A chain that still
+//!    than the measurement noise. The board is then restarted and checked
+//!    again, and confirmation gives the baseline and the best points
+//!    `confirm_windows` fresh windows each, highest voltage first, reaching
+//!    each from the baseline in checked steps. A stopped chip or a
+//!    below-target burst rejects a point; the board is restarted before
+//!    the next one (one board at a time, at most
+//!    [`TUNE_RESTARTS_PER_BOARD`] per tune) and the next voltage up is
+//!    tried instead. A chain that still
 //!    hashes significantly below nominal gets a short higher-voltage lane,
 //!    adopted only if it improves the rig J/TH. Points are rejected on
 //!    duplicate and hardware-error *rates*, and a starving point is
@@ -42,8 +49,8 @@
 //!    one verified step per pass (several steps at the voltage floor), and a
 //!    nudge that does not hold is rolled back for good. Passes are
 //!    hard-bounded. The final profile is measured again and compared with
-//!    the Stage 1 winner on the same score; if it is worse or loses
-//!    hashrate, the chain reverts to that point. The chosen profile is saved
+//!    the Stage 1 winner on the same score; if it is worse, loses
+//!    hashrate or has a chip that stopped, the chain reverts to that point. The chosen profile is saved
 //!    atomically and **locked** so the tuner stops hunting.
 
 use std::collections::BTreeMap;
@@ -964,6 +971,7 @@ impl Autotuner {
                 });
                 // The chain runs at its baseline until the walk changes it.
                 st.stage1.baseline_voltage_mv = base_v;
+                st.stage1.restart_mv = base_v;
                 st.stage1.baseline_freq_mhz = base_f;
                 st.voltage_mv = base_v;
                 st.base_freq_mhz = base_f;
@@ -992,10 +1000,11 @@ impl Autotuner {
         for &(chain, chip_count, voltage_mv, freq_mhz) in active_chains {
             let base_v = voltage_mv.clamp(config.min_voltage_mv, config.max_voltage_mv);
             let base_f = freq_mhz.clamp(config.min_freq_mhz, config.max_freq_mhz);
-            chains.insert(
-                chain,
-                ChainState::new_stage1(chip_count, base_v, base_f, chain_total),
-            );
+            let mut st = ChainState::new_stage1(chip_count, base_v, base_f, chain_total);
+            // Restart every board before the sweep (see [`TuneRestartKind`]).
+            st.stage1.restart_mv = voltage_mv;
+            st.stage1.restart = Some(TuneRestart::Queued(TuneRestartKind::BeforeSweep));
+            chains.insert(chain, st);
         }
         let stage = if chains.is_empty() {
             AutotunerStage::Disabled
@@ -1222,10 +1231,26 @@ impl Autotuner {
         let mut actions = Vec::new();
         match self.stage {
             AutotunerStage::Stage1ChainSweep => {
+                // Only one board restarts at a time after the sweep began,
+                // so the others keep measuring next to a full rig.
+                let mut restart_free = !self.chains.values().any(|st| {
+                    matches!(
+                        st.stage1.restart,
+                        Some(TuneRestart::Waiting(..) | TuneRestart::Checking(..))
+                    )
+                });
                 for snap in snapshots {
                     let ctx = self.rig_context(snap.chain);
                     if let Some(st) = self.chains.get_mut(&snap.chain) {
-                        step_stage1(&self.config, &ctx, snap, st, elapsed, &mut actions);
+                        step_stage1(
+                            &self.config,
+                            &ctx,
+                            snap,
+                            st,
+                            elapsed,
+                            &mut restart_free,
+                            &mut actions,
+                        );
                     }
                 }
                 self.lock_unreported_chains(elapsed, snapshots, "stage1", &mut actions);
@@ -1525,6 +1550,62 @@ struct Stage1State {
     /// Chosen Stage 1 point after the baseline guard.
     winner: Option<(u32, u32)>,
     done: bool,
+    /// A board restart the tuner asked for, until its check window passed.
+    restart: Option<TuneRestart>,
+    /// Restarts used in this tune, not counting the one before the sweep
+    /// (at most [`TUNE_RESTARTS_PER_BOARD`]).
+    restarts: u32,
+    /// Voltage a restarted board comes back at: its configured voltage,
+    /// which may be under the tuner's floor.
+    restart_mv: u32,
+    /// Chips nearly silent at the baseline after the last restart. They
+    /// cannot get worse, so they never reject a point.
+    silent_at_baseline: [bool; EXPECTED_CHIPS_ON_CHAIN],
+    /// The point being confirmed, and the checked steps left on the way to
+    /// it (the last step is the point itself).
+    confirm_target: Option<(u32, u32)>,
+    route: Vec<(u32, u32)>,
+    /// Moving to the chosen point after the confirmations: checked steps,
+    /// no fresh windows.
+    final_move: bool,
+    /// Points that passed all their fresh confirmation windows.
+    confirmed: Vec<(u32, u32)>,
+}
+
+/// Restarts the tuner may use on one board in one tune: the one before the
+/// confirmations and one after each of up to two rejected points. A point is only tried
+/// while a restart is left to recover the board if the point fails, so a
+/// board never stays at a point that stopped its chips. The restart before
+/// the sweep is not counted.
+const TUNE_RESTARTS_PER_BOARD: u32 = 3;
+
+/// While confirming, a chip giving under this share of its expected nonces
+/// over a whole window counts as stopped and rejects the point. A marginal
+/// chip at about half its expected nonces must not reject a point, and over
+/// a 90 s tuning window a healthy chip almost never falls this low.
+const TUNE_SILENT_CHIP_SHARE: f64 = 0.25;
+
+/// Why the tuner restarts a board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TuneRestartKind {
+    /// Before the clock sweep, so chips that stopped at an earlier start
+    /// take part in it. Every board at once.
+    BeforeSweep,
+    /// After the sweep, before the confirmation windows.
+    BeforeConfirm,
+    /// After a confirmation point was rejected.
+    AfterReject,
+}
+
+/// A tuner board restart, one board at a time (except before the sweep).
+#[derive(Debug, Clone)]
+enum TuneRestart {
+    /// Waiting for the board to hash (and for no other board restarting).
+    Queued(TuneRestartKind),
+    /// Switched off; waiting for it to hash again.
+    Waiting(TuneRestartKind, RestartWait),
+    /// Back: one check window at the baseline.
+    Checking(TuneRestartKind, WindowPhase),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1650,6 +1731,14 @@ impl ChainState {
                 reference_ratio: 1.0,
                 winner: None,
                 done: false,
+                restart: None,
+                restarts: 0,
+                restart_mv: base_v,
+                silent_at_baseline: [false; EXPECTED_CHIPS_ON_CHAIN],
+                confirm_target: None,
+                route: Vec::new(),
+                final_move: false,
+                confirmed: Vec::new(),
             },
             stage2: None,
             inactive_for: Duration::ZERO,
@@ -1736,6 +1825,7 @@ fn find_result(results: &[PointStats], point: (u32, u32)) -> Option<&PointStats>
     results.iter().find(|r| (r.voltage_mv, r.freq_mhz) == point)
 }
 
+#[derive(Debug, Clone, Copy)]
 struct WindowSample {
     ths: f64,
     nonces: u64,
@@ -1820,13 +1910,7 @@ fn request_tuning_difficulty(
 }
 
 /// Begin the frequency ascent on the two lowest clean voltages found.
-fn begin_ascent(
-    config: &AutotunerConfig,
-    ctx: &RigContext,
-    chain: u8,
-    st: &mut ChainState,
-    actions: &mut Vec<TuneAction>,
-) {
+fn begin_ascent(config: &AutotunerConfig, ctx: &RigContext, chain: u8, st: &mut ChainState) {
     let mut volts: Vec<u32> = st
         .stage1
         .results
@@ -1840,7 +1924,7 @@ fn begin_ascent(
     st.stage1.kind = Stage1PhaseKind::Ascent;
     st.stage1.lanes = volts;
     if !start_next_lane(config, ctx, st) {
-        begin_confirm(config, ctx, chain, st, actions);
+        begin_confirm(config, ctx, chain, st);
     }
 }
 
@@ -1889,14 +1973,12 @@ fn best_clean(config: &AutotunerConfig, ctx: &RigContext, st: &ChainState) -> Op
     best
 }
 
-/// Queue the baseline and the two best other clean points for re-measuring.
-fn begin_confirm(
-    config: &AutotunerConfig,
-    ctx: &RigContext,
-    chain: u8,
-    st: &mut ChainState,
-    actions: &mut Vec<TuneAction>,
-) {
+/// After the sweep: queue the baseline and the two best other clean points
+/// for fresh windows, highest voltage first, and restart the board before
+/// the first one. The sweep's windows are forgotten (only its rejected
+/// points are kept, so they are not tried again): a point is adopted only
+/// on windows measured after the restart.
+fn begin_confirm(config: &AutotunerConfig, ctx: &RigContext, chain: u8, st: &mut ChainState) {
     let baseline = (st.stage1.baseline_voltage_mv, st.stage1.baseline_freq_mhz);
     let mut ranked: Vec<PointStats> = st
         .stage1
@@ -1910,42 +1992,66 @@ fn begin_confirm(
         let sb = point_score(config, ctx, st.chip_count, b);
         sb.partial_cmp(&sa).unwrap_or(std::cmp::Ordering::Equal)
     });
-    let mut queue = Vec::new();
-    if find_result(&st.stage1.results, baseline).is_some_and(PointStats::usable) {
-        queue.push(baseline);
-    }
-    queue.extend(ranked.iter().take(2).map(|r| (r.voltage_mv, r.freq_mhz)));
+    let mut candidates: Vec<(u32, u32)> = ranked
+        .iter()
+        .take(2)
+        .map(|r| (r.voltage_mv, r.freq_mhz))
+        .collect();
+    // Highest voltage first: the lowest point is the likeliest to stop
+    // chips, and each point is reached from the baseline anyway.
+    candidates.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    let mut queue = vec![baseline];
+    queue.extend(candidates);
+    st.stage1
+        .results
+        .retain(|r| r.rejected && !queue.contains(&(r.voltage_mv, r.freq_mhz)));
+    info!(
+        chain,
+        points = ?queue,
+        "Stage 1 sweep done; restarting J{chain} before confirming its best points."
+    );
     st.stage1.kind = Stage1PhaseKind::Confirm;
-    if queue.is_empty() {
-        next_confirmation(config, ctx, chain, st, actions);
-        return;
-    }
-    let first = queue.remove(0);
     st.stage1.confirm_queue = queue;
-    schedule_stage1(st, first);
+    st.stage1.restart = Some(TuneRestart::Queued(TuneRestartKind::BeforeConfirm));
 }
 
-/// After the confirmation queue: re-measure the best point until it has
-/// `confirm_windows` windows, give a lagging chain one higher-voltage lane,
-/// then pick. Each pass adds a window to a point that has too few, so this
-/// always ends.
-fn next_confirmation(
+/// Starts confirming the next queued point. A point other than the baseline
+/// is only tried while a restart is left (see [`TUNE_RESTARTS_PER_BOARD`]).
+/// After the queue, a lagging chain gets its higher-voltage lane once; then
+/// the board moves to the chosen point in checked steps and Stage 1 ends.
+fn next_confirm_target(
     config: &AutotunerConfig,
     ctx: &RigContext,
     chain: u8,
     st: &mut ChainState,
     actions: &mut Vec<TuneAction>,
 ) {
-    let Some(best) = best_clean(config, ctx, st) else {
-        finish_stage1(config, ctx, chain, st, actions);
-        return;
-    };
-    if best.windows < config.confirm_windows {
-        schedule_stage1(st, (best.voltage_mv, best.freq_mhz));
-        return;
-    }
-    if !st.stage1.boost_tried && best.lagging() {
+    let baseline = (st.stage1.baseline_voltage_mv, st.stage1.baseline_freq_mhz);
+    st.stage1.confirm_target = None;
+    st.stage1.final_move = false;
+    loop {
+        if let Some(&next) = st.stage1.confirm_queue.first() {
+            if next != baseline && st.stage1.restarts >= TUNE_RESTARTS_PER_BOARD {
+                info!(
+                    chain,
+                    skipped = ?st.stage1.confirm_queue,
+                    "No tuner restart left for J{chain}; not confirming its remaining points."
+                );
+                st.stage1.confirm_queue.clear();
+                st.stage1.boost_tried = true;
+                continue;
+            }
+            st.stage1.confirm_queue.remove(0);
+            start_route(config, st, next, false);
+            return;
+        }
+        if st.stage1.boost_tried {
+            break;
+        }
         st.stage1.boost_tried = true;
+        let Some(best) = best_clean(config, ctx, st).filter(PointStats::lagging) else {
+            break;
+        };
         let boosts: Vec<(u32, u32)> = (config.boost_min_voltage_mv..=config.boost_max_voltage_mv)
             .step_by(BOOST_STEP_MV as usize)
             .filter(|&v| {
@@ -1956,7 +2062,9 @@ fn next_confirmation(
             })
             .map(|v| (v, best.freq_mhz))
             .collect();
-        if let Some((&first, rest)) = boosts.split_first() {
+        // Highest voltage first, as in the main queue.
+        let boosts: Vec<(u32, u32)> = boosts.into_iter().rev().collect();
+        if !boosts.is_empty() {
             info!(
                 chain,
                 ratio = %format!("{:.3}", best.ratio()),
@@ -1964,12 +2072,327 @@ fn next_confirmation(
                 freq_mhz = best.freq_mhz,
                 "Chain lags nominal hashrate; trying higher voltages for rig J/TH."
             );
-            st.stage1.confirm_queue = rest.to_vec();
-            schedule_stage1(st, first);
-            return;
+        }
+        st.stage1.confirm_queue = boosts;
+    }
+    let point = choose_stage1(config, ctx, st).map_or(baseline, |p| (p.voltage_mv, p.freq_mhz));
+    let there = (st.voltage_mv, st.base_freq_mhz) == point
+        && st.chip_freqs[..st.chip_count.min(EXPECTED_CHIPS_ON_CHAIN)]
+            .iter()
+            .all(|&f| f == point.1);
+    if there {
+        finish_stage1(config, ctx, chain, st, actions);
+    } else {
+        start_route(config, st, point, true);
+    }
+}
+
+/// Schedules the checked steps from the board's current settings to
+/// `target`: back to the baseline first if it is elsewhere, then the clock
+/// at the baseline voltage, then the voltage down one step at a time (for a
+/// higher-voltage point, the voltage up first, then the clock).
+fn start_route(
+    config: &AutotunerConfig,
+    st: &mut ChainState,
+    target: (u32, u32),
+    final_move: bool,
+) {
+    let (bv, bf) = (st.stage1.baseline_voltage_mv, st.stage1.baseline_freq_mhz);
+    let (tv, tf) = target;
+    let count = st.chip_count.min(EXPECTED_CHIPS_ON_CHAIN);
+    let mut route = Vec::new();
+    if (st.voltage_mv, st.base_freq_mhz) != (bv, bf)
+        || st.chip_freqs[..count].iter().any(|&f| f != bf)
+    {
+        route.push((bv, bf));
+    }
+    if tv > bv {
+        route.push((tv, bf));
+    } else {
+        route.push((bv, tf));
+        let mut v = bv;
+        while v > tv {
+            v = v.saturating_sub(config.voltage_step_mv).max(tv);
+            route.push((v, tf));
         }
     }
-    finish_stage1(config, ctx, chain, st, actions);
+    route.push(target);
+    route.dedup();
+    // No window for a step the board is already at (the point itself is
+    // always measured).
+    let at = (st.voltage_mv, st.base_freq_mhz);
+    let uniform = st.chip_freqs[..count].iter().all(|&f| f == at.1);
+    while route.len() > 1 && uniform && route[0] == at {
+        route.remove(0);
+    }
+    st.stage1.confirm_target = Some(target);
+    st.stage1.final_move = final_move;
+    let first = route.remove(0);
+    st.stage1.route = route;
+    schedule_stage1(st, first);
+}
+
+/// A confirmation window (or a step on the way) finished; `why` says why
+/// it failed. A failed point is rejected and the board restarted before
+/// the next one (with no restart left, it goes back to its baseline).
+fn confirm_window_done(
+    config: &AutotunerConfig,
+    ctx: &RigContext,
+    chain: u8,
+    st: &mut ChainState,
+    sample: WindowSample,
+    why: Option<String>,
+    actions: &mut Vec<TuneAction>,
+) {
+    let Some(target) = st.stage1.confirm_target else {
+        next_confirm_target(config, ctx, chain, st, actions);
+        return;
+    };
+    let nominal = nominal_chain_ths(st.chip_count, target.1);
+    if let Some(why) = why {
+        let at = st.stage1.current;
+        warn!(
+            chain,
+            voltage_mv = target.0,
+            freq_mhz = target.1,
+            at_voltage_mv = at.0,
+            at_freq_mhz = at.1,
+            reason = %why,
+            "Stage 1 confirmation point rejected."
+        );
+        record_window(&mut st.stage1.results, target, nominal, None);
+        st.stage1.confirmed.retain(|&p| p != target);
+        // Try the same clock one voltage step up instead, unless that is a
+        // point already known (or above the baseline voltage).
+        let baseline = (st.stage1.baseline_voltage_mv, st.stage1.baseline_freq_mhz);
+        let up = (target.0 + config.voltage_step_mv, target.1);
+        let known = up == baseline
+            || st.stage1.confirm_queue.contains(&up)
+            || find_result(&st.stage1.results, up).is_some();
+        if !st.stage1.final_move
+            && target != baseline
+            && up.0 <= baseline.0
+            && !known
+            && within_power_cap(config, ctx, st, up.0, up.1)
+        {
+            st.stage1.confirm_queue.push(up);
+            st.stage1
+                .confirm_queue
+                .sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        }
+        st.stage1.confirm_target = None;
+        st.stage1.route.clear();
+        st.stage1.final_move = false;
+        if st.stage1.restarts < TUNE_RESTARTS_PER_BOARD {
+            st.stage1.restart = Some(TuneRestart::Queued(TuneRestartKind::AfterReject));
+        } else {
+            warn!(
+                chain,
+                "No tuner restart left for J{chain}; keeping its baseline."
+            );
+            return_to_baseline(chain, st, actions);
+        }
+        return;
+    }
+    if !st.stage1.route.is_empty() {
+        let next = st.stage1.route.remove(0);
+        schedule_stage1(st, next);
+        return;
+    }
+    if st.stage1.final_move {
+        finish_stage1(config, ctx, chain, st, actions);
+        return;
+    }
+    record_window(&mut st.stage1.results, target, nominal, Some(sample));
+    let baseline = (st.stage1.baseline_voltage_mv, st.stage1.baseline_freq_mhz);
+    let point = find_result(&st.stage1.results, target).copied();
+    if target == baseline
+        && let Some(b) = point.filter(PointStats::usable)
+    {
+        st.stage1.reference_ratio = (b.ratio() + b.noise()).min(1.0);
+    }
+    st.latest = Some((
+        chain_dc_w(st.chip_count, target.0, f64::from(target.1)),
+        sample.ths,
+    ));
+    if point.map_or(0, |p| p.windows) < config.confirm_windows {
+        schedule_stage1(st, target);
+        return;
+    }
+    st.stage1.confirmed.push(target);
+    next_confirm_target(config, ctx, chain, st, actions);
+}
+
+/// A Stage 1 window was abandoned early (`why`): reject the point, or the
+/// confirmation point being reached.
+fn stage1_point_failed(
+    config: &AutotunerConfig,
+    ctx: &RigContext,
+    chain: u8,
+    st: &mut ChainState,
+    why: String,
+    actions: &mut Vec<TuneAction>,
+) {
+    if st.stage1.kind == Stage1PhaseKind::Confirm {
+        let none = WindowSample {
+            ths: 0.0,
+            nonces: 0,
+        };
+        confirm_window_done(config, ctx, chain, st, none, Some(why), actions);
+        return;
+    }
+    let point = st.stage1.current;
+    let nominal = nominal_chain_ths(st.chip_count, point.1);
+    record_window(&mut st.stage1.results, point, nominal, None);
+    advance_stage1(config, ctx, chain, st, actions);
+}
+
+/// Chips under [`TUNE_SILENT_CHIP_SHARE`] of their expected nonces in a
+/// window (`share` from [`chip_shares`]), leaving out chips already nearly
+/// silent at the baseline after the restart.
+fn stopped_chips(
+    st: &ChainState,
+    share: &[f64; EXPECTED_CHIPS_ON_CHAIN],
+    difficulty: u32,
+    secs: f64,
+) -> Vec<usize> {
+    let count = st.chip_count.min(EXPECTED_CHIPS_ON_CHAIN);
+    (0..count)
+        .filter(|&i| {
+            expected_chip_nonces(st.chip_freqs[i], difficulty, secs) >= MIN_EXPECTED_CHIP_NONCES
+                && share[i] < TUNE_SILENT_CHIP_SHARE
+                && !st.stage1.silent_at_baseline[i]
+        })
+        .collect()
+}
+
+/// Advances a tuner board restart: send it once the board hashes (and, after
+/// the sweep began, once no other board is restarting), wait for the board
+/// to come back, then check one window at the baseline. A board that does
+/// not come back, or is not clean, keeps its baseline. Chips still nearly
+/// silent are logged and do not count against later points.
+fn step_tune_restart(
+    config: &AutotunerConfig,
+    ctx: &RigContext,
+    snap: &ChainSnapshot,
+    st: &mut ChainState,
+    elapsed: Duration,
+    restart_free: &mut bool,
+    actions: &mut Vec<TuneAction>,
+) {
+    let chain = snap.chain;
+    let hashing = snap.running && snap.hashing;
+    let Some(restart) = st.stage1.restart.take() else {
+        return;
+    };
+    st.stage1.restart = match restart {
+        TuneRestart::Queued(kind) => {
+            let together = kind == TuneRestartKind::BeforeSweep;
+            if !hashing || !(together || *restart_free) {
+                Some(TuneRestart::Queued(kind))
+            } else {
+                if !together {
+                    st.stage1.restarts += 1;
+                    *restart_free = false;
+                }
+                info!(
+                    chain,
+                    reason = ?kind,
+                    restart = st.stage1.restarts,
+                    off_secs = RESTART_OFF.as_secs(),
+                    "Tuner restarting hashboard J{chain}."
+                );
+                send_restart(chain, st, st.stage1.baseline_freq_mhz, actions);
+                Some(TuneRestart::Waiting(kind, RestartWait::default()))
+            }
+        }
+        TuneRestart::Waiting(kind, mut wait) => match wait.advance(config, hashing, elapsed) {
+            RestartProgress::Waiting => Some(TuneRestart::Waiting(kind, wait)),
+            RestartProgress::Back => {
+                st.inactive_for = Duration::ZERO;
+                // A tuner floor above the configured voltage: the baseline.
+                let bv = st.stage1.baseline_voltage_mv;
+                if st.voltage_mv != bv {
+                    actions.push(TuneAction::SetChainVoltage {
+                        chain,
+                        voltage_mv: bv,
+                    });
+                    st.voltage_mv = bv;
+                }
+                Some(TuneRestart::Checking(kind, WindowPhase::ApplyPending))
+            }
+            RestartProgress::Failed => {
+                warn!(
+                    chain,
+                    "Hashboard J{chain} did not come back from the tuner's restart; keeping its baseline."
+                );
+                return_to_baseline(chain, st, actions);
+                None
+            }
+        },
+        TuneRestart::Checking(kind, mut phase) => {
+            if !hashing {
+                if inactive_too_long(snap, st, elapsed) {
+                    lock_chain_at_baseline(chain, st, "stage1", actions);
+                    return;
+                }
+                st.stage1.restart = Some(TuneRestart::Checking(kind, WindowPhase::ApplyPending));
+                return;
+            }
+            st.inactive_for = Duration::ZERO;
+            request_tuning_difficulty(config, snap, st, actions);
+            let freqs = st.chip_freqs;
+            let Some(w) = measure_window(
+                config,
+                snap,
+                &freqs,
+                &mut phase,
+                elapsed,
+                RESUME_STEP_WINDOW,
+            ) else {
+                st.stage1.restart = Some(TuneRestart::Checking(kind, phase));
+                return;
+            };
+            if let Some(why) = baseline_shortfall(config, st, &w) {
+                warn!(chain, reason = %why, "Hashboard J{chain} is not clean after the tuner's restart; keeping its baseline.");
+                return_to_baseline(chain, st, actions);
+                return;
+            }
+            let count = st.chip_count.min(EXPECTED_CHIPS_ON_CHAIN);
+            let silent: Vec<usize> = (0..count)
+                .filter(|&i| w.weak[i] && w.share[i] < TUNE_SILENT_CHIP_SHARE)
+                .collect();
+            st.stage1.silent_at_baseline = [false; EXPECTED_CHIPS_ON_CHAIN];
+            for &i in &silent {
+                st.stage1.silent_at_baseline[i] = true;
+            }
+            if silent.is_empty() {
+                info!(
+                    chain,
+                    "J{chain} is back from the tuner's restart with every chip hashing."
+                );
+            } else {
+                let list = silent
+                    .iter()
+                    .map(|&i| format!("{i} ({:.0} %)", w.share[i] * 100.0))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                warn!(
+                    chain,
+                    chips = %list,
+                    "J{chain} is back from the tuner's restart; chips still nearly silent: {list}."
+                );
+            }
+            match kind {
+                TuneRestartKind::BeforeSweep => {
+                    let first = st.stage1.current;
+                    schedule_stage1(st, first);
+                }
+                _ => next_confirm_target(config, ctx, chain, st, actions),
+            }
+            None
+        }
+    };
 }
 
 /// Decide the next Stage 1 window after the current one finished.
@@ -2010,7 +2433,7 @@ fn advance_stage1(
                     return;
                 }
             }
-            begin_ascent(config, ctx, chain, st, actions);
+            begin_ascent(config, ctx, chain, st);
         }
         Stage1PhaseKind::Ascent => {
             let prev = st
@@ -2039,17 +2462,40 @@ fn advance_stage1(
                 return;
             }
             if !start_next_lane(config, ctx, st) {
-                begin_confirm(config, ctx, chain, st, actions);
+                begin_confirm(config, ctx, chain, st);
             }
         }
-        Stage1PhaseKind::Confirm => {
-            if st.stage1.confirm_queue.is_empty() {
-                next_confirmation(config, ctx, chain, st, actions);
+        // Confirmation windows end in [`confirm_window_done`].
+        Stage1PhaseKind::Confirm => next_confirm_target(config, ctx, chain, st, actions),
+    }
+}
+
+/// The Stage 1 winner: the best clean point when it beats the baseline by
+/// the margin and on score, else the baseline; `None` when neither is usable.
+fn choose_stage1(
+    config: &AutotunerConfig,
+    ctx: &RigContext,
+    st: &ChainState,
+) -> Option<PointStats> {
+    let baseline_pt = (st.stage1.baseline_voltage_mv, st.stage1.baseline_freq_mhz);
+    let baseline = find_result(&st.stage1.results, baseline_pt)
+        .copied()
+        .filter(PointStats::usable);
+    let count = st.chip_count;
+    match (baseline, best_clean(config, ctx, st)) {
+        (Some(base), Some(b)) => {
+            let base_j = point_j_per_th(ctx, count, &base);
+            let b_j = point_j_per_th(ctx, count, &b);
+            let beats_margin = b_j < base_j * (1.0 - config.baseline_margin);
+            let score_better =
+                point_score(config, ctx, count, &b) > point_score(config, ctx, count, &base);
+            Some(if beats_margin && score_better {
+                b
             } else {
-                let next = st.stage1.confirm_queue.remove(0);
-                schedule_stage1(st, next);
-            }
+                base
+            })
         }
+        (base, best) => base.or(best),
     }
 }
 
@@ -2065,25 +2511,11 @@ fn finish_stage1(
     let baseline = find_result(&st.stage1.results, baseline_pt)
         .copied()
         .filter(PointStats::usable);
-    let best = best_clean(config, ctx, st);
     let count = st.chip_count;
 
-    let chosen = match (baseline, best) {
-        (Some(base), Some(b)) => {
-            let base_j = point_j_per_th(ctx, count, &base);
-            let b_j = point_j_per_th(ctx, count, &b);
-            let beats_margin = b_j < base_j * (1.0 - config.baseline_margin);
-            let score_better =
-                point_score(config, ctx, count, &b) > point_score(config, ctx, count, &base);
-            if beats_margin && score_better {
-                b
-            } else {
-                base
-            }
-        }
-        (Some(base), None) => base,
-        (None, Some(b)) => b,
-        (None, None) => {
+    let chosen = match choose_stage1(config, ctx, st) {
+        Some(p) => p,
+        None => {
             warn!(
                 chain,
                 voltage_mv = baseline_pt.0,
@@ -2344,8 +2776,7 @@ enum ResumeStep {
     /// restart, which comes back at a low clock and ramps up.
     Restarting {
         slow: bool,
-        seen_down: bool,
-        waited: Duration,
+        wait: RestartWait,
     },
     /// After the second restart: one clock step at the baseline voltage.
     Ramp(WindowPhase),
@@ -2428,13 +2859,48 @@ const BELOW_TARGET_BURST_PER_MIN: f64 = 50.0;
 
 /// The below-target burst of a window, if it has one, as a reason.
 fn below_target_burst(w: &ResumeSample) -> Option<String> {
-    let per_min = w.below_target as f64 * 60.0 / w.secs.max(1e-6);
+    burst_reason(w.below_target, w.secs)
+}
+
+/// `below_target` nonces in `secs` as a burst reason, if they are one.
+fn burst_reason(below_target: u64, secs: f64) -> Option<String> {
+    let per_min = below_target as f64 * 60.0 / secs.max(1e-6);
     (per_min > BELOW_TARGET_BURST_PER_MIN).then(|| {
         format!(
-            "{} nonces below the chip ticket target in {:.0} s (chips likely lost their settings)",
-            w.below_target, w.secs
+            "{below_target} nonces below the chip ticket target in {secs:.0} s (chips likely lost their settings)"
         )
     })
+}
+
+/// Each chip's share of its expected nonces between `base` and `now` at
+/// its clock in `chip_freqs`, whether it is weak (judged only when it
+/// expects at least [`MIN_EXPECTED_CHIP_NONCES`]), and the nonces below the
+/// chip ticket target on all chips.
+fn chip_shares(
+    now: &[ChipStats; EXPECTED_CHIPS_ON_CHAIN],
+    base: &[ChipStats; EXPECTED_CHIPS_ON_CHAIN],
+    chip_freqs: &[u32; EXPECTED_CHIPS_ON_CHAIN],
+    count: usize,
+    difficulty: u32,
+    secs: f64,
+) -> (
+    [bool; EXPECTED_CHIPS_ON_CHAIN],
+    [f64; EXPECTED_CHIPS_ON_CHAIN],
+    u64,
+) {
+    let mut weak = [false; EXPECTED_CHIPS_ON_CHAIN];
+    let mut share = [0.0; EXPECTED_CHIPS_ON_CHAIN];
+    let mut below_target = 0;
+    for i in 0..count {
+        below_target += now[i].below_target.saturating_sub(base[i].below_target);
+        let expected = expected_chip_nonces(chip_freqs[i], difficulty, secs);
+        let got = now[i].valid_nonces.saturating_sub(base[i].valid_nonces) as f64;
+        weak[i] = expected >= MIN_EXPECTED_CHIP_NONCES && got < WEAK_CHIP_SHARE * expected;
+        if expected > 0.0 {
+            share[i] = got / expected;
+        }
+    }
+    (weak, share, below_target)
 }
 
 /// Advances a settle-then-measure window held in `phase`. Once `window` has
@@ -2486,22 +2952,8 @@ fn measure_window(
             let count = snap.chip_count.min(EXPECTED_CHIPS_ON_CHAIN);
             let (valid, _, _) = chain_delta_totals(&snap.chips, baseline, count);
             let secs = measured.as_secs_f64().max(1e-6);
-            let mut weak = [false; EXPECTED_CHIPS_ON_CHAIN];
-            let mut share = [0.0; EXPECTED_CHIPS_ON_CHAIN];
-            let mut below_target = 0;
-            for i in 0..count {
-                below_target += snap.chips[i]
-                    .below_target
-                    .saturating_sub(baseline[i].below_target);
-                let expected = expected_chip_nonces(chip_freqs[i], difficulty, secs);
-                let got = snap.chips[i]
-                    .valid_nonces
-                    .saturating_sub(baseline[i].valid_nonces) as f64;
-                weak[i] = expected >= MIN_EXPECTED_CHIP_NONCES && got < WEAK_CHIP_SHARE * expected;
-                if expected > 0.0 {
-                    share[i] = got / expected;
-                }
-            }
+            let (weak, share, below_target) =
+                chip_shares(&snap.chips, baseline, chip_freqs, count, difficulty, secs);
             Some(ResumeSample {
                 ths: nonces_to_ths(valid, difficulty, secs),
                 nonces: valid,
@@ -2647,6 +3099,61 @@ fn restore_resume_difficulty(
     }
 }
 
+/// Waiting for a restarted board to hash again, shared by the start-up walk
+/// and the tuner.
+#[derive(Debug, Clone, Copy, Default)]
+struct RestartWait {
+    seen_down: bool,
+    waited: Duration,
+}
+
+/// Where a restart stands after a tick.
+enum RestartProgress {
+    Waiting,
+    Back,
+    Failed,
+}
+
+impl RestartWait {
+    /// The board is back once it hashes after going down (or after a settle
+    /// time, in case it was never seen down); it failed when it is not back
+    /// within the off time plus [`RESTART_BRINGUP_TIMEOUT`].
+    fn advance(
+        &mut self,
+        config: &AutotunerConfig,
+        hashing: bool,
+        elapsed: Duration,
+    ) -> RestartProgress {
+        self.waited = self.waited.saturating_add(elapsed);
+        if !hashing {
+            self.seen_down = true;
+        }
+        if hashing && (self.seen_down || self.waited >= config.settle_duration) {
+            RestartProgress::Back
+        } else if self.waited >= RESTART_OFF + RESTART_BRINGUP_TIMEOUT {
+            RestartProgress::Failed
+        } else {
+            RestartProgress::Waiting
+        }
+    }
+}
+
+/// Switches `chain` off for [`RESTART_OFF`] and back on at its configured
+/// voltage and `start_mhz`, and notes in `st` what it comes back at.
+fn send_restart(chain: u8, st: &mut ChainState, start_mhz: u32, actions: &mut Vec<TuneAction>) {
+    actions.push(TuneAction::RestartChain {
+        chain,
+        off: RESTART_OFF,
+        start_freq_mhz: start_mhz,
+    });
+    // The board comes back at its configured voltage and ticket difficulty.
+    st.requested_difficulty = None;
+    st.voltage_mv = st.stage1.restart_mv;
+    st.base_freq_mhz = start_mhz;
+    st.chip_freqs = [start_mhz; EXPECTED_CHIPS_ON_CHAIN];
+    st.trimmed_down = [false; EXPECTED_CHIPS_ON_CHAIN];
+}
+
 /// Ends the walk for good with `outcome` and logs it.
 fn finish_resume(
     config: &AutotunerConfig,
@@ -2713,7 +3220,6 @@ fn restart_board(
     // second, the fallback (index past the end when there is none).
     r.target_idx = if r.restarts >= 2 { 1 } else { 0 };
     let base_f = st.stage1.baseline_freq_mhz;
-    let off = RESTART_OFF;
     let start = if slow {
         SLOW_RESTART_START_MHZ.min(base_f)
     } else {
@@ -2722,28 +3228,17 @@ fn restart_board(
     warn!(
         chain,
         restart = r.restarts,
-        off_secs = off.as_secs(),
+        off_secs = RESTART_OFF.as_secs(),
         start_mhz = start,
         reason = %reason,
         "Restarting hashboard J{chain}."
     );
-    actions.push(TuneAction::RestartChain {
-        chain,
-        off,
-        start_freq_mhz: start,
-    });
-    // The board comes back at its configured voltage and ticket difficulty.
-    st.requested_difficulty = None;
-    st.voltage_mv = st.stage1.baseline_voltage_mv;
-    st.base_freq_mhz = start;
-    st.chip_freqs = [start; EXPECTED_CHIPS_ON_CHAIN];
-    st.trimmed_down = [false; EXPECTED_CHIPS_ON_CHAIN];
+    send_restart(chain, st, start, actions);
     r.last_good_mv = st.voltage_mv;
     r.set_outcome(ResumeOutcome::Restarting, reason);
     r.step = ResumeStep::Restarting {
         slow,
-        seen_down: false,
-        waited: Duration::ZERO,
+        wait: RestartWait::default(),
     };
     Some(())
 }
@@ -2838,17 +3333,10 @@ fn advance_resume(
     let hashing = snap.running && snap.hashing;
     match &mut r.step {
         ResumeStep::Done => return,
-        ResumeStep::Restarting {
-            slow,
-            seen_down,
-            waited,
-        } => {
+        ResumeStep::Restarting { slow, wait } => {
             let slow = *slow;
-            *waited = waited.saturating_add(elapsed);
-            if !hashing {
-                *seen_down = true;
-            }
-            if hashing && (*seen_down || *waited >= config.settle_duration) {
+            let progress = wait.advance(config, hashing, elapsed);
+            if matches!(progress, RestartProgress::Back) {
                 st.inactive_for = Duration::ZERO;
                 r.step = if slow {
                     ResumeStep::Ramp(WindowPhase::ApplyPending)
@@ -2857,7 +3345,7 @@ fn advance_resume(
                 };
                 let reason = r.reason.clone();
                 r.set_outcome(ResumeOutcome::Walking, reason);
-            } else if *waited >= RESTART_OFF + RESTART_BRINGUP_TIMEOUT {
+            } else if matches!(progress, RestartProgress::Failed) {
                 let reason = format!("the restart didn't bring it back ({})", r.reason);
                 finish_resume(
                     config,
@@ -3113,9 +3601,14 @@ fn step_stage1(
     snap: &ChainSnapshot,
     st: &mut ChainState,
     elapsed: Duration,
+    restart_free: &mut bool,
     actions: &mut Vec<TuneAction>,
 ) {
     if st.stage1.done {
+        return;
+    }
+    if st.stage1.restart.is_some() {
+        step_tune_restart(config, ctx, snap, st, elapsed, restart_free, actions);
         return;
     }
     if !snap.running || !snap.hashing {
@@ -3186,8 +3679,8 @@ fn step_stage1(
                     freq_mhz = point.1,
                     "Stage 1 candidate over thermal ceiling; skipping it."
                 );
-                record_window(&mut st.stage1.results, point, nominal_ths, None);
-                advance_stage1(config, ctx, snap.chain, st, actions);
+                let why = "over the thermal ceiling".to_string();
+                stage1_point_failed(config, ctx, snap.chain, st, why, actions);
                 return;
             }
 
@@ -3208,13 +3701,23 @@ fn step_stage1(
                         nominal_ths = %format!("{nominal_ths:.3}"),
                         "Stage 1 point is starving (likely brownout); abandoning it early."
                     );
-                    record_window(&mut st.stage1.results, point, nominal_ths, None);
-                    advance_stage1(config, ctx, snap.chain, st, actions);
+                    let why = format!("starving at {so_far:.3} of a nominal {nominal_ths:.3} TH/s");
+                    stage1_point_failed(config, ctx, snap.chain, st, why, actions);
                     return;
                 }
             }
 
-            if measured_for < config.stage1_window {
+            // Steps on the way to a confirmation point get a short check
+            // window, like the start-up walk.
+            let confirming = st.stage1.kind == Stage1PhaseKind::Confirm;
+            let on_route =
+                confirming && (st.stage1.final_move || st.stage1.confirm_target != Some(point));
+            let window = if on_route {
+                RESUME_STEP_WINDOW
+            } else {
+                config.stage1_window
+            };
+            if measured_for < window {
                 return;
             }
 
@@ -3241,6 +3744,52 @@ fn step_stage1(
                 || err_rate > config.max_hw_error_rate
                 || delta_valid < config.min_valid_nonces_stage1
                 || ratio < config.min_efficiency_ratio;
+
+            if confirming {
+                // Confirmation also rejects a point for a below-target
+                // burst or a chip that stopped (see [`TUNE_SILENT_CHIP_SHARE`]).
+                let (_, share, below_target) = chip_shares(
+                    &snap.chips,
+                    baseline,
+                    &st.chip_freqs,
+                    count,
+                    difficulty,
+                    window_secs,
+                );
+                let stopped = stopped_chips(st, &share, difficulty, window_secs);
+                let why = if rejected {
+                    Some(format!(
+                        "{ratio:.3} of nominal, duplicate rate {dupe_rate:.4}, error rate {err_rate:.4}"
+                    ))
+                } else if let Some(burst) = burst_reason(below_target, window_secs) {
+                    Some(burst)
+                } else {
+                    (!stopped.is_empty()).then(|| {
+                        format!(
+                            "{} chips ({}) nearly silent",
+                            stopped.len(),
+                            chip_list(&stopped)
+                        )
+                    })
+                };
+                info!(
+                    chain = snap.chain,
+                    phase = if on_route { "confirm step" } else { "confirm" },
+                    voltage_mv = point.0,
+                    freq_mhz = point.1,
+                    window_s = %format!("{window_secs:.0}"),
+                    effective_ths = %format!("{effective_ths:.3}"),
+                    nominal_ratio = %format!("{ratio:.3}"),
+                    passed = why.is_none(),
+                    "Stage 1 window measured."
+                );
+                let sample = WindowSample {
+                    ths: effective_ths,
+                    nonces: delta_valid,
+                };
+                confirm_window_done(config, ctx, snap.chain, st, sample, why, actions);
+                return;
+            }
 
             record_window(
                 &mut st.stage1.results,
@@ -3814,6 +4363,27 @@ fn stage2_final_guard(
             final_stats.lcb_ths() < reference.lcb_ths() * (1.0 - FINAL_GUARD_MAX_HASHRATE_LOSS);
         revert = worse_eff || lost_hash;
     }
+    // A chip nearly silent over the whole final window (and not already at
+    // the baseline after the tuner's restart) was stopped by a setting.
+    let s2 = st.stage2.as_ref().expect("stage2 present");
+    let stopped: Vec<usize> = (0..count)
+        .filter(|&i| {
+            let expected = expected_chip_nonces(st.chip_freqs[i], s2.difficulty, s2.accum_secs[i]);
+            expected >= MIN_EXPECTED_CHIP_NONCES
+                && (s2.accum[i].valid_nonces as f64) < TUNE_SILENT_CHIP_SHARE * expected
+                && !st.stage1.silent_at_baseline[i]
+        })
+        .collect();
+    if !stopped.is_empty() {
+        warn!(
+            chain = snap.chain,
+            chips = %chip_list(&stopped),
+            "Stage 2 final window: {} chips ({}) nearly silent.",
+            stopped.len(),
+            chip_list(&stopped)
+        );
+        revert = true;
+    }
 
     let differs_from_stage1 = st.voltage_mv != stage1_pt.0
         || st.base_freq_mhz != stage1_pt.1
@@ -4054,6 +4624,8 @@ mod tests {
         difficulties: Vec<u32>,
         /// Chip difficulty the chain ended on.
         difficulty: u32,
+        /// Board restarts the tuner asked for.
+        restarts: usize,
     }
 
     /// Drive the tuner with 2 s ticks until locked (or `max_ticks`).
@@ -4071,7 +4643,9 @@ mod tests {
             stage1_points: Vec::new(),
             difficulties: Vec::new(),
             difficulty: 64,
+            restarts: 0,
         };
+        let mut down = 0;
         let mut chips = [ChipStats::default(); EXPECTED_CHIPS_ON_CHAIN];
         // Stagger chips so rounding does not line up across the chain.
         let mut frac: [f64; EXPECTED_CHIPS_ON_CHAIN] =
@@ -4084,7 +4658,8 @@ mod tests {
                 break;
             }
             let in_s1 = tuner.stage() == AutotunerStage::Stage1ChainSweep;
-            let snap = make_snap(chain, out.difficulty, chips);
+            let mut snap = make_snap(chain, out.difficulty, chips);
+            snap.hashing = down == 0;
             for a in tuner.tick(Duration::from_secs(2), &[snap]) {
                 match a {
                     TuneAction::SetChainVoltage { voltage_mv, .. } => out.voltage_mv = voltage_mv,
@@ -4101,10 +4676,20 @@ mod tests {
                         out.difficulty = difficulty;
                         out.difficulties.push(difficulty);
                     }
-                    TuneAction::RestartChain { .. } => {
-                        panic!("a fresh tune never restarts a board")
+                    TuneAction::RestartChain { start_freq_mhz, .. } => {
+                        // Off for 60 s, then about 10 s of bring-up, back at
+                        // the configured voltage and the start clock.
+                        out.restarts += 1;
+                        down = 35;
+                        out.voltage_mv = tuner.chains[&chain].stage1.restart_mv;
+                        out.chip_freqs = [start_freq_mhz; EXPECTED_CHIPS_ON_CHAIN];
+                        out.difficulty = 64;
                     }
                 }
+            }
+            if down > 0 {
+                down -= 1;
+                continue;
             }
             let in_s2 = tuner.stage() == AutotunerStage::Stage2ChipTrim;
             for (idx, c) in chips.iter_mut().enumerate() {
@@ -4213,11 +4798,16 @@ mod tests {
         assert_eq!(tuner.stage(), AutotunerStage::Locked);
         assert_eq!(out.voltage_mv, 8_000);
         assert!(out.chip_freqs.iter().all(|&f| f == 475));
-        // The winner was found last in its lane, yet it is still confirmed.
+        // The winner was found last in its lane, yet it is still confirmed
+        // on fresh windows after the restart before the confirmations.
         let st = &tuner.chains[&6];
         let winner = find_result(&st.stage1.results, (8_000, 475)).unwrap();
         assert!(winner.windows >= 2, "winner windows {}", winner.windows);
-        assert!(out.stage1_points.len() <= 12, "{:?}", out.stage1_points);
+        assert_eq!(
+            out.restarts, 2,
+            "one restart before the sweep, one before confirming"
+        );
+        assert!(out.stage1_points.len() <= 18, "{:?}", out.stage1_points);
         let _ = fs::remove_dir_all(&tmp_dir);
     }
 
@@ -4229,7 +4819,9 @@ mod tests {
         let mut tuner = start(cfg, 6, 8_200, 450);
         let out = run_sim(&mut tuner, 6, 20_000, |_, _, _, _, _| (1.0, 0, 0));
         assert_eq!(tuner.stage(), AutotunerStage::Locked);
-        assert_eq!(out.difficulties, vec![16, 64]);
+        // Asked again after the restart before the confirmations (a board
+        // comes back at the normal difficulty).
+        assert_eq!(out.difficulties, vec![16, 16, 64]);
         assert_eq!(out.difficulty, 64);
         let _ = fs::remove_dir_all(&tmp_dir);
     }
@@ -4242,7 +4834,8 @@ mod tests {
         let mut snap = make_snap(6, 64, [ChipStats::default(); EXPECTED_CHIPS_ON_CHAIN]);
         let mut asked = Vec::new();
         for i in 0..1_000 {
-            snap.hashing = i < 5;
+            // Back from the restart before the sweep, then it stops.
+            snap.hashing = i < 10;
             for a in tuner.tick(Duration::from_secs(2), std::slice::from_ref(&snap)) {
                 if let TuneAction::SetChipDifficulty { difficulty, .. } = a {
                     asked.push(difficulty);
@@ -4833,11 +5426,18 @@ mod tests {
         chip_shares: Vec<(usize, f64)>,
         shares_below_mv: u32,
         shares_until_restart: bool,
+        /// Tick from which `chip_shares` apply (0 = from the start).
+        shares_from_tick: usize,
         /// Seed for Poisson counting noise on every chip; 0 = no noise.
         noise_seed: u64,
         /// Tick from which chips 10-19 go wrong while hashing.
         stuck_from_tick: usize,
         restarts: Vec<(Duration, u32)>,
+        /// Voltage a restart brings the board back at (its configured one).
+        restart_mv: u32,
+        /// From this restart on (counting from 1) the board never comes
+        /// back; 0 = always comes back.
+        never_back_from: usize,
         v: u32,
         freqs: [u32; EXPECTED_CHIPS_ON_CHAIN],
         difficulty: u32,
@@ -4859,9 +5459,12 @@ mod tests {
             chip_shares: Vec::new(),
             shares_below_mv: u32::MAX,
             shares_until_restart: false,
+            shares_from_tick: 0,
             noise_seed: 0,
             stuck_from_tick: usize::MAX,
             restarts: Vec::new(),
+            restart_mv: 8_200,
+            never_back_from: 0,
             v: 8_200,
             freqs: [450; EXPECTED_CHIPS_ON_CHAIN],
             difficulty: 64,
@@ -4897,7 +5500,10 @@ mod tests {
                     self.restarts.push((off, start_freq_mhz));
                     // Supply off, then about 10 s of bring-up.
                     self.down_ticks = (off.as_secs() / 2 + 5) as u32;
-                    self.v = 8_200;
+                    if self.never_back_from > 0 && self.restarts.len() >= self.never_back_from {
+                        self.down_ticks = u32::MAX;
+                    }
+                    self.v = self.restart_mv;
                     self.freqs = [start_freq_mhz; EXPECTED_CHIPS_ON_CHAIN];
                     self.difficulty = 64;
                     if self.cure_at > 0 && self.restarts.len() >= usize::from(self.cure_at) {
@@ -4932,6 +5538,7 @@ mod tests {
                     continue;
                 }
                 let shares_on = self.v < self.shares_below_mv
+                    && t >= self.shares_from_tick
                     && !(self.shares_until_restart && !self.restarts.is_empty());
                 let chip_share = self
                     .chip_shares
@@ -5546,5 +6153,245 @@ mod tests {
         let bad = format!("{}created_unix=yesterday\n", profile.serialize());
         assert!(TuneProfile::parse(&bad).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    // ---- Tuner restarts around the confirmations ----
+
+    /// A tune of `chains` from 8.1 V / 450 MHz with a `min_mv` floor and
+    /// 50 mV steps, and one mock board per chain.
+    fn restart_tune(
+        name: &str,
+        chains: &[u8],
+        min_mv: u32,
+    ) -> (PathBuf, Autotuner, Vec<MockBoard>) {
+        restart_tune_from(name, chains, min_mv, 8_100)
+    }
+
+    /// As [`restart_tune`], starting from `start_mv`.
+    fn restart_tune_from(
+        name: &str,
+        chains: &[u8],
+        min_mv: u32,
+        start_mv: u32,
+    ) -> (PathBuf, Autotuner, Vec<MockBoard>) {
+        let (dir, path) = tmp_profile(name);
+        let mut cfg = test_config(AutotuneMode::Efficiency, path);
+        cfg.min_voltage_mv = min_mv;
+        cfg.voltage_step_mv = 50;
+        cfg.max_ascent_steps = 1;
+        let starts: Vec<_> = chains
+            .iter()
+            .map(|&c| (c, EXPECTED_CHIPS_ON_CHAIN, start_mv, 450))
+            .collect();
+        let tuner = Autotuner::start_tuning(cfg, &starts).unwrap();
+        let boards = chains
+            .iter()
+            .map(|&c| {
+                let mut b = board(c);
+                b.v = start_mv;
+                b.restart_mv = start_mv;
+                b
+            })
+            .collect();
+        (dir, tuner, boards)
+    }
+
+    fn restart_ticks(b: &MockBoard) -> Vec<usize> {
+        b.log
+            .iter()
+            .filter(|(_, a)| matches!(a, TuneAction::RestartChain { .. }))
+            .map(|&(t, _)| t)
+            .collect()
+    }
+
+    #[test]
+    fn a_point_that_stops_a_chip_at_7_95_volts_is_rejected_and_the_next_voltage_up_wins() {
+        // Chip 30 stops at 7.95 V, but only after the sweep (as on the
+        // test miner, where chips held for minutes before stopping), so
+        // 7.95 V is a candidate. Its confirmation rejects it, the board is
+        // restarted and 8.00 V wins.
+        let (dir, mut tuner, mut boards) = restart_tune_from("t-stop", &[6, 7, 8], 7_950, 8_200);
+        for b in boards.iter_mut() {
+            b.chip_shares = vec![(30, 0.0)];
+            b.shares_below_mv = 7_951;
+            b.shares_from_tick = 600;
+        }
+        drive(&mut tuner, &mut boards, 0, 20_000).expect("locked");
+        for b in &boards {
+            let st = &tuner.chains[&b.chain];
+            assert_eq!(st.stage1.winner.map(|w| w.0), Some(8_000), "J{}", b.chain);
+            assert!(
+                st.stage1
+                    .results
+                    .iter()
+                    .any(|r| r.voltage_mv == 7_950 && r.rejected),
+                "7.95 V rejected on J{}",
+                b.chain
+            );
+            // Before the sweep, before confirming, and after each of the two
+            // 7.95 V points (450 and 475 MHz); then 8.00 V held.
+            assert_eq!(b.restarts.len(), 4, "J{}", b.chain);
+            assert!(b.v >= 8_000);
+        }
+        // Every board restarted before the sweep at once; after that only
+        // one board is off at a time (35 ticks off, then its check window).
+        let mut later: Vec<usize> = boards
+            .iter()
+            .flat_map(|b| restart_ticks(b)[1..].to_vec())
+            .collect();
+        assert!(boards.iter().all(|b| restart_ticks(b)[0] == 0));
+        later.sort_unstable();
+        assert!(later.windows(2).all(|w| w[1] - w[0] >= 35), "{later:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn when_the_restarts_run_out_the_remaining_points_are_not_tried() {
+        // One chip stops below the baseline everywhere: every point tried is
+        // rejected and uses a restart; once they run out nothing more is
+        // tried and the board keeps its baseline.
+        let (dir, mut tuner, mut boards) = restart_tune("t-limit", &[6], 7_950);
+        boards[0].chip_shares = vec![(30, 0.0)];
+        boards[0].shares_below_mv = 8_100;
+        drive(&mut tuner, &mut boards, 0, 20_000).expect("locked");
+        let st = &tuner.chains[&6];
+        assert_eq!(st.stage1.restarts, TUNE_RESTARTS_PER_BOARD);
+        assert_eq!(
+            boards[0].restarts.len(),
+            1 + TUNE_RESTARTS_PER_BOARD as usize
+        );
+        assert_eq!(st.stage1.winner, Some((8_100, 450)));
+        let below: Vec<_> = st
+            .stage1
+            .results
+            .iter()
+            .filter(|r| r.voltage_mv < 8_100)
+            .collect();
+        assert_eq!(
+            below.len(),
+            TUNE_RESTARTS_PER_BOARD as usize - 1,
+            "{below:?}"
+        );
+        assert!(below.iter().all(|r| r.rejected));
+        assert_eq!(boards[0].v, 8_100);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_board_that_does_not_come_back_from_the_tuners_restart_keeps_its_baseline() {
+        let (dir, mut tuner, mut boards) = restart_tune("t-dead", &[6, 7], 7_950);
+        // J7 never comes back from the restart before its confirmations.
+        boards[1].never_back_from = 2;
+        drive(&mut tuner, &mut boards, 0, 20_000).expect("locked");
+        assert_eq!(tuner.chains[&7].stage1.winner, Some((8_100, 450)));
+        assert_eq!(boards[1].restarts.len(), 2);
+        // J6 is tuned as usual.
+        assert!(tuner.chains[&6].stage1.winner.unwrap().0 < 8_100);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_higher_tuner_floor_is_obeyed_in_every_stage() {
+        let (dir, mut tuner, mut boards) = restart_tune("t-floor", &[6], 8_050);
+        drive(&mut tuner, &mut boards, 0, 20_000).expect("locked");
+        let lowest = boards[0].voltages().into_iter().min().unwrap();
+        assert_eq!(lowest, 8_050);
+        assert_eq!(tuner.chains[&6].voltage_mv, 8_050);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chips_stopped_at_start_up_recover_before_the_sweep_and_take_part_in_it() {
+        let (dir, mut tuner, mut boards) = restart_tune("t-presweep", &[6], 7_950);
+        // Chips 10-19 lost their settings at start-up; a restart cures them.
+        boards[0].stuck = true;
+        boards[0].cure_at = 1;
+        drive(&mut tuner, &mut boards, 0, 20_000).expect("locked");
+        let b = &boards[0];
+        // The restart came before any setting was changed.
+        assert!(matches!(b.log[0].1, TuneAction::RestartChain { .. }));
+        let st = &tuner.chains[&6];
+        assert!(st.stage1.silent_at_baseline.iter().all(|&s| !s));
+        assert!(
+            st.stage1.winner.unwrap().0 < 8_100,
+            "tuned below the baseline"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_saved_profile_start_never_restarts_before_a_sweep_even_with_a_higher_floor() {
+        // A v4 profile saved at 7.95 V still walks there with the tuner
+        // floor raised to 8.10 V, and nothing is restarted.
+        let (dir, path) = tmp_profile("t-v4");
+        let mut cfg = test_config(AutotuneMode::Efficiency, path);
+        cfg.min_voltage_mv = 8_100;
+        let profile = saved_profile();
+        let mut tuner =
+            Autotuner::resume_profile(cfg, &[(6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450)], &profile);
+        let mut boards = vec![board(6)];
+        drive(&mut tuner, &mut boards, 0, 1_500);
+        assert!(boards[0].restarts.is_empty());
+        assert_eq!(boards[0].v, 7_950);
+        assert_eq!(
+            tuner.chains[&6].resume.as_ref().unwrap().outcome,
+            ResumeOutcome::Held
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Runs the Stage 2 final guard on a chain whose Stage 1 winner was
+    /// 8.0 V / 450 MHz and whose final profile nudged chip 3 to 475 MHz,
+    /// with `silent` chips giving nothing over the 300 s final window.
+    /// Returns the chip clocks the guard left.
+    fn final_guard_with_silent(silent: &[usize], silent_at_baseline: &[usize]) -> Vec<u32> {
+        let cfg = test_config(AutotuneMode::Efficiency, PathBuf::from("/boot/t.conf"));
+        let mut st = ChainState::new_stage1(EXPECTED_CHIPS_ON_CHAIN, 8_200, 450, 1);
+        // A Stage 1 point slightly worse than the final profile, so only a
+        // silent chip can make the guard revert.
+        st.stage1.results = vec![point(8_000, 450, 0.97, 14_000)];
+        st.stage1.winner = Some((8_000, 450));
+        for &i in silent_at_baseline {
+            st.stage1.silent_at_baseline[i] = true;
+        }
+        st.voltage_mv = 8_000;
+        st.base_freq_mhz = 450;
+        st.chip_freqs = [450; EXPECTED_CHIPS_ON_CHAIN];
+        st.chip_freqs[3] = 475;
+        let mut s2 = Stage2State::new(Stage2PhaseKind::Trimming, false);
+        s2.difficulty = 16;
+        for c in 0..EXPECTED_CHIPS_ON_CHAIN {
+            s2.accum_secs[c] = 300.0;
+            if !silent.contains(&c) {
+                s2.accum[c].valid_nonces = expected_chip_nonces(st.chip_freqs[c], 16, 300.0) as u64;
+            }
+        }
+        st.stage2 = Some(s2);
+        let snap = make_snap(6, 16, [ChipStats::default(); EXPECTED_CHIPS_ON_CHAIN]);
+        let mut actions = Vec::new();
+        stage2_final_guard(
+            &cfg,
+            &RigContext::default(),
+            &snap,
+            &mut st,
+            EXPECTED_CHIPS_ON_CHAIN,
+            &mut actions,
+        );
+        st.chip_freqs.to_vec()
+    }
+
+    #[test]
+    fn a_chip_that_stops_in_the_stage_2_final_window_reverts_to_the_stage_1_point() {
+        // Every chip hashing: the nudged profile is kept.
+        assert_eq!(final_guard_with_silent(&[], &[])[3], 475);
+        // Chip 40 nearly silent over the whole window: back to Stage 1,
+        // although one chip costs less than the 3 % hashrate limit.
+        assert!(
+            final_guard_with_silent(&[40], &[])
+                .iter()
+                .all(|&f| f == 450)
+        );
+        // A chip already silent at the baseline after the restart does not count.
+        assert_eq!(final_guard_with_silent(&[40], &[40])[3], 475);
     }
 }
