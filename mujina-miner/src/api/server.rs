@@ -1305,6 +1305,98 @@ mod tests {
         assert!((74.0..=78.0).contains(&eff), "expected ~76 J/TH, got {eff}");
     }
 
+    /// The UI security headers, which a 304 must carry as well as a 200.
+    fn assert_ui_security_headers(headers: &HeaderMap) {
+        let csp = headers
+            .get("content-security-policy")
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("script-src 'self'"));
+        assert_eq!(headers.get("x-content-type-options").unwrap(), "nosniff");
+        assert_eq!(headers.get("x-frame-options").unwrap(), "DENY");
+        assert_eq!(headers.get("referrer-policy").unwrap(), "no-referrer");
+        assert!(headers.contains_key("permissions-policy"));
+        assert_eq!(
+            headers.get("cross-origin-opener-policy").unwrap(),
+            "same-origin"
+        );
+    }
+
+    async fn get_with_tag(app: Router, uri: &str, if_none_match: &str) -> Response {
+        let req = Request::builder()
+            .uri(uri)
+            .header(header::IF_NONE_MATCH, if_none_match)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        app.oneshot(req).await.unwrap()
+    }
+
+    /// The page, scripts and stylesheet are revalidated on every load with
+    /// an ETag; a matching tag gets a bodiless 304, a stale one the full
+    /// file. Images keep their one-day cache and get no ETag.
+    #[tokio::test]
+    async fn page_files_are_revalidated_with_an_etag_and_images_keep_their_cache() {
+        let fixtures = build_test_router(MinerTelemetry::default(), vec![]);
+        let app = fixtures.router;
+        for uri in ["/", "/ui/app.js", "/ui/theme.js", "/ui/style.css"] {
+            let resp = get_response(app.clone(), uri).await;
+            assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+            assert_eq!(
+                resp.headers().get("cache-control").unwrap(),
+                "no-cache",
+                "{uri}"
+            );
+            assert_ui_security_headers(resp.headers());
+            let tag = resp
+                .headers()
+                .get("etag")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned();
+            assert!(
+                tag.starts_with('"') && tag.ends_with('"') && tag.len() == 18,
+                "{tag}"
+            );
+            let full = resp.into_body().collect().await.unwrap().to_bytes();
+            assert!(!full.is_empty());
+
+            // A match, in every form a browser or proxy may send it.
+            let weak = format!("W/{tag}");
+            let listed = format!("\"0000000000000000\", {tag}");
+            for header in [tag.as_str(), weak.as_str(), listed.as_str(), "*"] {
+                let resp = get_with_tag(app.clone(), uri, header).await;
+                assert_eq!(resp.status(), StatusCode::NOT_MODIFIED, "{uri} {header}");
+                assert_eq!(resp.headers().get("etag").unwrap(), tag.as_str());
+                assert_eq!(resp.headers().get("cache-control").unwrap(), "no-cache");
+                assert_ui_security_headers(resp.headers());
+                let body = resp.into_body().collect().await.unwrap().to_bytes();
+                assert!(body.is_empty(), "{uri}: a 304 has no body");
+            }
+
+            // A stale tag gets the whole file again.
+            let resp = get_with_tag(app.clone(), uri, "\"0123456789abcdef\"").await;
+            assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+            let body = resp.into_body().collect().await.unwrap().to_bytes();
+            assert_eq!(body, full, "{uri}");
+        }
+        for uri in ["/ui/mujina-logo.svg", "/favicon.png", "/favicon.ico"] {
+            let resp = get_with_tag(app.clone(), uri, "*").await;
+            assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+            assert_eq!(
+                resp.headers().get("cache-control").unwrap(),
+                "public, max-age=86400",
+                "{uri}"
+            );
+            assert!(!resp.headers().contains_key("etag"), "{uri}");
+        }
+        // API responses are unchanged.
+        let resp = get_with_tag(app.clone(), "/api/v1/feed", "*").await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get("cache-control").unwrap(), "no-store");
+    }
+
     #[tokio::test]
     async fn ui_index_and_assets_return_strict_csp_and_no_external_urls() {
         let fixtures = build_test_router(MinerTelemetry::default(), vec![]);

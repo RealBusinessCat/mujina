@@ -1304,6 +1304,11 @@ next save.
 
 - All HTML, CSS, JavaScript and icons are embedded in the binary at
   compile time; the page loads nothing from other sites.
+- The page, its scripts and its stylesheet are sent with
+  `Cache-Control: no-cache` and an ETag, so after an update the browser
+  loads the new page on the next refresh; an unchanged file costs only a
+  bodiless 304. Images are cached for a day. API responses are
+  `no-store`.
 - The dashboard is served with a strict `Content-Security-Policy` (no
   `unsafe-inline` or `unsafe-eval`), `X-Content-Type-Options: nosniff`,
   `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.

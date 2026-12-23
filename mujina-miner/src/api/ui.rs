@@ -3,8 +3,10 @@
 //! All HTML, CSS, and JavaScript assets are embedded at compile time with
 //! zero external CDNs, fonts, or scripts.
 
+use std::sync::LazyLock;
+
 use axum::{
-    http::{StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
 
@@ -16,37 +18,84 @@ const FAVICON_ICO: &[u8] = include_bytes!("ui/favicon.ico");
 const LOGO_SVG: &str = include_str!("ui/mujina-logo.svg");
 const THEME_JS: &str = include_str!("ui/theme.js");
 
-/// `GET /` — main status dashboard HTML.
-pub async fn get_index() -> Response {
+const HTML_TYPE: &str = "text/html; charset=utf-8";
+const CSS_TYPE: &str = "text/css; charset=utf-8";
+const JS_TYPE: &str = "application/javascript; charset=utf-8";
+
+/// The page, its scripts and its stylesheet are checked with the miner on
+/// every load (`no-cache`), so a browser never keeps running an old page
+/// after an update. The ETag makes that check cheap: an unchanged file
+/// answers 304 with no body. Images keep their one-day cache.
+const REVALIDATE: &str = "no-cache";
+
+/// A strong ETag from a file's bytes (64-bit FNV-1a, in hex). It only has
+/// to change when the file changes; it is not a security check.
+fn content_tag(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("\"{hash:016x}\"")
+}
+
+// Each tag is worked out once, on first use.
+static INDEX_TAG: LazyLock<String> = LazyLock::new(|| content_tag(INDEX_HTML.as_bytes()));
+static STYLE_TAG: LazyLock<String> = LazyLock::new(|| content_tag(STYLE_CSS.as_bytes()));
+static APP_TAG: LazyLock<String> = LazyLock::new(|| content_tag(APP_JS.as_bytes()));
+static THEME_TAG: LazyLock<String> = LazyLock::new(|| content_tag(THEME_JS.as_bytes()));
+
+/// True when the request's If-None-Match names this tag: `*`, the tag
+/// itself, or its weak form `W/"…"`, alone or in a comma-separated list.
+fn tag_matches(headers: &HeaderMap, tag: &str) -> bool {
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .any(|t| t == "*" || t.strip_prefix("W/").unwrap_or(t) == tag)
+}
+
+/// Serves one embedded text file with no-cache and its ETag, or a bodiless
+/// 304 when the browser already has this version. The security headers
+/// are added to both by the server's middleware.
+fn revalidated(
+    headers: &HeaderMap,
+    body: &'static str,
+    content_type: &'static str,
+    tag: &str,
+) -> Response {
+    let tag_value = HeaderValue::from_str(tag).expect("hex ETag is a valid header value");
+    let cache = (header::CACHE_CONTROL, HeaderValue::from_static(REVALIDATE));
+    if tag_matches(headers, tag) {
+        return (StatusCode::NOT_MODIFIED, [(header::ETAG, tag_value), cache]).into_response();
+    }
     (
         StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        INDEX_HTML,
+        [
+            (header::CONTENT_TYPE, HeaderValue::from_static(content_type)),
+            (header::ETAG, tag_value),
+            cache,
+        ],
+        body,
     )
         .into_response()
+}
+
+/// `GET /` — main status dashboard HTML.
+pub async fn get_index(headers: HeaderMap) -> Response {
+    revalidated(&headers, INDEX_HTML, HTML_TYPE, &INDEX_TAG)
 }
 
 /// `GET /ui/style.css` — embedded stylesheet.
-pub async fn get_style() -> Response {
-    (
-        StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        STYLE_CSS,
-    )
-        .into_response()
+pub async fn get_style(headers: HeaderMap) -> Response {
+    revalidated(&headers, STYLE_CSS, CSS_TYPE, &STYLE_TAG)
 }
 
 /// `GET /ui/app.js` — embedded XSS-safe dashboard script.
-pub async fn get_script() -> Response {
-    (
-        StatusCode::OK,
-        [(
-            header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
-        APP_JS,
-    )
-        .into_response()
+pub async fn get_script(headers: HeaderMap) -> Response {
+    revalidated(&headers, APP_JS, JS_TYPE, &APP_TAG)
 }
 
 /// `GET /ui/mujina-logo.svg` — Mujina wordmark shown in the header.
@@ -63,16 +112,8 @@ pub async fn get_logo() -> Response {
 }
 
 /// `GET /ui/theme.js` — applies the saved Light / Dark theme before first paint.
-pub async fn get_theme_script() -> Response {
-    (
-        StatusCode::OK,
-        [(
-            header::CONTENT_TYPE,
-            "application/javascript; charset=utf-8",
-        )],
-        THEME_JS,
-    )
-        .into_response()
+pub async fn get_theme_script(headers: HeaderMap) -> Response {
+    revalidated(&headers, THEME_JS, JS_TYPE, &THEME_TAG)
 }
 
 /// `GET /favicon.png` — 64x64 PNG favicon.
