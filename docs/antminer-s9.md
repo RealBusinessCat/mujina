@@ -858,8 +858,12 @@ slow after the clock ramp is left at its best working clock. Clocks are
 never raised at a lower voltage or above the saved clocks. Once a board holds the saved settings (or
 8.00 V), it is watched in 300 s windows. A sustained shortfall below
 90 % of the expected rate, or a burst of below-target nonces, counts as a
-failure. Time without work, a pool reconnect or a board that is off
-restarts the window instead.
+failure. Dropped chips count only when at least 3 of the same chips are
+weak in two windows in a row: a 24-hour run has about 280 windows per
+board, so a few marginal chips can line up in one window by chance.
+Time without work, a pool reconnect or a board that is off restarts the
+window instead, and so does a restart, which also clears the previous
+window's chips.
 
 Known issue (2026-12-23): with build `f40c4b1`, starting straight at
 the saved 7.95 V left boards slow every time it was tried. The walk

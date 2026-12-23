@@ -965,6 +965,7 @@ impl Autotuner {
                     weak_at_baseline: [false; EXPECTED_CHIPS_ON_CHAIN],
                     weak_logged: [false; EXPECTED_CHIPS_ON_CHAIN],
                     baseline_weak_logged: false,
+                    watch_dropped: [false; EXPECTED_CHIPS_ON_CHAIN],
                     outcome: ResumeOutcome::Walking,
                     reason: String::new(),
                     since_unix: unix_now(),
@@ -2733,6 +2734,9 @@ struct ResumeState {
     weak_logged: [bool; EXPECTED_CHIPS_ON_CHAIN],
     /// The chips weak at the first clean baseline check have been logged.
     baseline_weak_logged: bool,
+    /// Chips that dropped out in the previous watch window (see
+    /// [`ResumeStep::Watch`]); cleared when hashing stops or on a restart.
+    watch_dropped: [bool; EXPECTED_CHIPS_ON_CHAIN],
     outcome: ResumeOutcome,
     /// Why the walk is not on the saved settings (empty when held).
     reason: String,
@@ -2770,7 +2774,11 @@ enum ResumeStep {
     StepVoltage(WindowPhase),
     /// At the walk target and normal difficulty: measure against expected.
     Verify(WindowPhase),
-    /// Running the walk target: windows until a sustained shortfall.
+    /// Running the walk target: windows until a sustained shortfall. The
+    /// below-target burst and the hashrate act on one window; dropped chips
+    /// only when at least [`DROPPED_CHIPS_FOR_RESTART`] of the same chips
+    /// are weak in two windows in a row (a 24 h run has about 280 windows
+    /// per board, so a few marginal chips can line up once by chance).
     Watch(WindowPhase),
     /// Waiting for a restarted board to hash again. `slow` marks the second
     /// restart, which comes back at a low clock and ramps up.
@@ -2977,6 +2985,27 @@ fn resume_shortfall(
     w: &ResumeSample,
     min_yield: f64,
 ) -> Option<String> {
+    if let Some(why) = hashrate_shortfall(st, r, w, min_yield) {
+        return Some(why);
+    }
+    let dropped = dropped_chips(st, r, w);
+    (dropped.len() >= DROPPED_CHIPS_FOR_RESTART).then(|| {
+        format!(
+            "{} chips ({}) went silent or far below expected",
+            dropped.len(),
+            chip_list(&dropped)
+        )
+    })
+}
+
+/// The window-level part of [`resume_shortfall`]: a below-target burst or
+/// the chain under `min_yield` of its expected hashrate.
+fn hashrate_shortfall(
+    st: &ChainState,
+    r: &ResumeState,
+    w: &ResumeSample,
+    min_yield: f64,
+) -> Option<String> {
     if let Some(burst) = below_target_burst(w) {
         return Some(burst);
     }
@@ -2992,14 +3021,7 @@ fn resume_shortfall(
             w.ths
         ));
     }
-    let dropped = dropped_chips(st, r, w);
-    (dropped.len() >= DROPPED_CHIPS_FOR_RESTART).then(|| {
-        format!(
-            "{} chips ({}) went silent or far below expected",
-            dropped.len(),
-            chip_list(&dropped)
-        )
-    })
+    None
 }
 
 /// Chips fine at the baseline that are weak in this window.
@@ -3234,6 +3256,7 @@ fn restart_board(
         "Restarting hashboard J{chain}."
     );
     send_restart(chain, st, start, actions);
+    r.watch_dropped = [false; EXPECTED_CHIPS_ON_CHAIN];
     r.last_good_mv = st.voltage_mv;
     r.set_outcome(ResumeOutcome::Restarting, reason);
     r.step = ResumeStep::Restarting {
@@ -3364,6 +3387,7 @@ fn advance_resume(
             // all stop hashing: start the window again afterwards.
             if !hashing {
                 *phase = WindowPhase::ApplyPending;
+                r.watch_dropped = [false; EXPECTED_CHIPS_ON_CHAIN];
                 return;
             }
         }
@@ -3504,7 +3528,38 @@ fn advance_resume(
             }
         },
         ResumeStep::Watch(_) => {
-            if let Some(why) = resume_shortfall(st, r, &w, WATCH_MIN_YIELD) {
+            let dropped = dropped_chips(st, r, &w);
+            let repeated: Vec<usize> = dropped
+                .iter()
+                .copied()
+                .filter(|&i| r.watch_dropped[i])
+                .collect();
+            r.watch_dropped = [false; EXPECTED_CHIPS_ON_CHAIN];
+            for &i in &dropped {
+                r.watch_dropped[i] = true;
+            }
+            if dropped.len() >= DROPPED_CHIPS_FOR_RESTART
+                && repeated.len() < DROPPED_CHIPS_FOR_RESTART
+            {
+                info!(
+                    chain,
+                    chips = %chip_list(&dropped),
+                    "J{chain}: {} chips ({}) weak in this window; restarting only if the same chips are weak in the next.",
+                    dropped.len(),
+                    chip_list(&dropped)
+                );
+            }
+            let why = hashrate_shortfall(st, r, &w, WATCH_MIN_YIELD).or_else(|| {
+                (repeated.len() >= DROPPED_CHIPS_FOR_RESTART).then(|| {
+                    format!(
+                        "{} chips ({}) went silent or far below expected in two windows in a row",
+                        repeated.len(),
+                        chip_list(&repeated)
+                    )
+                })
+            });
+            if let Some(why) = why {
+                r.watch_dropped = [false; EXPECTED_CHIPS_ON_CHAIN];
                 walk_failed(config, chain, st, r, why, actions);
             } else {
                 // Keep watching with a fresh window.
@@ -6393,5 +6448,104 @@ mod tests {
         );
         // A chip already silent at the baseline after the restart does not count.
         assert_eq!(final_guard_with_silent(&[40], &[40])[3], 475);
+    }
+
+    // ---- Watch: dropped chips must repeat in two windows ----
+
+    /// Phase of J6's watch window, if the walk is watching.
+    fn watch_phase(tuner: &Autotuner) -> Option<&WindowPhase> {
+        match &tuner.chains[&6].resume.as_ref()?.step {
+            ResumeStep::Watch(p) => Some(p),
+            _ => None,
+        }
+    }
+
+    /// Resumes J6's saved profile (7.95 V held) with `baseline_weak` chips at
+    /// 30 % from the start, then runs one watch window per entry of
+    /// `windows`, with those chips silent in that window. Stops early when
+    /// the board is restarted. Returns the board and the tick reached.
+    fn watch_windows(
+        name: &str,
+        baseline_weak: &[usize],
+        windows: &[&[usize]],
+    ) -> (Autotuner, MockBoard, usize) {
+        let (_dir, _path, mut tuner) = resume_tuner_for(name, &[6]);
+        let mut b = board(6);
+        let weak: Vec<(usize, f64)> = baseline_weak.iter().map(|&c| (c, 0.3)).collect();
+        b.chip_shares = weak.clone();
+        let mut boards = [b];
+        let mut t = 0;
+        // Walk to the saved settings and start watching.
+        while watch_phase(&tuner).is_none() {
+            drive(&mut tuner, &mut boards, t, 1);
+            t += 1;
+            assert!(t < 2_000, "never started watching");
+        }
+        assert_eq!(boards[0].v, 7_950);
+        for chips in windows {
+            let mut shares = weak.clone();
+            shares.extend(chips.iter().map(|&c| (c, 0.0)));
+            boards[0].chip_shares = shares;
+            // Through settling and measuring, to the next window.
+            while !matches!(watch_phase(&tuner), Some(WindowPhase::Measuring { .. })) {
+                drive(&mut tuner, &mut boards, t, 1);
+                t += 1;
+            }
+            while matches!(watch_phase(&tuner), Some(WindowPhase::Measuring { .. })) {
+                drive(&mut tuner, &mut boards, t, 1);
+                t += 1;
+            }
+            if !boards[0].restarts.is_empty() {
+                break;
+            }
+        }
+        let [b] = boards;
+        (tuner, b, t)
+    }
+
+    #[test]
+    fn one_or_two_silent_chips_while_watching_never_restart_the_board() {
+        // J6 on the test miner: 60, 61 and 62 weak at the baseline, then
+        // chip 48 drops out, window after window.
+        let many: Vec<&[usize]> = vec![&[48]; 30];
+        let (tuner, b, _) = watch_windows("watch-one", &[60, 61, 62], &many);
+        assert!(b.restarts.is_empty());
+        assert_eq!(state_of(&tuner, 6), "held");
+        let two: Vec<&[usize]> = vec![&[12, 48]; 30];
+        let (tuner, b, _) = watch_windows("watch-two", &[60, 61, 62], &two);
+        assert!(b.restarts.is_empty());
+        assert_eq!(state_of(&tuner, 6), "held");
+    }
+
+    #[test]
+    fn three_chips_in_one_watch_window_only_do_not_restart_the_board() {
+        let (tuner, b, _) = watch_windows("watch-once", &[], &[&[12, 40, 48], &[], &[]]);
+        assert!(b.restarts.is_empty());
+        assert_eq!(state_of(&tuner, 6), "held");
+        // Three different chips in the next window: still no restart.
+        let (tuner, b, _) = watch_windows("watch-other", &[], &[&[12, 40, 48], &[13, 41, 49], &[]]);
+        assert!(b.restarts.is_empty());
+        assert_eq!(state_of(&tuner, 6), "held");
+    }
+
+    #[test]
+    fn the_same_three_chips_in_two_watch_windows_restart_and_walk_back_to_7_95_volts() {
+        let (mut tuner, b, t) =
+            watch_windows("watch-twice", &[], &[&[12, 40, 48], &[12, 40, 48, 50]]);
+        assert_eq!(b.restarts, vec![(RESTART_OFF, 450)]);
+        let reason = chain_status(&tuner, 6).resume_reason.unwrap_or_default();
+        assert!(
+            reason.contains(
+                "3 chips (12, 40, 48) went silent or far below expected in two windows in a row"
+            ),
+            "{reason}"
+        );
+        // The restart cures the chips: the walk goes back to 7.95 V and holds.
+        let mut b = b;
+        b.chip_shares.clear();
+        let mut boards = [b];
+        drive(&mut tuner, &mut boards, t, 1_000);
+        assert_eq!(boards[0].v, 7_950);
+        assert_eq!(state_of(&tuner, 6), "held");
     }
 }
