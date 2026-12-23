@@ -229,12 +229,6 @@ body {
   color: var(--muted);
 }
 
-.strip-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 10px 16px;
-}
-
 .kv {
   display: flex;
   flex-direction: column;
@@ -937,4 +931,85 @@ tbody tr:last-child td {
   .topbar .refresh-controls {
     flex-wrap: wrap;
   }
+}
+
+/* Pool & Shares read-only view: one horizontal row per pool, with the
+   connection status badge on the left. Both rows share the same columns,
+   so the fallback row lines up directly under the primary row. */
+.pool-rows {
+  display: grid;
+  grid-template-columns:
+    minmax(6.5rem, max-content)
+    minmax(6rem, max-content)
+    minmax(17rem, max-content)
+    minmax(6rem, 1fr)
+    minmax(4.5rem, max-content)
+    minmax(9rem, max-content);
+  gap: 12px 20px;
+  align-items: start;
+}
+
+.pool-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: 12px 20px;
+  /* Center the status badge against the label + value stack. */
+  align-items: center;
+}
+
+.pool-row + .pool-row {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.pool-status .badge {
+  white-space: nowrap;
+}
+
+/* Keep pool URLs on one line so the port never wraps under the host. */
+.pool-url-kv .v {
+  white-space: nowrap;
+  word-break: normal;
+}
+
+/* Narrow screens: stack each row's fields, badge first. */
+@media (max-width: 960px) {
+  .pool-rows,
+  .pool-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pool-row {
+    grid-column: auto;
+  }
+}
+
+@media (max-width: 480px) {
+  .pool-url-kv .v {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+/* Inline reboot prompt after saving pool settings. */
+.reboot-prompt {
+  margin-top: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  border: 1px solid var(--amber);
+  border-radius: 5px;
+  background: var(--amber-bg);
+}
+
+.reboot-prompt-text {
+  flex: 1 1 16rem;
+  color: #e3b341;
+}
+
+.pool-action-status:not(:empty) {
+  margin-top: 10px;
 }

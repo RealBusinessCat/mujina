@@ -201,4 +201,103 @@ mod tests {
         );
         assert!(APP_JS.trim_end().ends_with("})();"));
     }
+
+    /// The separate Pool & Tuning Settings pane is gone; its pool form now
+    /// lives inside Pool & Shares, hidden until the Edit button is used.
+    #[test]
+    fn pool_settings_pane_is_folded_into_pool_and_shares() {
+        assert!(!INDEX_HTML.contains("Pool and Tuning Settings"));
+        assert!(!INDEX_HTML.contains("Pool &amp; Tuning Settings"));
+        let panel = INDEX_HTML
+            .split(r#"<section class="panel" aria-label="Pool and Shares">"#)
+            .nth(1)
+            .and_then(|rest| rest.split("</section>").next())
+            .expect("Pool & Shares panel");
+        assert!(panel.contains(r#"id="pool-edit-btn""#));
+        assert!(
+            panel.contains(
+                r#"<form id="config-form" class="config-form" autocomplete="off" hidden>"#
+            )
+        );
+        for id in [
+            "cfg-pool-url",
+            "cfg-pool-user",
+            "cfg-pool-pass",
+            "cfg-pool-authority",
+            "cfg-fallback-url",
+            "cfg-fallback-user",
+            "cfg-fallback-pass",
+            "cfg-fallback-authority",
+            "save-config-btn",
+            "cancel-config-btn",
+        ] {
+            assert!(panel.contains(&format!(r#"id="{id}""#)), "missing {id}");
+        }
+        // The old auto-fit strip grid and fallback cells are gone.
+        assert!(!INDEX_HTML.contains("strip-grid"));
+        assert!(!INDEX_HTML.contains("fallback-kv"));
+        assert!(!STYLE_CSS.contains(".strip-grid"));
+    }
+
+    /// Read-only Pool & Shares: the connection badge is the first item of
+    /// the primary row, and the fallback pool is its own row underneath
+    /// with its own badge on the left, hidden when no fallback exists.
+    #[test]
+    fn pool_rows_put_status_badges_on_the_left() {
+        let view = INDEX_HTML
+            .split(r#"<div id="pool-view""#)
+            .nth(1)
+            .and_then(|rest| rest.split(r#"<form id="config-form""#).next())
+            .expect("pool view");
+        let primary = view.find(r#"id="pool-primary-row""#).expect("primary row");
+        let badge = view
+            .find(r#"id="pool-status-badge""#)
+            .expect("primary badge");
+        let active = view.find(r#"id="pool-active""#).expect("active pool");
+        let fallback = view
+            .find(r#"id="pool-fallback-row" hidden"#)
+            .expect("fallback row");
+        let fb_badge = view
+            .find(r#"id="fallback-status-badge""#)
+            .expect("fallback badge");
+        let fb_url = view
+            .find(r#"id="fallback-pool-url""#)
+            .expect("fallback url");
+        assert!(primary < badge && badge < active && active < fallback);
+        assert!(fallback < fb_badge && fb_badge < fb_url);
+        // The header no longer carries the badge; Edit sits top right.
+        let header = INDEX_HTML
+            .split(r#"<section class="panel" aria-label="Pool and Shares">"#)
+            .nth(1)
+            .and_then(|rest| rest.split(r#"<div id="pool-view""#).next())
+            .expect("pool header");
+        assert!(!header.contains("pool-status-badge"));
+        assert!(header.contains(r#"id="pool-edit-btn""#));
+        // Shared columns line the fallback row up under the primary row,
+        // and pool URLs stay on one line on desktop widths.
+        assert!(STYLE_CSS.contains("grid-template-columns: subgrid;"));
+        assert!(STYLE_CSS.contains(".pool-url-kv .v {"));
+        assert!(APP_JS.contains(r#"el("pool-fallback-row").hidden = !hasFallback;"#));
+    }
+
+    /// Edit opens the form, Cancel discards edits, and a successful save
+    /// returns to the read-only view and shows the reboot prompt, whose
+    /// Reboot Now button uses the shared confirmed reboot request.
+    #[test]
+    fn pool_edit_save_shows_reboot_prompt() {
+        assert!(APP_JS.contains(r#"el("pool-edit-btn").addEventListener("click""#));
+        assert!(APP_JS.contains(r#"el("cancel-config-btn").addEventListener("click""#));
+        assert!(APP_JS.contains("setPoolEditing(true);"));
+        assert!(APP_JS.contains("setPoolEditing(false);"));
+        assert!(APP_JS.contains(r#"el("pool-reboot-prompt").hidden = false;"#));
+        assert!(INDEX_HTML.contains("Pool settings saved. Reboot the miner to apply changes."));
+        assert!(INDEX_HTML.contains(r#"id="pool-reboot-btn""#));
+        assert!(INDEX_HTML.contains(r#"id="pool-reboot-dismiss""#));
+        assert!(APP_JS.contains(r#"requestReboot(el("pool-reboot-btn"));"#));
+        assert!(APP_JS.contains(r#"requestReboot(el("reboot-btn"));"#));
+        assert!(APP_JS.contains(r#"body: JSON.stringify({ confirm: true }),"#));
+        // Same save contract: blank passwords are sent and CSRF header kept.
+        assert!(APP_JS.contains(r#"fetch("/api/v1/config"#));
+        assert!(APP_JS.contains(r#""X-Mujina-Action": "1"#));
+    }
 }

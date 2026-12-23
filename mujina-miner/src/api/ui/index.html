@@ -84,19 +84,85 @@
     <section class="panel" aria-label="Pool and Shares">
       <div class="panel-header">
         <h2>Pool &amp; Shares</h2>
-        <span id="pool-status-badge" class="badge badge-muted">—</span>
+        <button id="pool-edit-btn" type="button" class="btn btn-secondary btn-small">Edit</button>
       </div>
-      <div class="strip-grid">
-        <div class="kv"><span class="k">Active Pool</span><span id="pool-active" class="v mono">—</span></div>
-        <div class="kv"><span class="k">Pool URL</span><span id="pool-url" class="v mono">—</span></div>
-        <div class="kv"><span class="k">Worker</span><span id="pool-worker" class="v mono">—</span></div>
-        <div class="kv"><span class="k">Difficulty</span><span id="pool-diff" class="v mono">—</span></div>
-        <div class="kv"><span class="k">Shares (Sub / Acc / Rej / Stale)</span><span id="pool-shares" class="v mono">—</span></div>
+      <!-- Read-only view: one horizontal row per pool, status badge on the left. -->
+      <div id="pool-view" class="pool-rows">
+        <div class="pool-row" id="pool-primary-row">
+          <div class="pool-status"><span id="pool-status-badge" class="badge badge-muted">—</span></div>
+          <div class="kv"><span class="k">Active Pool</span><span id="pool-active" class="v mono">—</span></div>
+          <div class="kv pool-url-kv"><span class="k">Pool URL</span><span id="pool-url" class="v mono">—</span></div>
+          <div class="kv"><span class="k">Worker</span><span id="pool-worker" class="v mono">—</span></div>
+          <div class="kv"><span class="k">Difficulty</span><span id="pool-diff" class="v mono">—</span></div>
+          <div class="kv"><span class="k">Shares (Sub / Acc / Rej / Stale)</span><span id="pool-shares" class="v mono">—</span></div>
+        </div>
         <!-- Shown only while the running daemon has a fallback pool. -->
-        <div class="kv fallback-kv" id="fallback-url-kv" hidden><span class="k">Fallback Pool URL</span><span id="fallback-pool-url" class="v mono">—</span></div>
-        <div class="kv fallback-kv" id="fallback-worker-kv" hidden><span class="k">Fallback Worker</span><span id="fallback-pool-worker" class="v mono">—</span></div>
-        <div class="kv fallback-kv" id="fallback-status-kv" hidden><span class="k">Fallback Status</span><span id="fallback-pool-status" class="v mono">—</span></div>
+        <div class="pool-row" id="pool-fallback-row" hidden>
+          <div class="pool-status"><span id="fallback-status-badge" class="badge badge-muted">—</span></div>
+          <div class="kv"><span class="k">Role</span><span id="fallback-role" class="v mono">Fallback</span></div>
+          <div class="kv pool-url-kv"><span class="k">Fallback Pool URL</span><span id="fallback-pool-url" class="v mono">—</span></div>
+          <div class="kv"><span class="k">Fallback Worker</span><span id="fallback-pool-worker" class="v mono">—</span></div>
+        </div>
       </div>
+      <!-- Edit mode: the saved pool settings, revealed by the Edit button. -->
+      <form id="config-form" class="config-form" autocomplete="off" hidden>
+        <!-- Primary and fallback pools are stacked vertically, each with its own fields. -->
+        <fieldset class="pool-group">
+          <legend>Primary Pool</legend>
+          <div class="form-grid">
+            <label class="field">
+              <span>Pool URL</span>
+              <input id="cfg-pool-url" name="pool_url" type="text" placeholder="stratum+tcp://pool.example.com:3333" required>
+            </label>
+            <label class="field">
+              <span>Worker</span>
+              <input id="cfg-pool-user" name="pool_user" type="text" placeholder="worker.1" required>
+            </label>
+            <label class="field">
+              <span>Pool Password</span>
+              <input id="cfg-pool-pass" name="pool_pass" type="password" placeholder="x">
+            </label>
+            <label class="field">
+              <span>SV2 Authority Public Key (optional)</span>
+              <input id="cfg-pool-authority" name="pool_authority_pubkey" type="text" placeholder="Base58Check key for stratum2+tcp:// or sv2://" spellcheck="false" autocomplete="off">
+            </label>
+          </div>
+        </fieldset>
+        <fieldset class="pool-group">
+          <legend>Fallback Pool</legend>
+          <div class="form-grid">
+            <label class="field">
+              <span>Fallback Pool URL (optional)</span>
+              <input id="cfg-fallback-url" name="fallback_pool_url" type="text" placeholder="Leave blank for no fallback">
+            </label>
+            <label class="field">
+              <span>Fallback Worker</span>
+              <input id="cfg-fallback-user" name="fallback_pool_user" type="text" placeholder="Same as primary worker">
+            </label>
+            <label class="field">
+              <span>Fallback Password</span>
+              <input id="cfg-fallback-pass" name="fallback_pool_pass" type="password" placeholder="x">
+            </label>
+            <label class="field">
+              <span>Fallback SV2 Authority Public Key (optional)</span>
+              <input id="cfg-fallback-authority" name="fallback_pool_authority_pubkey" type="text" placeholder="Base58Check key for stratum2+tcp:// or sv2://" spellcheck="false" autocomplete="off">
+            </label>
+          </div>
+        </fieldset>
+        <div class="form-actions">
+          <button id="save-config-btn" type="submit" class="btn btn-primary">Save</button>
+          <button id="cancel-config-btn" type="button" class="btn btn-secondary">Cancel</button>
+          
+        </div>
+      </form>
+      <!-- Shown after a successful save: pool changes apply on the next reboot. -->
+      <div id="pool-reboot-prompt" class="reboot-prompt" role="status" hidden>
+        <span class="reboot-prompt-text">Pool settings saved. Reboot the miner to apply changes.</span>
+        <button id="pool-reboot-btn" type="button" class="btn btn-danger btn-small">Reboot Now</button>
+        <button id="pool-reboot-dismiss" type="button" class="btn btn-secondary btn-small">Dismiss</button>
+      </div>
+      <!-- Status messages for pool save, reboot and fresh autotune actions. -->
+      <div id="action-status" class="action-status pool-action-status" role="status" aria-live="polite"></div>
     </section>
 
     <section class="panel" aria-label="Hashboards">
@@ -199,62 +265,6 @@
       <div id="chip-grids" class="chip-grids">
         <span class="muted">Waiting for chip telemetry...</span>
       </div>
-    </section>
-
-    <section class="panel" aria-label="Pool and Tuning Settings">
-      <div class="panel-header">
-        <h2>Pool &amp; Tuning Settings</h2>
-        <span id="config-path" class="muted small mono"></span>
-      </div>
-      <form id="config-form" class="config-form" autocomplete="off">
-        <!-- Primary and fallback pools are stacked vertically, each with its own fields. -->
-        <fieldset class="pool-group">
-          <legend>Primary Pool</legend>
-          <div class="form-grid">
-            <label class="field">
-              <span>Pool URL</span>
-              <input id="cfg-pool-url" name="pool_url" type="text" placeholder="stratum+tcp://pool.example.com:3333" required>
-            </label>
-            <label class="field">
-              <span>Worker</span>
-              <input id="cfg-pool-user" name="pool_user" type="text" placeholder="worker.1" required>
-            </label>
-            <label class="field">
-              <span>Pool Password</span>
-              <input id="cfg-pool-pass" name="pool_pass" type="password" placeholder="x">
-            </label>
-            <label class="field">
-              <span>SV2 Authority Public Key (optional)</span>
-              <input id="cfg-pool-authority" name="pool_authority_pubkey" type="text" placeholder="Base58Check key for stratum2+tcp:// or sv2://" spellcheck="false" autocomplete="off">
-            </label>
-          </div>
-        </fieldset>
-        <fieldset class="pool-group">
-          <legend>Fallback Pool</legend>
-          <div class="form-grid">
-            <label class="field">
-              <span>Fallback Pool URL (optional)</span>
-              <input id="cfg-fallback-url" name="fallback_pool_url" type="text" placeholder="Leave blank for no fallback">
-            </label>
-            <label class="field">
-              <span>Fallback Worker</span>
-              <input id="cfg-fallback-user" name="fallback_pool_user" type="text" placeholder="Same as primary worker">
-            </label>
-            <label class="field">
-              <span>Fallback Password</span>
-              <input id="cfg-fallback-pass" name="fallback_pool_pass" type="password" placeholder="x">
-            </label>
-            <label class="field">
-              <span>Fallback SV2 Authority Public Key (optional)</span>
-              <input id="cfg-fallback-authority" name="fallback_pool_authority_pubkey" type="text" placeholder="Base58Check key for stratum2+tcp:// or sv2://" spellcheck="false" autocomplete="off">
-            </label>
-          </div>
-        </fieldset>
-        <div class="form-actions">
-          <button id="save-config-btn" type="submit" class="btn btn-primary">Save Settings</button>
-          <span id="action-status" class="action-status" role="status" aria-live="polite"></span>
-        </div>
-      </form>
     </section>
 
     <footer class="footer">

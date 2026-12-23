@@ -3,6 +3,8 @@
 
   const REFRESH_MS = 5000;
   let formInitialized = false;
+  // Last saved pool settings reported by the feed (never includes passwords).
+  let savedConfig = null;
   let timerId = null;
   let fanFormDirty = false;
   let fanSelectedMode = null;
@@ -515,14 +517,19 @@
           : "Primary";
     el("pool-worker").textContent = pool.worker || "—";
     const hasFallback = Boolean(pool.fallback_url);
-    document.querySelectorAll(".fallback-kv").forEach((node) => {
-      node.hidden = !hasFallback;
-    });
+    el("pool-fallback-row").hidden = !hasFallback;
     if (hasFallback) {
       el("fallback-pool-url").textContent = pool.fallback_url;
       el("fallback-pool-worker").textContent = pool.fallback_worker || "—";
-      const st = pool.fallback_status || "—";
-      el("fallback-pool-status").textContent = st.charAt(0).toUpperCase() + st.slice(1);
+      // The fallback badge sits on the left of its own row.
+      const st = pool.fallback_status || "";
+      const fallbackBadge = {
+        active: ["Active", "badge-running"],
+        standby: ["Standby", "badge-muted"],
+        disconnected: ["Disconnected", "badge-fault"],
+      }[st] || ["—", "badge-muted"];
+      setBadge(el("fallback-status-badge"), fallbackBadge[0], fallbackBadge[1]);
+      el("fallback-role").textContent = st === "active" ? "Fallback (mining)" : "Fallback";
     }
     setMetricText(el("pool-diff"), pool.difficulty == null ? "—" : String(pool.difficulty));
 
@@ -556,14 +563,11 @@
     renderChipGrids(feed.chains || []);
 
     if (feed.config) {
-      el("config-path").textContent = feed.config.config_path || "";
+      savedConfig = feed.config;
+      // Fill the form once; afterwards only Edit or Cancel reload it, so
+      // polls never overwrite what the user is typing.
       if (!formInitialized) {
-        el("cfg-pool-url").value = feed.config.pool_url || "";
-        el("cfg-pool-user").value = feed.config.pool_user || "";
-        el("cfg-fallback-url").value = feed.config.fallback_pool_url || "";
-        el("cfg-fallback-user").value = feed.config.fallback_pool_user || "";
-        el("cfg-pool-authority").value = feed.config.pool_authority_pubkey || "";
-        el("cfg-fallback-authority").value = feed.config.fallback_pool_authority_pubkey || "";
+        fillPoolForm();
         formInitialized = true;
       }
     }
@@ -754,11 +758,51 @@
     node.className = "action-status " + (ok ? "status-ok" : "status-err");
   }
 
+  // Copy the saved pool settings into the edit form. Password inputs stay
+  // blank: a blank password on save keeps the saved one.
+  function fillPoolForm() {
+    const cfg = savedConfig || {};
+    el("cfg-pool-url").value = cfg.pool_url || "";
+    el("cfg-pool-user").value = cfg.pool_user || "";
+    el("cfg-fallback-url").value = cfg.fallback_pool_url || "";
+    el("cfg-fallback-user").value = cfg.fallback_pool_user || "";
+    el("cfg-pool-authority").value = cfg.pool_authority_pubkey || "";
+    el("cfg-fallback-authority").value = cfg.fallback_pool_authority_pubkey || "";
+    el("cfg-pool-pass").value = "";
+    el("cfg-fallback-pass").value = "";
+  }
+
+  // Switch Pool & Shares between the read-only rows and the edit form.
+  function setPoolEditing(editing) {
+    el("pool-view").hidden = editing;
+    el("config-form").hidden = !editing;
+    el("pool-edit-btn").hidden = editing;
+  }
+
+  el("pool-edit-btn").addEventListener("click", () => {
+    fillPoolForm();
+    el("pool-reboot-prompt").hidden = true;
+    setActionStatus("", true);
+    setPoolEditing(true);
+    el("cfg-pool-url").focus();
+  });
+
+  el("cancel-config-btn").addEventListener("click", () => {
+    fillPoolForm();
+    setActionStatus("", true);
+    setPoolEditing(false);
+  });
+
+  el("pool-reboot-dismiss").addEventListener("click", () => {
+    el("pool-reboot-prompt").hidden = true;
+  });
+
   el("config-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const saveBtn = el("save-config-btn");
     saveBtn.disabled = true;
-    setActionStatus("Saving...", true);
+    saveBtn.textContent = "Saving...";
+    setActionStatus("", true);
 
     const payload = {
       pool_url: el("cfg-pool-url").value.trim(),
@@ -783,26 +827,39 @@
       });
       const body = await resp.json().catch(() => ({}));
       if (!resp.ok) {
+        // Stay in edit mode so the user can fix the problem.
         setActionStatus(body.error || "Failed to save settings (HTTP " + resp.status + ")", false);
       } else {
-        el("cfg-pool-pass").value = "";
-        el("cfg-fallback-pass").value = "";
-        setActionStatus(body.message || "Settings saved.", true);
+        // Remember what was saved until the next feed poll confirms it.
+        savedConfig = Object.assign({}, savedConfig, {
+          pool_url: payload.pool_url,
+          pool_user: payload.pool_user,
+          fallback_pool_url: payload.fallback_pool_url,
+          fallback_pool_user: payload.fallback_pool_user,
+          pool_authority_pubkey: payload.pool_authority_pubkey,
+          fallback_pool_authority_pubkey: payload.fallback_pool_authority_pubkey,
+        });
+        fillPoolForm();
+        setPoolEditing(false);
+        el("pool-reboot-prompt").hidden = false;
+        refresh();
       }
     } catch (_err) {
       setActionStatus("Network error while saving settings.", false);
     } finally {
       saveBtn.disabled = false;
+      saveBtn.textContent = "Save";
     }
   });
 
-  el("reboot-btn").addEventListener("click", async () => {
+  // Ask for confirmation, then request a graceful reboot. Shared by the
+  // header Reboot Miner button and the Reboot Now button in the prompt.
+  async function requestReboot(btn) {
     const ok = window.confirm(
       "Shut down hashboards cleanly and reboot this Antminer S9 now?"
     );
     if (!ok) return;
 
-    const btn = el("reboot-btn");
     btn.disabled = true;
     setActionStatus("Initiating graceful reboot...", true);
 
@@ -828,6 +885,14 @@
       setActionStatus("Network error while requesting reboot.", false);
       btn.disabled = false;
     }
+  }
+
+  el("pool-reboot-btn").addEventListener("click", () => {
+    requestReboot(el("pool-reboot-btn"));
+  });
+
+  el("reboot-btn").addEventListener("click", () => {
+    requestReboot(el("reboot-btn"));
   });
 
   refresh();
