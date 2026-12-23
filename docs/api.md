@@ -42,9 +42,9 @@ UI is available at `/swagger-ui` for interactive browsing.
 
 The Antminer S9 web UI also uses a small set of endpoints outside
 `/api/v0`: `GET /api/v1/feed`, `GET /metrics`, and `POST` requests to
-`/api/v1/config`, `/api/v1/fan`, `/api/v1/autotune/reset` and
-`/api/v1/reboot`. Despite the prefix they are not a stable successor
-of the v0 API. They are described in
+`/api/v1/config`, `/api/v1/fan`, `/api/v1/autotune/reset`,
+`/api/v1/hashboard` and `/api/v1/reboot`. Despite the prefix they
+are not a stable successor of the v0 API. They are described in
 [the Antminer S9 guide](antminer-s9.md#web-ui-and-live-data-feeds).
 
 ## Versioning

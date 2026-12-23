@@ -1104,6 +1104,49 @@ The page at `/` refreshes every 5 s and shows:
 Green confirmations fade after a few seconds. Errors, and the reboot
 prompt after a pool save, stay until dismissed or replaced.
 
+### Hashboard switches
+
+The Hashboards card has an **On** / **Off** switch for each board (J6,
+J7, J8). A switch does not turn a board on or off straight away: it
+saves the choice, and the miner uses it **the next time it starts**.
+
+- The choice is saved as `MUJINA_S9_CHAINS_OFF` in the env file at
+  `MUJINA_CONFIG_PATH`: a comma separated list of the connectors that
+  stay off, for example `MUJINA_S9_CHAINS_OFF=7`. Only that line
+  changes, and the file is replaced atomically. When every board is on
+  the line is removed. Unset or empty means every board is on, as
+  before this setting existed. You can also set it by hand.
+- It is a separate setting from `MUJINA_S9_CHAINS`. That one lists the
+  connectors the miner looks at; a board left out of it is not seen at
+  all, so it could not be shown as off or switched back on.
+- Turning a board off asks for confirmation first.
+- While a change is waiting, the board's row says so (for example "On
+  now, off after restart") and the card shows **Applies at next start**
+  with an **Apply now** button. Apply now reboots the whole miner after
+  a confirmation; all hashboards stop for about a minute. Flipping the
+  switch back clears the pending note.
+- At start, a board that is switched off gets no work and its supply is
+  turned off explicitly. The other boards, the fans and the thermal
+  protection work as normal.
+- A switched-off board shows **Off** in the Hashboards table, not a
+  fault, and is left out of the expected hashrate, the estimated power,
+  the chip health matrix and the below-expected warning.
+- With every board off the miner state is `hashboards_off` (shown as
+  **Off**, "All hashboards are off"), not a fault. The switches stay
+  available so a board can be switched back on.
+- The autotuner skips a switched-off board but keeps its lines in the
+  saved profile. Switching the board back on uses them; it does not
+  start a new tune. **Force New Autotune** keeps them too.
+- The switches are sent as `POST /api/v1/hashboard` with
+  `{"chain": 7, "on": false, "confirm": true}` (`confirm` is needed
+  only to turn a board off). It has the same Host and Origin checks as
+  the other control endpoints. It answers 400 for a board that is not
+  in this miner, 409 while another change is being saved or the miner
+  is rebooting, and 500 when the setting could not be saved, in which
+  case nothing was changed. `/api/v1/feed` lists the boards under
+  `hashboards`, each with `chain`, `on` (this run) and
+  `on_after_restart` (the saved choice).
+
 ### Endpoints
 
 | Endpoint | Format | Purpose |
