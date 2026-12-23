@@ -242,11 +242,13 @@
     return td;
   }
 
-  function renderChains(chains) {
+  function renderChains(chains, hashboards) {
     const tbody = el("chains-tbody");
     tbody.replaceChildren();
+    // Boards switched off for this run: one plain "off" row each.
+    const offBoards = (hashboards || []).filter((b) => !b.on);
 
-    if (!Array.isArray(chains) || chains.length === 0) {
+    if ((!Array.isArray(chains) || chains.length === 0) && offBoards.length === 0) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 9;
@@ -300,6 +302,20 @@
           ? "-" + ch.trimmed_down_chips + " / +" + ch.nudged_up_chips
           : "—";
       tr.appendChild(makeCell(trimText, "mono"));
+      tbody.appendChild(tr);
+    }
+
+    for (const b of offBoards) {
+      const tr = document.createElement("tr");
+      tr.appendChild(makeCell("J" + b.chain, "mono"));
+      const statusTd = document.createElement("td");
+      const badge = document.createElement("span");
+      setBadge(badge, "off", "badge-muted");
+      statusTd.appendChild(badge);
+      tr.appendChild(statusTd);
+      const rest = makeCell("Switched off: no power, no work", "muted");
+      rest.colSpan = 7;
+      tr.appendChild(rest);
       tbody.appendChild(tr);
     }
   }
@@ -491,6 +507,7 @@
       "rebooting",
       "awaiting_pool_setup",
       "warming_up",
+      "hashboards_off",
     ]);
     const st = allowedStates.has(feed.state) ? feed.state : "booting";
     setBadge(el("state-badge"), feed.state_label || st, "badge-" + st);
@@ -603,7 +620,8 @@
       setBadge(el("pool-status-badge"), "Disconnected", "badge-fault");
     }
 
-    renderChains(feed.chains || []);
+    renderChains(feed.chains || [], feed.hashboards);
+    renderHashboardSwitches(feed.hashboards || []);
     renderFans(feed.fans || []);
     renderFanControl(feed.fan_control);
 
@@ -953,11 +971,115 @@
     }
   });
 
+  // Hashboard switches, one per board. A change is saved at once and takes
+  // effect the next time the miner starts; until then the note says so.
+  // The switches are built once and updated in place, so keyboard focus
+  // survives the 5 s refresh.
+  let switchSaving = false;
+
+  function renderHashboardSwitches(boards) {
+    const box = el("hashboard-switches");
+    box.hidden = boards.length === 0;
+    const ids = boards.map((b) => b.chain).join(",");
+    if (box.dataset.chains !== ids) {
+      box.dataset.chains = ids;
+      box.replaceChildren();
+      for (const b of boards) {
+        const item = document.createElement("div");
+        item.className = "hb-switch";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "switch";
+        btn.id = "hb-switch-" + b.chain;
+        btn.setAttribute("role", "switch");
+        btn.setAttribute("aria-label", "Hashboard J" + b.chain);
+        btn.setAttribute("aria-describedby", "hb-note-" + b.chain);
+        const track = document.createElement("span");
+        track.className = "switch-track";
+        track.setAttribute("aria-hidden", "true");
+        track.appendChild(document.createElement("span")).className = "switch-thumb";
+        const text = document.createElement("span");
+        text.className = "switch-text";
+        btn.append(track, text);
+        btn.addEventListener("click", () => toggleHashboard(b.chain, btn));
+        const name = document.createElement("span");
+        name.className = "hb-switch-name mono";
+        name.textContent = "J" + b.chain;
+        const note = document.createElement("span");
+        note.className = "hb-switch-note muted small";
+        note.id = "hb-note-" + b.chain;
+        item.append(name, btn, note);
+        box.appendChild(item);
+      }
+    }
+    if (switchSaving) return;
+    for (const b of boards) {
+      const btn = el("hb-switch-" + b.chain);
+      if (!btn) continue;
+      setSwitch(btn, b.on_after_restart);
+      // The switch shows the saved setting; the note shows what runs now.
+      el("hb-note-" + b.chain).textContent =
+        b.on === b.on_after_restart
+          ? ""
+          : b.on
+            ? "On now, off after restart"
+            : "Off now, on after restart";
+    }
+    el("hashboard-pending").hidden = !boards.some((b) => b.on !== b.on_after_restart);
+  }
+
+  function setSwitch(btn, on) {
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+    btn.querySelector(".switch-text").textContent = on ? "On" : "Off";
+  }
+
+  // Saves one switch. Turning a board off asks first; a failed save puts
+  // the switch back and says why.
+  async function toggleHashboard(chain, btn) {
+    if (switchSaving) return;
+    const wasOn = btn.getAttribute("aria-checked") === "true";
+    const turnOn = !wasOn;
+    if (!turnOn && !window.confirm(
+      "Turn hashboard J" + chain + " off? It stops hashing the next time the miner starts."
+    )) {
+      return;
+    }
+    switchSaving = true;
+    const all = document.querySelectorAll("#hashboard-switches .switch");
+    all.forEach((b) => { b.disabled = true; });
+    btn.querySelector(".switch-text").textContent = "Saving…";
+    try {
+      const resp = await fetch("/api/v1/hashboard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Mujina-Action": "1" },
+        body: JSON.stringify({ chain: chain, on: turnOn, confirm: !turnOn }),
+      });
+      const body = await resp.json().catch(() => ({}));
+      if (resp.ok) {
+        setSwitch(btn, turnOn);
+        setStatus(el("hashboard-status"), "action-status", body.message || "Saved.", true);
+      } else {
+        setSwitch(btn, wasOn);
+        setStatus(el("hashboard-status"), "action-status",
+          body.error || "Failed to save the hashboard setting (HTTP " + resp.status + ")", false);
+      }
+    } catch (_err) {
+      setSwitch(btn, wasOn);
+      setStatus(el("hashboard-status"), "action-status", "Network error while saving the switch.", false);
+    } finally {
+      switchSaving = false;
+      all.forEach((b) => { b.disabled = false; });
+      btn.focus();
+      refresh();
+    }
+  }
+
   // Ask for confirmation, then request a graceful reboot. Shared by the
-  // header Reboot Miner button and the Reboot Now button in the prompt.
-  async function requestReboot(btn) {
+  // header Reboot Miner button, the pool prompt's Reboot Now button and
+  // the hashboard switches' Apply now button.
+  async function requestReboot(btn, question) {
     const ok = window.confirm(
-      "Shut down hashboards cleanly and reboot this Antminer S9 now?"
+      question || "Shut down hashboards cleanly and reboot this Antminer S9 now?"
     );
     if (!ok) return;
 
@@ -994,6 +1116,13 @@
 
   el("reboot-btn").addEventListener("click", () => {
     requestReboot(el("reboot-btn"));
+  });
+
+  el("hashboard-apply-btn").addEventListener("click", () => {
+    requestReboot(
+      el("hashboard-apply-btn"),
+      "Apply the hashboard switches now? The whole miner reboots, and all hashboards stop for about a minute."
+    );
   });
 
   refresh();

@@ -180,6 +180,7 @@ body {
 .dot-running { background: var(--status-green); }
 .dot-booting,
 .dot-warming_up { background: var(--status-blue); }
+.dot-hashboards_off { background: var(--muted); }
 .dot-tuning_chains,
 .dot-tuning_chips { background: var(--status-purple); }
 .dot-degraded,
@@ -221,6 +222,7 @@ body {
 .badge-degraded { color: var(--status-amber); background: var(--amber-bg); border-color: var(--amber); }
 .badge-fault,
 .badge-rebooting { color: var(--status-red); background: var(--red-bg); border-color: var(--red); }
+.badge-hashboards_off,
 .badge-muted { color: var(--muted); background: var(--panel-alt); border-color: var(--border); }
 
 .summary-grid {
@@ -1129,4 +1131,86 @@ tbody tr:last-child td {
 
 :root[data-theme="light"] .theme-icon-moon {
   display: block;
+}
+
+/* Hashboard switches: a track and thumb drawn from the theme colours, with
+   the On/Off text beside them so the state never relies on colour alone. */
+.hashboard-switches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-bottom: 12px;
+}
+
+.hb-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.switch:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.switch:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.switch-track {
+  position: relative;
+  width: 34px;
+  height: 18px;
+  flex: none;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel-alt);
+  transition: background 0.15s;
+}
+
+.switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--muted);
+  transition: transform 0.15s;
+}
+
+.switch[aria-checked="true"] .switch-track {
+  border-color: var(--green);
+  background: var(--green-bg);
+}
+
+.switch[aria-checked="true"] .switch-thumb {
+  background: var(--status-green);
+  transform: translateX(16px);
+}
+
+.switch-text {
+  min-width: 3.5em;
+  text-align: left;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .switch-track,
+  .switch-thumb {
+    transition: none;
+  }
 }

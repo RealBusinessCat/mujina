@@ -177,6 +177,13 @@
         <h2>Hashboards</h2>
         <span id="power-note" class="muted small"></span>
       </div>
+      <!-- One switch per hashboard; a change applies at the next start. -->
+      <div id="hashboard-switches" class="hashboard-switches" role="group" aria-label="Hashboard switches" hidden></div>
+      <div id="hashboard-pending" class="reboot-prompt" role="status" hidden>
+        <span class="reboot-prompt-text">Applies at next start. The switches are saved; the miner uses them the next time it starts.</span>
+        <button id="hashboard-apply-btn" type="button" class="btn btn-danger btn-small">Apply now</button>
+      </div>
+      <div id="hashboard-status" class="action-status" role="status" aria-live="polite"></div>
       <div class="table-wrap">
         <table>
           <thead>

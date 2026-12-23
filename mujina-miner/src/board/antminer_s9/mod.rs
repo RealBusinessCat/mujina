@@ -100,8 +100,8 @@ use crate::asic::hash_thread::HashThread;
 use crate::types::Temperature as ApiTemperature;
 
 use autotuner::{
-    AutotuneMode, AutotunePolicy, Autotuner, AutotunerConfig, ChainSnapshot, DEFAULT_PROFILE_PATH,
-    TuneAction, TuneProfile, validate_profile_path,
+    AutotuneMode, AutotunePolicy, Autotuner, AutotunerConfig, ChainProfile, ChainSnapshot,
+    DEFAULT_PROFILE_PATH, TuneAction, TuneProfile, validate_profile_path,
 };
 use fan::FanControl;
 use gpio::Gpio;
@@ -137,6 +137,9 @@ pub mod env {
     pub const ENABLE: &str = "MUJINA_S9_ENABLE";
     /// Comma-separated connectors to use (default: auto-detect J6-J8).
     pub const CHAINS: &str = "MUJINA_S9_CHAINS";
+    /// Comma-separated connectors switched off from the web UI (default:
+    /// none). Read at start only; an off board stays unpowered.
+    pub const CHAINS_OFF: &str = "MUJINA_S9_CHAINS_OFF";
     /// Fixed fan duty in percent; disables closed-loop fan control.
     pub const FAN_SPEED: &str = "MUJINA_S9_FAN_SPEED";
     /// Closed-loop fan target temperature in °C (default 70).
@@ -214,6 +217,9 @@ pub struct S9Config {
     /// Whether [`Self::chains`] came from [`env::CHAINS`]: a missing board is
     /// then worth a warning rather than a note.
     pub chains_explicit: bool,
+    /// Connectors switched off ([`env::CHAINS_OFF`]): held unpowered at start,
+    /// given no work, and left out of the autotuner (their saved tuning is kept).
+    pub chains_off: Vec<u8>,
     pub fan: FanMode,
     /// Default hashboard voltage.
     pub voltage: Voltage,
@@ -285,6 +291,21 @@ fn read_system_ram_mib() -> Option<u64> {
     std::fs::read_to_string("/proc/meminfo")
         .ok()
         .and_then(|s| parse_meminfo_mib(&s))
+}
+
+/// Parses a comma-separated list of connectors 1-8 (duplicates dropped).
+fn parse_connector_list(name: &str, raw: &str) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    for part in raw.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        let n: u8 = parse_num(name, part)?;
+        if !(1..=8).contains(&n) {
+            bail!("{name}: connector {n} out of range (1-8)");
+        }
+        if !out.contains(&n) {
+            out.push(n);
+        }
+    }
+    Ok(out)
 }
 
 fn parse_num<T: std::str::FromStr>(name: &str, value: &str) -> Result<T> {
@@ -431,22 +452,18 @@ impl S9Config {
     fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
         let (chains, chains_explicit) = match get(env::CHAINS) {
             Some(v) => {
-                let mut chains = Vec::new();
-                for part in v.split(',').map(str::trim).filter(|p| !p.is_empty()) {
-                    let n: u8 = parse_num(env::CHAINS, part)?;
-                    if !(1..=8).contains(&n) {
-                        bail!("{}: connector {n} out of range (1-8)", env::CHAINS);
-                    }
-                    if !chains.contains(&n) {
-                        chains.push(n);
-                    }
-                }
+                let chains = parse_connector_list(env::CHAINS, &v)?;
                 if chains.is_empty() {
                     bail!("{}: no connectors listed", env::CHAINS);
                 }
                 (chains, true)
             }
             None => (S9_CONNECTORS.to_vec(), false),
+        };
+        // Unset or empty: every board is on, as before this setting existed.
+        let chains_off = match get(env::CHAINS_OFF) {
+            Some(v) => parse_connector_list(env::CHAINS_OFF, &v)?,
+            None => Vec::new(),
         };
 
         let fan = match get(env::FAN_SPEED) {
@@ -621,6 +638,7 @@ impl S9Config {
         Ok(Self {
             chains,
             chains_explicit,
+            chains_off,
             fan,
             voltage,
             chain_voltages,
@@ -848,6 +866,27 @@ fn run_with_single_drain_retry<T>(
             attempt()
         }
         Err(e) => Err(e),
+    }
+}
+
+/// Holds a switched-off hashboard unpowered: chips in reset and the PIC
+/// reset into its bootloader, which turns its DC-DC converter off. Errors
+/// are logged, not fatal: without the PIC heartbeat the converter also
+/// turns itself off about 10 s after the last run stopped.
+fn hold_chain_off(chain: u8, i2c: &Arc<Mutex<I2cBus>>) {
+    let result = (|| -> Result<()> {
+        // No Drop for Gpio: the line stays low after this returns.
+        Gpio::output(gpio::reset_gpio(chain)?, false)?;
+        Pic::new(PicI2c::new(Arc::clone(i2c), chain)?, chain).reset()
+    })();
+    match result {
+        Ok(()) => info!(chain, "Hashboard switched off: supply off, no work."),
+        Err(e) => warn!(
+            chain,
+            error = format!("{e:#}"),
+            "Hashboard switched off, but turning its supply off failed; the PIC \
+             turns it off about 10 s after the last heartbeat."
+        ),
     }
 }
 
@@ -1690,6 +1729,9 @@ struct S9Board {
     manual_safety_override: bool,
     /// Fixed duty requested in manual mode.
     manual_percent: Option<u8>,
+    /// Boards present but switched off (`MUJINA_S9_CHAINS_OFF`), held
+    /// unpowered for this run.
+    switched_off: Vec<u8>,
 }
 
 impl S9Board {
@@ -1774,6 +1816,7 @@ impl S9Board {
         let mut board = Self {
             probe_chains: Vec::new(),
             loops: Vec::new(),
+            switched_off: Vec::new(),
             stop: Arc::new(AtomicBool::new(false)),
             fault: Arc::new(AtomicBool::new(false)),
             fan: Arc::new(Mutex::new(fan)),
@@ -1833,6 +1876,14 @@ impl S9Board {
                     continue;
                 }
             }
+            if config.chains_off.contains(&chain) {
+                // Switched off: keep it unpowered and give it no work. A
+                // program restart may find it still on from the last run,
+                // so turn it off explicitly.
+                hold_chain_off(chain, &i2c);
+                board.switched_off.push(chain);
+                continue;
+            }
             let result = run_with_single_drain_retry(chain, abort, INIT_DELAY, || {
                 let state = bring_up_chain(chain, config, &devices, &i2c, abort)?;
                 info!(
@@ -1861,7 +1912,12 @@ impl S9Board {
             }
         }
         if board.probe_chains.is_empty() && ready.is_empty() {
-            bail!("no hashboard came up (see the errors above)");
+            if board.switched_off.is_empty() {
+                bail!("no hashboard came up (see the errors above)");
+            }
+            // Every board that came up is switched off: keep running for
+            // the web UI and the fans, so one can be switched back on.
+            info!(off = ?board.switched_off, "All hashboards are switched off.");
         }
 
         let fpga_info = ready
@@ -1977,6 +2033,22 @@ impl S9Board {
             // settings, never from a saved profile, so a new tune is fresh.
             let tune_starts = config.tune_starts(&active_chains);
             let at_cfg = config.autotuner_config();
+            // Switched-off boards keep their saved tuning in every profile
+            // this run saves (a forced tune too), for when they are on again.
+            let kept: BTreeMap<u8, ChainProfile> = if board.switched_off.is_empty() {
+                BTreeMap::new()
+            } else {
+                loaded_profile
+                    .clone()
+                    .or_else(|| TuneProfile::load(&config.tune_profile_path).ok())
+                    .map(|p| {
+                        p.chains
+                            .into_iter()
+                            .filter(|(c, _)| board.switched_off.contains(c))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
             board.autotuner = match config.autotune_policy {
                 AutotunePolicy::Off => Autotuner::disabled(at_cfg),
                 AutotunePolicy::Auto => match loaded_profile {
@@ -2007,6 +2079,7 @@ impl S9Board {
                     Autotuner::start_tuning(at_cfg, &tune_starts)?
                 }
             };
+            board.autotuner.keep_chains(kept);
         }
 
         // Tell the API whether a fresh autotune request would be acted on,
@@ -2038,18 +2111,34 @@ impl S9Board {
             info!("Fresh autotune requested, but autotuning is off; ignoring.");
             return;
         }
-        match std::fs::remove_file(&config.tune_profile_path) {
-            Ok(()) => {
-                info!(path = %config.tune_profile_path.display(), "Deleted saved autotune profile.")
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => warn!(error = %e, "Could not delete saved autotune profile."),
+        // Switched-off boards keep their saved lines: rewrite the profile
+        // with only those, so the boards that are on tune afresh.
+        let kept = self.autotuner.kept_profile();
+        match &kept {
+            Some(profile) => match profile.save_atomic(&config.tune_profile_path) {
+                Ok(()) => info!(
+                    path = %config.tune_profile_path.display(),
+                    kept = ?profile.chains.keys().collect::<Vec<_>>(),
+                    "Cleared saved autotune profile except switched-off hashboards."
+                ),
+                Err(e) => warn!(error = %e, "Could not rewrite saved autotune profile."),
+            },
+            None => match std::fs::remove_file(&config.tune_profile_path) {
+                Ok(()) => info!(
+                    path = %config.tune_profile_path.display(),
+                    "Deleted saved autotune profile."
+                ),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => warn!(error = %e, "Could not delete saved autotune profile."),
+            },
         }
         let chains: Vec<(u8, usize)> = self.loops.iter().map(|l| (l.chain, l.chips)).collect();
         let starts = config.tune_starts(&chains);
         match Autotuner::start_tuning(config.autotuner_config(), &starts) {
             Ok(fresh) => {
                 self.autotuner = fresh;
+                self.autotuner
+                    .keep_chains(kept.map(|p| p.chains).unwrap_or_default());
                 info!("Fresh autotune started from Stage 1.");
             }
             Err(e) => warn!(error = %e, "Could not restart the autotuner."),
@@ -2302,6 +2391,7 @@ impl S9Board {
             powers,
             chip_telemetry,
             autotuner: Some(self.autotuner.status()),
+            chains_off: self.switched_off.clone(),
             fan_control: Some(FanControlStatus {
                 mode: if self.manual_percent.is_some() {
                     "manual".into()
@@ -2583,6 +2673,28 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         S9Config::from_lookup(|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn hashboard_switches_parse_strictly_and_unset_means_all_on() {
+        // Unset or empty: every board on, exactly as before the setting.
+        assert!(cfg(&[]).unwrap().chains_off.is_empty());
+        assert!(cfg(&[(env::CHAINS_OFF, "")]).unwrap().chains_off.is_empty());
+        assert_eq!(cfg(&[]).unwrap().chains, [6, 7, 8]);
+        assert_eq!(cfg(&[(env::CHAINS_OFF, "7")]).unwrap().chains_off, [7]);
+        assert_eq!(
+            cfg(&[(env::CHAINS_OFF, " 8, 6,8 ")]).unwrap().chains_off,
+            [8, 6]
+        );
+        // Switching a board off never changes which connectors are looked at.
+        let c = cfg(&[(env::CHAINS_OFF, "6,7,8")]).unwrap();
+        assert_eq!(
+            (c.chains.as_slice(), c.chains_explicit),
+            ([6, 7, 8].as_slice(), false)
+        );
+        for bad in ["9", "0", "J7", "7;8", "-1"] {
+            assert!(cfg(&[(env::CHAINS_OFF, bad)]).is_err(), "{bad}");
+        }
     }
 
     #[test]

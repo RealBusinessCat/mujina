@@ -18,7 +18,7 @@ ENV_FILE=/etc/mujina-minerd.env
 is_allowed_key() {
 	case "$1" in
 		RUST_LOG|MUJINA_LOG|MUJINA_STOP_BOSMINER|\
-		MUJINA_S9_ENABLE|MUJINA_USB_DISABLE|MUJINA_S9_CHAINS|\
+		MUJINA_S9_ENABLE|MUJINA_USB_DISABLE|MUJINA_S9_CHAINS|MUJINA_S9_CHAINS_OFF|\
 		MUJINA_S9_VOLTAGE_MV|MUJINA_S9_VOLTAGE|MUJINA_S9_FREQ_MHZ|\
 		MUJINA_S9_CHAIN_VOLTAGES|MUJINA_S9_CHAIN_FREQS|MUJINA_S9_CHIP_FREQS|\
 		MUJINA_S9_MIDSTATES|MUJINA_S9_CHIP_DIFFICULTY|\
@@ -48,7 +48,9 @@ validate_kv() {
 			printf '%s' "$val" | grep -qE '^[0-9]+$' ;;
 		MUJINA_S9_VOLTAGE|MUJINA_S9_TARGET_TEMP_C)
 			printf '%s' "$val" | grep -qE '^[0-9]+(\.[0-9]+)?$' ;;
-		MUJINA_S9_CHAINS)
+		MUJINA_S9_CHAINS|MUJINA_S9_CHAINS_OFF)
+			# Connectors; CHAINS_OFF holds the boards switched off from
+			# the web UI (an empty value is skipped above: all boards on).
 			printf '%s' "$val" | grep -qE '^[1-8](,[1-8])*$' ;;
 		MUJINA_S9_CHAIN_VOLTAGES)
 			printf '%s' "$val" | grep -qE '^[1-8]:[0-9]+(\.[0-9]+)?(,[1-8]:[0-9]+(\.[0-9]+)?)*$' ;;

@@ -86,5 +86,18 @@ check "passes MUJINA_DUMMY_SOURCE=1" "$(run_start | grep -c '^MUJINA_DUMMY_SOURC
 printf 'MUJINA_DUMMY_SOURCE=yes\n' > "$TMP/mujina-minerd.env"
 check "rejects MUJINA_DUMMY_SOURCE=yes" "$(run_start | grep -c '^MUJINA_DUMMY_SOURCE=')" "0"
 
+# 6. Hashboard switches: a list of connectors passes; anything else does not.
+printf 'MUJINA_S9_CHAINS_OFF=7\n' > "$TMP/mujina-minerd.env"
+check "passes MUJINA_S9_CHAINS_OFF=7" "$(run_start | grep -c '^MUJINA_S9_CHAINS_OFF=7$')" "1"
+printf 'MUJINA_S9_CHAINS_OFF=6,8\n' > "$TMP/mujina-minerd.env"
+check "passes MUJINA_S9_CHAINS_OFF=6,8" "$(run_start | grep -c '^MUJINA_S9_CHAINS_OFF=6,8$')" "1"
+for bad in 9 '7;reboot' 'J7'; do
+	printf 'MUJINA_S9_CHAINS_OFF=%s\n' "$bad" > "$TMP/mujina-minerd.env"
+	check "rejects MUJINA_S9_CHAINS_OFF=$bad" "$(run_start | grep -c '^MUJINA_S9_CHAINS_OFF=')" "0"
+done
+printf 'MUJINA_S9_CHAINS_OFF=\n' > "$TMP/mujina-minerd.env"
+check "empty MUJINA_S9_CHAINS_OFF is not passed (all boards on)" \
+	"$(run_start | grep -c '^MUJINA_S9_CHAINS_OFF=')" "0"
+
 echo "mujina-minerd.init tests: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

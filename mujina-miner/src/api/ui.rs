@@ -556,4 +556,39 @@ mod tests {
         assert!(!APP_JS.contains("wall_watts.toFixed"));
         assert!(!APP_JS.contains("hashrate_ths).toFixed"));
     }
+
+    /// The hashboard switches are real switches that save for the next
+    /// start, say so, confirm before turning a board off, and reuse the
+    /// reboot flow for "Apply now".
+    #[test]
+    fn hashboard_switches_are_accessible_and_apply_at_the_next_start() {
+        assert!(APP_JS.contains(r#"btn.setAttribute("role", "switch");"#));
+        assert!(APP_JS.contains(r#"btn.setAttribute("aria-label", "Hashboard J" + b.chain);"#));
+        assert!(APP_JS.contains(r#"btn.setAttribute("aria-checked", on ? "true" : "false");"#));
+        assert!(APP_JS.contains(r#"textContent = on ? "On" : "Off";"#));
+        assert!(
+            APP_JS.contains(r#"btn.type = "button";"#),
+            "a native button, not a checkbox"
+        );
+        assert!(!APP_JS.contains(r#"type = "checkbox""#));
+        assert!(APP_JS.contains(r#""On now, off after restart""#));
+        assert!(APP_JS.contains(r#""Off now, on after restart""#));
+        assert!(APP_JS.contains("It stops hashing the next time the miner starts."));
+        assert!(APP_JS.contains(r#"fetch("/api/v1/hashboard""#));
+        assert!(
+            APP_JS.contains("setSwitch(btn, wasOn);"),
+            "reverts on failure"
+        );
+        assert!(APP_JS.contains(
+            r#"requestReboot(
+      el("hashboard-apply-btn"),"#
+        ));
+        assert!(APP_JS.contains("all hashboards stop for about a minute"));
+        assert!(INDEX_HTML.contains(r#"<button id="hashboard-apply-btn" type="button" class="btn btn-danger btn-small">Apply now</button>"#));
+        assert!(INDEX_HTML.contains("Applies at next start."));
+        assert!(STYLE_CSS.contains(".switch:focus-visible"));
+        assert!(STYLE_CSS.contains(r#".switch[aria-checked="true"] .switch-track"#));
+        assert!(APP_JS.contains(r#"setBadge(badge, "off", "badge-muted");"#));
+        assert!(APP_JS.contains(r#""hashboards_off","#));
+    }
 }

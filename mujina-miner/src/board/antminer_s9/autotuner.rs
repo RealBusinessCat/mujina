@@ -853,6 +853,9 @@ pub struct Autotuner {
     chains: BTreeMap<u8, ChainState>,
     /// Latest fan duty, for the shared fan power in the rig model.
     fan_duty_percent: u8,
+    /// Saved tuning of switched-off boards, carried into every profile this
+    /// tuner saves so those boards keep it for when they are on again.
+    kept_chains: BTreeMap<u8, ChainProfile>,
 }
 
 impl Autotuner {
@@ -864,6 +867,7 @@ impl Autotuner {
             profile_loaded: false,
             profile_saved: false,
             profile_created_unix: None,
+            kept_chains: BTreeMap::new(),
             chains: BTreeMap::new(),
             fan_duty_percent: DEFAULT_FAN_DUTY_PERCENT,
         }
@@ -905,6 +909,7 @@ impl Autotuner {
             profile_loaded: true,
             profile_saved: false,
             profile_created_unix: None,
+            kept_chains: BTreeMap::new(),
             chains,
             fan_duty_percent: DEFAULT_FAN_DUTY_PERCENT,
         }
@@ -999,6 +1004,7 @@ impl Autotuner {
             profile_loaded: false,
             profile_saved: false,
             profile_created_unix: None,
+            kept_chains: BTreeMap::new(),
             chains,
             fan_duty_percent: DEFAULT_FAN_DUTY_PERCENT,
         })
@@ -1070,12 +1076,31 @@ impl Autotuner {
                 },
             );
         }
+        // Switched-off boards keep their saved lines.
+        for (&chain, cp) in &self.kept_chains {
+            chains.entry(chain).or_insert_with(|| cp.clone());
+        }
         TuneProfile {
             version: PROFILE_VERSION,
             mode: self.config.mode,
             chains,
             created_unix: None,
         }
+    }
+
+    /// Keeps the saved tuning of switched-off boards (see `kept_chains`).
+    pub fn keep_chains(&mut self, kept: BTreeMap<u8, ChainProfile>) {
+        self.kept_chains = kept;
+    }
+
+    /// A profile holding only the switched-off boards' saved tuning, if any.
+    pub fn kept_profile(&self) -> Option<TuneProfile> {
+        (!self.kept_chains.is_empty()).then(|| TuneProfile {
+            version: PROFILE_VERSION,
+            mode: self.config.mode,
+            chains: self.kept_chains.clone(),
+            created_unix: None,
+        })
     }
 
     /// Records the creation time of the loaded profile.
@@ -4888,6 +4913,90 @@ mod tests {
         assert_eq!(st.resume_state.as_deref(), Some("held"));
         assert_eq!(st.resume_reason, None);
         assert!(!path.exists(), "the profile must not be rewritten");
+    }
+
+    /// A v4-style profile: three chains at 7.95 V with per-chip overrides.
+    fn v4_style_profile_text() -> String {
+        format!(
+            "# Mujina Antminer S9 Autotuner Profile\nversion={PROFILE_VERSION}\nmode=efficiency\n\
+             created_unix=1800000000\n\
+             chain.6.voltage_mv=7950\nchain.6.freq_mhz=463\n\
+             chain.6.chip.3.freq_mhz=475\nchain.6.chip.12.freq_mhz=438\n\
+             chain.7.voltage_mv=7950\nchain.7.freq_mhz=375\n\
+             chain.8.voltage_mv=7950\nchain.8.freq_mhz=463\nchain.8.chip.60.freq_mhz=425\n"
+        )
+    }
+
+    #[test]
+    fn a_v4_style_profile_walks_to_the_saved_settings_without_a_tune() {
+        let profile = TuneProfile::parse(&v4_style_profile_text()).unwrap();
+        let (_dir, path) = tmp_profile("resume-v4");
+        profile.save_atomic(&path).unwrap();
+        let before = std::fs::read_to_string(&path).unwrap();
+        // autotune=auto takes this path when the profile covers every board.
+        assert!(profile.covers_chains(&[6, 7, 8]));
+        let cfg = test_config(AutotuneMode::Efficiency, path.clone());
+        let starts = [
+            (6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450),
+            (7, EXPECTED_CHIPS_ON_CHAIN, 8_200, 375),
+            (8, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450),
+        ];
+        let mut tuner = Autotuner::resume_profile(cfg, &starts, &profile);
+        assert_eq!(tuner.status().stage, "resuming");
+        let mut boards = [board(6), board(7), board(8)];
+        drive(&mut tuner, &mut boards, 0, 450).expect("locked");
+        assert_eq!(tuner.stage(), AutotunerStage::Locked);
+        for b in &boards {
+            assert_eq!(b.v, 7_950, "J{}", b.chain);
+            assert!(b.restarts.is_empty());
+            assert_eq!(state_of(&tuner, b.chain), "held");
+            // No tune: never a Stage 1 voltage above the configured one.
+            assert!(b.voltages().iter().all(|&v| v < 8_200));
+        }
+        assert_eq!(
+            (boards[0].freqs[0], boards[0].freqs[3], boards[0].freqs[12]),
+            (463, 475, 438)
+        );
+        assert_eq!(boards[1].freqs[0], 375);
+        assert_eq!((boards[2].freqs[0], boards[2].freqs[60]), (463, 425));
+        // The profile file is never rewritten by a start.
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+    }
+
+    #[test]
+    fn a_switched_off_board_keeps_its_saved_lines_in_every_profile() {
+        let profile = TuneProfile::parse(&v4_style_profile_text()).unwrap();
+        // J7 off: the profile still covers the boards that are on, so the
+        // start walks to it instead of starting a tune.
+        assert!(profile.covers_chains(&[6, 8]));
+        let (_dir, path) = tmp_profile("resume-off");
+        let cfg = test_config(AutotuneMode::Efficiency, path);
+        let starts = [
+            (6, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450),
+            (8, EXPECTED_CHIPS_ON_CHAIN, 8_200, 450),
+        ];
+        let mut tuner = Autotuner::resume_profile(cfg.clone(), &starts, &profile);
+        let j7 = profile.chains[&7].clone();
+        tuner.keep_chains(BTreeMap::from([(7, j7.clone())]));
+        let mut boards = [board(6), board(8)];
+        drive(&mut tuner, &mut boards, 0, 450).expect("locked");
+        assert!(tuner.status().chains.iter().all(|c| c.chain != 7));
+        assert_eq!(tuner.current_profile().chains.get(&7), Some(&j7));
+        let kept = tuner.kept_profile().unwrap();
+        assert_eq!(kept.chains.keys().copied().collect::<Vec<_>>(), [7]);
+
+        // A fresh tune of the boards that are on saves J7's lines unchanged.
+        let mut fresh = Autotuner::start_tuning(cfg, &starts).unwrap();
+        fresh.keep_chains(kept.chains);
+        assert_eq!(fresh.current_profile().chains.get(&7), Some(&j7));
+        // Without switched-off boards nothing is kept.
+        let plain = Autotuner::start_tuning(
+            test_config(AutotuneMode::Efficiency, PathBuf::from("/unused")),
+            &starts,
+        )
+        .unwrap();
+        assert!(plain.kept_profile().is_none());
+        assert!(!plain.current_profile().chains.contains_key(&7));
     }
 
     #[test]

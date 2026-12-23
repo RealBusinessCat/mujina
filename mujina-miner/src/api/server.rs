@@ -221,6 +221,7 @@ pub(crate) fn build_router_with_state(state: SharedState) -> Router {
         .route("/favicon.svg", routing::get(ui::get_favicon_ico))
         .route("/favicon.ico", routing::get(ui::get_favicon_ico))
         .route("/api/v1/fan", routing::post(control::post_fan))
+        .route("/api/v1/hashboard", routing::post(control::post_hashboard))
         .route("/api/v1/feed", routing::get(feed::get_feed))
         .route("/api/v1/config", routing::post(control::post_config))
         .route("/api/v1/reboot", routing::post(control::post_reboot))
@@ -1025,6 +1026,7 @@ mod tests {
                 ],
             }),
             fan_control: None,
+            chains_off: Vec::new(),
         };
 
         let miner = MinerTelemetry {
@@ -1609,6 +1611,145 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert!(shutdown.is_cancelled());
         assert!(hook_called.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    fn switch_post(body: &str, origin: Option<&str>, csrf: bool) -> Request<Body> {
+        let mut req = fan_post(body, origin, csrf);
+        *req.uri_mut() = "/api/v1/hashboard".parse().unwrap();
+        req
+    }
+
+    #[tokio::test]
+    #[serial_test::serial]
+    async fn hashboard_switch_saves_one_setting_for_the_next_start() {
+        use crate::api::feed::{MinerState, build_live_feed, derive_miner_state};
+
+        let dir = std::env::temp_dir().join(format!("mujina-switch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mujina.env");
+        let original = "# my miner\nMUJINA_POOL_URL=stratum+tcp://pool.example.com:3333\n\
+                        MUJINA_POOL_USER=worker\n# keep this\nMUJINA_S9_AUTOTUNE=auto\n";
+        std::fs::write(&path, original).unwrap();
+
+        // J6 and J8 hashing, J7 switched off for this run.
+        let (mut miner, mut boards) = sample_s9_telemetry();
+        boards[0].chip_telemetry.remove(1);
+        boards[0].chains_off = vec![7];
+        miner.boards = boards.clone();
+        let (router, _b, _m) = build_control_router(
+            miner.clone(),
+            boards.clone(),
+            path.clone(),
+            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            Arc::new(|| {}),
+        );
+        let ok = Some("http://127.0.0.1:7785");
+        let send = |body: &'static str, origin: Option<&'static str>, csrf: bool| {
+            let router = router.clone();
+            async move {
+                router
+                    .oneshot(switch_post(body, origin, csrf))
+                    .await
+                    .unwrap()
+            }
+        };
+
+        // Same request checks as the other POST endpoints.
+        let body = r#"{"chain":6,"on":false,"confirm":true}"#;
+        assert_eq!(send(body, ok, false).await.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            send(body, Some("http://evil.example"), true).await.status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(send(body, None, true).await.status(), StatusCode::FORBIDDEN);
+        // Strict board id and fields; turning off needs confirmation.
+        for bad in [
+            r#"{"chain":5,"on":true}"#,
+            r#"{"chain":999,"on":true}"#,
+            r#"{"chain":"6","on":true}"#,
+            r#"{"chain":6,"on":true,"extra":1}"#,
+            r#"{"chain":6,"on":false}"#,
+        ] {
+            assert!(
+                send(bad, ok, true).await.status().is_client_error(),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            original,
+            "nothing saved"
+        );
+
+        // Overlapping changes are refused cleanly.
+        {
+            let _held = crate::api::control::SWITCH_LOCK.lock().await;
+            assert_eq!(send(body, ok, true).await.status(), StatusCode::CONFLICT);
+        }
+
+        // Off: only the one line is added; the running miner is unchanged.
+        assert_eq!(send(body, ok, true).await.status(), StatusCode::OK);
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(saved, format!("{original}MUJINA_S9_CHAINS_OFF=6\n"));
+        let feed = build_live_feed(&miner, false, &path);
+        let j6 = feed.hashboards.iter().find(|s| s.chain == 6).unwrap();
+        assert!(j6.on && !j6.on_after_restart, "on now, off after restart");
+        let j7 = feed.hashboards.iter().find(|s| s.chain == 7).unwrap();
+        assert!(!j7.on && j7.on_after_restart, "off now, on after restart");
+        assert_eq!(feed.hashboards.len(), 3);
+
+        // Switching J6 back on clears the pending change and the line.
+        assert_eq!(
+            send(r#"{"chain":6,"on":true}"#, ok, true).await.status(),
+            StatusCode::OK
+        );
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+
+        // J7 off now is not a fault: it is left out of the state, the
+        // expected hashrate and the chain table.
+        let (st, reason) = derive_miner_state(&miner, false);
+        assert_eq!(st, MinerState::Running, "{reason}");
+        assert!(feed.chains.iter().all(|c| c.chain != 7));
+        assert!(feed.power.wall_watts > 0.0);
+
+        // Every board off: its own plain state, no fault, switches still there.
+        let mut all_off = miner.clone();
+        all_off.boards[0].chip_telemetry.clear();
+        all_off.boards[0].chains_off = vec![6, 7, 8];
+        let (st, reason) = derive_miner_state(&all_off, false);
+        assert_eq!((st, st.label()), (MinerState::HashboardsOff, "Off"));
+        assert!(reason.starts_with("All hashboards are off"), "{reason}");
+        assert_eq!(build_live_feed(&all_off, false, &path).hashboards.len(), 3);
+
+        // A failed save is reported, never shown as success.
+        let (bad_router, _b, _m) = build_control_router(
+            miner,
+            boards,
+            dir.clone(), // a directory, so reading and writing it fails
+            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            Arc::new(|| {}),
+        );
+        let resp = bad_router
+            .oneshot(switch_post(body, ok, true))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let text = String::from_utf8(
+            resp.into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(
+            text.contains("Failed to save the hashboard setting"),
+            "{text}"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn fan_post(body: &str, origin: Option<&str>, csrf: bool) -> Request<Body> {

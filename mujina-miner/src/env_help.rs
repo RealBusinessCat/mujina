@@ -241,6 +241,16 @@ const GROUPS: &[EnvGroup] = &[
                 example: Some("7"),
             },
             EnvVar {
+                name: "MUJINA_S9_CHAINS_OFF",
+                summary: "Comma-separated hashboard connectors switched off \
+                          (the web UI's hashboard switches save this). Read \
+                          at start: an off board stays unpowered and gets no \
+                          work, and its saved tuning is kept. Unset or empty \
+                          means every board is on.",
+                default: Some("unset (all boards on)"),
+                example: Some("7"),
+            },
+            EnvVar {
                 name: "MUJINA_S9_TARGET_TEMP_C",
                 summary: "Closed-loop fan control target for the hottest chain \
                           temperature in °C (50-72). Fans never drop below 50% \

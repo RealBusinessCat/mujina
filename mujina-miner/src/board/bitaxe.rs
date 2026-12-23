@@ -475,6 +475,7 @@ impl BitaxeMonitor {
             chip_telemetry: Vec::new(),
             autotuner: None,
             fan_control: None,
+            chains_off: Vec::new(),
         });
 
         // Periodic log

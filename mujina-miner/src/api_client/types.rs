@@ -53,6 +53,9 @@ pub struct BoardTelemetry {
     /// Fan control mode and duty cycle on boards with controllable fans.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fan_control: Option<FanControlStatus>,
+    /// Hashboards present but switched off for this run (held unpowered).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chains_off: Vec<u8>,
 }
 
 /// Fan control mode and current duty cycle.

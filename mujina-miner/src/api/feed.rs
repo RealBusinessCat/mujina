@@ -42,6 +42,8 @@ pub enum MinerState {
     /// Hashing, but a chain has no measured hashrate yet (its first 30 s
     /// of work, or a hashboard restart in progress).
     WarmingUp,
+    /// Every hashboard is switched off on purpose.
+    HashboardsOff,
 }
 
 impl MinerState {
@@ -57,6 +59,7 @@ impl MinerState {
             Self::Rebooting => "rebooting",
             Self::AwaitingPoolSetup => "awaiting_pool_setup",
             Self::WarmingUp => "warming_up",
+            Self::HashboardsOff => "hashboards_off",
         }
     }
 
@@ -73,11 +76,12 @@ impl MinerState {
             Self::Rebooting => "Rebooting",
             Self::AwaitingPoolSetup => "Awaiting pool setup",
             Self::WarmingUp => "Warming up",
+            Self::HashboardsOff => "Off",
         }
     }
 
     /// All possible states in canonical order (for Prometheus gauge export).
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Booting,
         Self::TuningChains,
         Self::TuningChips,
@@ -87,6 +91,7 @@ impl MinerState {
         Self::Rebooting,
         Self::AwaitingPoolSetup,
         Self::WarmingUp,
+        Self::HashboardsOff,
     ];
 }
 
@@ -117,6 +122,9 @@ pub struct LiveFeed {
     /// Fan control mode (auto/manual) and applied duty, if the board reports it.
     pub fan_control: Option<FanControlStatus>,
     pub chains: Vec<ChainFeed>,
+    /// One switch per hashboard: on or off now, and after the next start.
+    #[serde(default)]
+    pub hashboards: Vec<HashboardSwitch>,
     pub config: ConfigSummary,
     /// Highest submitted share difficulty since this daemon started.
     pub best_share_difficulty_session: Option<f64>,
@@ -273,6 +281,45 @@ pub struct ConfigSummary {
     pub fallback_pool_authority_pubkey: String,
     /// Env file the web UI settings form writes to.
     pub config_path: String,
+    /// Hashboards switched off in the env file (`MUJINA_S9_CHAINS_OFF`),
+    /// which the next start applies.
+    #[serde(default)]
+    pub chains_off: Vec<u8>,
+}
+
+/// A hashboard switch. A change is saved at once and takes effect the
+/// next time the miner starts, so `on` and `on_after_restart` can differ.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct HashboardSwitch {
+    pub chain: u8,
+    /// Whether the board is on in this run.
+    pub on: bool,
+    /// Whether it will be on after the next start.
+    pub on_after_restart: bool,
+}
+
+/// Every hashboard present in this run (hashing or switched off), with
+/// its saved setting for the next start.
+pub(super) fn build_hashboard_switches(
+    telemetry: &MinerTelemetry,
+    saved_off: &[u8],
+) -> Vec<HashboardSwitch> {
+    let mut out: Vec<HashboardSwitch> = Vec::new();
+    for board in &telemetry.boards {
+        let on = board.chip_telemetry.iter().map(|c| (c.chain, true));
+        let off = board.chains_off.iter().map(|&c| (c, false));
+        for (chain, on) in on.chain(off) {
+            if !out.iter().any(|s| s.chain == chain) {
+                out.push(HashboardSwitch {
+                    chain,
+                    on,
+                    on_after_restart: !saved_off.contains(&chain),
+                });
+            }
+        }
+    }
+    out.sort_by_key(|s| s.chain);
+    out
 }
 
 /// `GET /api/v1/feed` — structured JSON telemetry feed.
@@ -336,6 +383,7 @@ pub fn build_live_feed(
     power.efficiency_1h_j_per_th = windows.h1_j_per_th.map(round1);
     power.efficiency_24h_j_per_th = windows.h24_j_per_th.map(round1);
     let chains = build_chain_feeds(telemetry, &chain_watts);
+    let hashboards = build_hashboard_switches(telemetry, &config.chains_off);
 
     // The scheduler sees one source. With a fallback pool configured it is
     // the failover switch, whose jobs (and so the difficulty below) always
@@ -417,6 +465,7 @@ pub fn build_live_feed(
         fans,
         fan_control,
         chains,
+        hashboards,
         config,
         best_share_difficulty_session: records.best_share_difficulty_session,
         best_share_difficulty_all_time: records.best_share_difficulty_all_time,
@@ -488,6 +537,15 @@ pub fn derive_miner_state(telemetry: &MinerTelemetry, rebooting: bool) -> (Miner
         return (
             MinerState::Fault,
             format!("Thermal cutoff exceeded (max temp {max_c:.1} C)"),
+        );
+    }
+
+    // Every board present is switched off on purpose: not a fault.
+    if total_chains == 0 && telemetry.boards.iter().any(|b| !b.chains_off.is_empty()) {
+        return (
+            MinerState::HashboardsOff,
+            "All hashboards are off. Switch one on below; it starts the next time the miner starts."
+                .to_string(),
         );
     }
 

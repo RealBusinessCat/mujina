@@ -497,8 +497,14 @@ pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
     let mut fallback_pool_password_set = false;
     let mut pool_authority_pubkey = String::new();
     let mut fallback_pool_authority_pubkey = String::new();
+    let mut chains_off: Option<Vec<u8>> = None;
 
-    if let Ok(contents) = fs::read_to_string(path) {
+    let file = fs::read_to_string(path);
+    if file.is_ok() {
+        // The file is what the next start reads: no line means all boards on.
+        chains_off = Some(Vec::new());
+    }
+    if let Ok(contents) = file {
         for raw_line in contents.lines() {
             let line = raw_line.trim();
             if line.is_empty() || line.starts_with('#') {
@@ -521,6 +527,7 @@ pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
                 "MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY" => {
                     fallback_pool_authority_pubkey = val.to_string()
                 }
+                CHAINS_OFF_KEY => chains_off = Some(parse_chains_off(val)),
                 _ => {}
             }
         }
@@ -554,7 +561,29 @@ pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
         pool_authority_pubkey,
         fallback_pool_authority_pubkey,
         config_path: path.display().to_string(),
+        // No file: the setting the daemon started with (if any).
+        chains_off: chains_off.unwrap_or_else(|| {
+            std::env::var(CHAINS_OFF_KEY)
+                .map(|v| parse_chains_off(&v))
+                .unwrap_or_default()
+        }),
     }
+}
+
+/// Env file key holding the switched-off hashboards.
+pub const CHAINS_OFF_KEY: &str = crate::board::antminer_s9::env::CHAINS_OFF;
+
+/// Connectors listed in a `MUJINA_S9_CHAINS_OFF` value (anything else is
+/// ignored here; the daemon refuses a malformed value at start).
+fn parse_chains_off(raw: &str) -> Vec<u8> {
+    let mut out: Vec<u8> = raw
+        .split(',')
+        .filter_map(|p| p.trim().parse::<u8>().ok())
+        .filter(|c| (1..=8).contains(c))
+        .collect();
+    out.sort_unstable();
+    out.dedup();
+    out
 }
 
 fn strip_quotes(s: &str) -> &str {
@@ -730,7 +759,12 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
     if !content.is_empty() {
         content.push('\n');
     }
+    write_env_atomic(path, &content)
+}
 
+/// Writes `content` to the env file atomically (temp file in the same
+/// directory, mode 0600, fsync, rename), never leaving a temp file behind.
+fn write_env_atomic(path: &Path, content: &str) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     if !parent.as_os_str().is_empty() {
         fs::create_dir_all(parent)?;
@@ -772,6 +806,151 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
     }
 
     Ok(())
+}
+
+/// Saves hashboard `chain` as switched off (`off`) or on in the env file,
+/// changing only the `MUJINA_S9_CHAINS_OFF` line and keeping every other
+/// line and comment. With no board off the line is removed, which means
+/// every board is on (as when the setting was never used). Returns the
+/// boards now saved as off.
+pub fn save_chain_switch(path: &Path, chain: u8, off: bool) -> std::io::Result<Vec<u8>> {
+    let existing = match fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let mut chains_off = read_env_config_summary(path).chains_off;
+    chains_off.retain(|&c| c != chain);
+    if off {
+        chains_off.push(chain);
+        chains_off.sort_unstable();
+    }
+    let list: Vec<String> = chains_off.iter().map(u8::to_string).collect();
+    let new_line = (!list.is_empty()).then(|| format!("{CHAINS_OFF_KEY}={}", list.join(",")));
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut written = false;
+    for raw_line in existing.lines() {
+        let trimmed = raw_line.trim();
+        let is_key = !trimmed.starts_with('#')
+            && trimmed
+                .split_once('=')
+                .is_some_and(|(k, _)| k.trim() == CHAINS_OFF_KEY);
+        if !is_key {
+            out_lines.push(raw_line.to_string());
+        } else if !written {
+            // The first line holds the new value; later duplicates go.
+            out_lines.extend(new_line.clone());
+            written = true;
+        }
+    }
+    if !written {
+        out_lines.extend(new_line);
+    }
+    let mut content = out_lines.join("\n");
+    if !content.is_empty() {
+        content.push('\n');
+    }
+    write_env_atomic(path, &content)?;
+    Ok(chains_off)
+}
+
+/// Request body for POST /api/v1/hashboard.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct HashboardSwitchRequest {
+    /// Connector of a board present in this run (6, 7 or 8 on an S9).
+    pub chain: u8,
+    /// On (true) or off (false) from the next start.
+    pub on: bool,
+    /// Required to turn a board off.
+    #[serde(default)]
+    pub confirm: bool,
+}
+
+/// Response body for POST /api/v1/hashboard.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct HashboardSwitchResponse {
+    pub saved: bool,
+    pub chain: u8,
+    pub on_after_restart: bool,
+    /// Boards saved as off, applied the next time the miner starts.
+    pub chains_off: Vec<u8>,
+    pub restart_required: bool,
+    pub message: String,
+}
+
+/// One hashboard switch change at a time.
+pub(crate) static SWITCH_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// `POST /api/v1/hashboard` — saves one board's switch setting for the
+/// next start. Nothing changes on the running miner.
+pub(crate) async fn post_hashboard(
+    State(state): State<SharedState>,
+    headers: HeaderMap,
+    Json(req): Json<HashboardSwitchRequest>,
+) -> Response {
+    if !has_same_origin_header(&headers) {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Same-origin Origin or Referer header required",
+        );
+    }
+    // Only a board present in this run (hashing or switched off).
+    let present = super::feed::build_hashboard_switches(&state.miner_telemetry(), &[]);
+    if !present.iter().any(|s| s.chain == req.chain) {
+        return error_response(StatusCode::BAD_REQUEST, "Unknown hashboard");
+    }
+    if !req.on && !req.confirm {
+        return error_response(
+            StatusCode::BAD_REQUEST,
+            "Turning a hashboard off requires {\"confirm\": true}",
+        );
+    }
+    if state.rebooting.load(Ordering::SeqCst) {
+        return error_response(StatusCode::CONFLICT, "The miner is rebooting");
+    }
+    let Ok(_guard) = SWITCH_LOCK.try_lock() else {
+        return error_response(
+            StatusCode::CONFLICT,
+            "Another hashboard change is being saved; try again",
+        );
+    };
+
+    let path = state.config_path.clone();
+    let (chain, off) = (req.chain, !req.on);
+    let saved = tokio::task::spawn_blocking(move || save_chain_switch(&path, chain, off)).await;
+    let chains_off = match saved {
+        Ok(Ok(list)) => list,
+        Ok(Err(e)) => {
+            error!(path = %state.config_path.display(), error = %e, "Failed to save hashboard switch.");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to save the hashboard setting; nothing was changed",
+            );
+        }
+        Err(e) => {
+            error!(error = %e, "Hashboard switch save task failed.");
+            return error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to save the hashboard setting; nothing was changed",
+            );
+        }
+    };
+    info!(chain, on = req.on, chains_off = ?chains_off, "Saved hashboard switch via web UI.");
+    let when = if req.on { "on" } else { "off" };
+    (
+        StatusCode::OK,
+        Json(HashboardSwitchResponse {
+            saved: true,
+            chain,
+            on_after_restart: req.on,
+            chains_off,
+            restart_required: true,
+            message: format!("Saved. J{chain} turns {when} the next time the miner starts."),
+        }),
+    )
+        .into_response()
 }
 
 /// Request body for POST /api/v1/fan.
@@ -943,6 +1122,46 @@ mod fallback_config_tests {
             fallback_pool_authority_pubkey: None,
             fallback_pool_pass: pass.map(Into::into),
         }
+    }
+
+    #[test]
+    fn hashboard_switch_changes_only_its_own_line() {
+        let dir = std::env::temp_dir().join(format!("mujina-chains-off-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mujina.env");
+        // A commented example and duplicate lines: the comment stays, the
+        // first line takes the value and the later duplicate goes.
+        fs::write(
+            &path,
+            "#MUJINA_S9_CHAINS_OFF=\nMUJINA_S9_CHAINS_OFF=8\nMUJINA_POOL_USER=w\nMUJINA_S9_CHAINS_OFF=8\n",
+        )
+        .unwrap();
+        assert_eq!(read_env_config_summary(&path).chains_off, [8]);
+        assert_eq!(save_chain_switch(&path, 6, true).unwrap(), [6, 8]);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "#MUJINA_S9_CHAINS_OFF=\nMUJINA_S9_CHAINS_OFF=6,8\nMUJINA_POOL_USER=w\n"
+        );
+        // Every board on again: the line goes, which means all boards on.
+        save_chain_switch(&path, 6, false).unwrap();
+        assert_eq!(
+            save_chain_switch(&path, 8, false).unwrap(),
+            Vec::<u8>::new()
+        );
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "#MUJINA_S9_CHAINS_OFF=\nMUJINA_POOL_USER=w\n"
+        );
+        assert!(read_env_config_summary(&path).chains_off.is_empty());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // No stray temp files.
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
