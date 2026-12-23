@@ -49,7 +49,7 @@ pub async fn get_script() -> Response {
         .into_response()
 }
 
-/// GET /ui/mujina-logo.svg: official Mujina wordmark shown in the header.
+/// `GET /ui/mujina-logo.svg` — official Mujina wordmark shown in the header.
 pub async fn get_logo() -> Response {
     (
         StatusCode::OK,
@@ -62,7 +62,7 @@ pub async fn get_logo() -> Response {
         .into_response()
 }
 
-/// GET /ui/theme.js: applies the saved Light / Dark theme before first paint.
+/// `GET /ui/theme.js` — applies the saved Light / Dark theme before first paint.
 pub async fn get_theme_script() -> Response {
     (
         StatusCode::OK,
@@ -75,13 +75,13 @@ pub async fn get_theme_script() -> Response {
         .into_response()
 }
 
-/// GET /favicon.png: 64x64 PNG favicon.
+/// `GET /favicon.png` — 64x64 PNG favicon.
 pub async fn get_favicon_png() -> Response {
     favicon_response("image/png", FAVICON_PNG)
 }
 
-/// GET /favicon.ico, and GET /favicon.svg for browsers or bookmarks that
-/// still request the old SVG path: multi-size ICO favicon.
+/// `GET /favicon.ico` and `GET /favicon.svg` — multi-size ICO favicon (the
+/// SVG path is kept for browsers or bookmarks that still request it).
 pub async fn get_favicon_ico() -> Response {
     favicon_response("image/x-icon", FAVICON_ICO)
 }

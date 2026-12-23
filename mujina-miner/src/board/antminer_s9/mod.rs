@@ -1885,8 +1885,8 @@ impl S9Board {
         Ok((board, threads))
     }
 
-    /// Handles a fresh autotune request from the web UI: delete the saved
-    /// profile and restart the autotuner from Stage 1. Does nothing when
+    /// Handles a fresh autotune request from the web UI: deletes the saved
+    /// profile and restarts the autotuner from Stage 1. Does nothing when
     /// autotuning is off or no chains are hashing.
     fn handle_autotune_reset(&mut self) {
         let seq = crate::api::autotune_reset::latest_seq();

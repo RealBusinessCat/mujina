@@ -830,7 +830,7 @@ pub fn validate_fan_mode(
     }
 }
 
-/// POST /api/v1/fan: switch live fan control between automatic and manual.
+/// `POST /api/v1/fan` — switches live fan control between automatic and manual.
 ///
 /// The change applies on the board's next monitor tick and lasts until the
 /// next change or a restart. Safety protections (thermal cutoff, fan
@@ -1071,9 +1071,11 @@ pub struct AutotuneResetResponse {
     pub message: String,
 }
 
-/// POST /api/v1/autotune/reset: delete the saved autotune profile and restart
-/// the autotuner from Stage 1. CSRF checks run in the router middleware; this
-/// also requires a same-origin Origin or Referer, like reboot.
+/// `POST /api/v1/autotune/reset` — requests that the saved autotune profile
+/// be deleted and the autotuner restarted from Stage 1. The board acts on it
+/// on its next tick, and ignores it when autotuning is off. CSRF checks run
+/// in the router middleware; this also requires a same-origin Origin or
+/// Referer, like reboot.
 pub(crate) async fn post_autotune_reset(headers: HeaderMap) -> Response {
     if !has_same_origin_header(&headers) {
         return error_response(
