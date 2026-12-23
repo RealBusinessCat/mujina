@@ -402,17 +402,32 @@ so the miner boots Mujina without a microSD card inserted.
    ssh -n root@<miner> cat /proc/mtd > proc-mtd.txt
    cat proc-mtd.txt
    fail=0
+   count=0
    while read -r dev size erase name; do
      case "$dev" in mtd*:) ;; *) continue ;; esac
      dev=${dev%:}
      name=$(printf '%s' "$name" | tr -d '"')
+     count=$((count + 1))
      if ! ssh -n root@<miner> "nanddump /dev/$dev" > "$dev-$name.bin" 2> "nanddump-$dev.log"; then
        echo "FAILED: $dev"; fail=1
      fi
+     bad=""; bbt=""
+     if counts=$(ssh -n root@<miner> "cat /sys/class/mtd/$dev/bad_blocks /sys/class/mtd/$dev/bbt_blocks"); then
+       set -- $counts
+       if [ "$#" -eq 2 ]; then bad=$1; bbt=$2; fi
+     fi
+     case "$bad" in ''|*[!0-9]*) bad="" ;; esac
+     case "$bbt" in ''|*[!0-9]*) bbt="" ;; esac
+     if [ -z "$bad" ] || [ -z "$bbt" ]; then
+       echo "FAILED: $dev, cannot read its bad-block counts"; fail=1
+     fi
      want=$(printf '%d' "0x$size")
+     want=$((want - (${bad:-0} + ${bbt:-0}) * $(printf '%d' "0x$erase")))
      got=$(wc -c < "$dev-$name.bin" | tr -d ' ')
-     echo "$dev $name: $got of $want bytes, short by $((want - got))"
+     echo "$dev $name: $got bytes, expected $want (bad blocks: ${bad:-unknown}, table blocks: ${bbt:-unknown})"
+     if [ "$got" -ne "$want" ]; then echo "FAILED: $dev is the wrong size"; fail=1; fi
    done < proc-mtd.txt
+   if [ "$count" -eq 0 ]; then echo "FAILED: no partitions listed"; fail=1; fi
    if [ "$fail" -eq 0 ]; then echo "ALL DUMPS FINISHED"; else echo "SOME DUMPS FAILED: do not continue"; fi
    grep -ci uncorrectable nanddump-mtd*.log
    sha256sum mtd*.bin nanddump-mtd*.log proc-mtd.txt > SHA256SUMS
@@ -422,14 +437,14 @@ so the miner boots Mujina without a microSD card inserted.
    the results:
 
    - After the sizes, a line says `ALL DUMPS FINISHED`. If it says
-     `SOME DUMPS FAILED: do not continue` instead, delete the directory
-     and start again.
+     `SOME DUMPS FAILED: do not continue`, delete the directory and
+     start again.
    - There is one `.bin` file for every partition in `proc-mtd.txt`.
-   - Every partition is "short by 0", except that `mtd5` may be short
-     by 524288 (the four bad-block-table blocks that `nanddump` leaves
-     out) plus 131072 for each bad block the kernel reports. Anything
-     else means the copy stopped early: delete the directory and start
-     again. `sha256sum -c` cannot catch this, because the checksums
+   - There is no `FAILED:` line. The block checks each dump's size
+     itself: `nanddump` leaves out bad blocks and the blocks that hold
+     the bad-block table, so the expected size is the partition size
+     minus those blocks, counted from the kernel's bad-block counts.
+     `sha256sum -c` cannot catch a short dump, because the checksums
      are made from the files as copied.
    - `nanddump` exits 0 even when it hits uncorrectable ECC errors, so
      read the counts. With the 4-bit ECC check passed, they should all
