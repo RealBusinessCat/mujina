@@ -115,7 +115,7 @@ pub struct AutotunerChainStatus {
     /// "restarting" (its hashboard is being restarted), "held" (running
     /// it), "fallback" (running at 8.00 V instead), "baseline" (back on the
     /// configured settings) or "below_expected" (below expected speed on
-    /// the configured voltage after two restarts). The last three mean the
+    /// the configured voltage after its restarts). The last three mean the
     /// tuned settings didn't hold and stay set for the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_state: Option<String>,

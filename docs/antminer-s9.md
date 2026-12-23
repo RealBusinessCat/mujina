@@ -846,14 +846,23 @@ ordinary restart at 450 MHz.
 Each hashboard is judged on its own; the others keep hashing, and fans
 and thermal protection stay on. When a board fails, that board alone is
 restarted: its supply is turned off, then it is reset, enumerated and
-brought up again at the configured voltage. At most two restarts per
-board per run:
+brought up again at the configured voltage. Restarts are counted by
+cause, each with its own budget of two per board per run, so a board
+restarts at most four times in a run however long it runs:
 
-1. The first keeps the supply off for 60 s and comes back at the
+- **Not clean at the configured settings** (the first check at the
+  configured settings, or a checked clock step after a slow restart,
+  failed). These restarts never change the walk target: a board that
+  recovers still walks to the saved voltage.
+- **The saved settings didn't hold** (on the walk, or while watching).
+
+For each cause:
+
+1. The first restart keeps the supply off for 60 s and comes back at the
    configured clocks, through the start ramp.
 2. The second keeps it off for 60 s too, comes back at 300 MHz and steps
    the clock up 50 MHz at a time to the configured clock, checking each
-   step.
+   step for 60 s (a stronger retry than the start ramp).
 
 These are precautions, not a proven cure; the values are named constants
 at the top of the restart code. On the test miner, one stuck board stayed
@@ -863,13 +872,15 @@ board off in software has not been shown to equal a wall power cut. A
 board that is not hashing within 120 s of its supply coming back on
 counts as a failed restart. A stop or reboot during the off time ends
 the restart at once and leaves the supply off. A board that is not clean at the
-configured settings is restarted before it walks down. After the first
-restart it walks to the saved voltage again. After a second failure it
-gets the second (slow) restart, ramps its clock back up, and then walks
-to 8.00 V instead, when 8.00 V lies between the saved and the configured
-voltage. If 8.00 V fails too, or there is no fallback to try, it stays
-at the configured settings; there is no third restart. A board still
-slow after the clock ramp is left at its best working clock. Clocks are
+configured settings is restarted before it walks down, and walks to the
+saved voltage once it is clean, also after the slow restart. When the
+saved settings don't hold, the first restart for that cause walks to the
+saved voltage again; the second (slow) one ramps the clock back up and
+then walks to 8.00 V instead, when 8.00 V lies between the saved and the
+configured voltage. If 8.00 V fails too, or there is no fallback to try,
+it stays at the configured settings. A board still slow after both
+restarts for not being clean is left at its best working clock and
+reported below expected. Clocks are
 never raised at a lower voltage or above the saved clocks. Once a board holds the saved settings (or
 8.00 V), it is watched in 300 s windows. A sustained shortfall below
 90 % of the expected rate, or a burst of below-target nonces, counts as a
@@ -1313,7 +1324,7 @@ in `mujina-records.json` next to `MUJINA_CONFIG_PATH` (normally
 | `version-rolling bits` | The pool does not allow enough version rolling for 4 midstates. Set `MUJINA_S9_MIDSTATES=1`. |
 | `CHAIN SHUT DOWN` / `Chain fault` | A thermal, sensor or work FIFO fault. Check airflow and temperatures; boards stay off until restart. |
 | `Fan failure: stopping all chains.` | Fans stopped reporting RPM. Check fans. |
-| `J… is still below its expected speed after the last restart` | A hashboard stayed slow after both software restarts (60 s with its supply off each). Turn the miner off at the wall for about a minute, then turn it back on. This helped once on the test miner; it is not a proven cure. |
+| `J… is still below its expected speed after the last restart` | A hashboard stayed slow at its configured settings after its software restarts (60 s with its supply off each). Turn the miner off at the wall for about a minute, then turn it back on. This helped once on the test miner; it is not a proven cure. |
 | `hw_errors` rising | Nonces that fail software verification: unstable chips, often frequency too high for the voltage, or heat. Lower `MUJINA_S9_FREQ_MHZ`. |
 | `duplicates` rising | Nonces the chips reported again for the same work. They are dropped and are not hardware errors. |
 | `Chain responses dropped for bad CRC.` | Signal integrity problem on the chain. |

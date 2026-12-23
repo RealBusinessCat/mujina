@@ -1239,7 +1239,7 @@ mod tests {
             "{reason}"
         );
 
-        // Below expected after two restarts: warned, and the chain says so.
+        // Below expected after its restarts: warned, and the chain says so.
         set_j7(&mut boards, "below_expected", 8.2);
         miner.boards = boards.clone();
         let (st, reason, j7) = check(&miner);

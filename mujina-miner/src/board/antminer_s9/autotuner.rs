@@ -963,7 +963,9 @@ impl Autotuner {
                     step: ResumeStep::Baseline(WindowPhase::ApplyPending),
                     targets,
                     target_idx: 0,
-                    restarts: 0,
+                    baseline_restarts: 0,
+                    walk_restarts: 0,
+                    walk_reason: String::new(),
                     reference_ratio: 1.0,
                     last_good_mv: base_v,
                     weak_at_baseline: [false; EXPECTED_CHIPS_ON_CHAIN],
@@ -2694,17 +2696,26 @@ impl ResumeOutcome {
 // slow, while about 62 s off at the wall brought all three back to full
 // rate (one try of each). Turning one board's supply off in software has
 // not been shown to equal a wall power cut.
-/// Supply-off time of both restarts. The first brings the board back at
-/// its configured voltage and clocks, the second at a low clock.
+/// Supply-off time of every restart. The first restart of each kind (see
+/// [`RestartCause`]) brings the board back at its configured voltage and
+/// clocks (after the hash loop's start ramp), the second at a low clock.
 const RESTART_OFF: Duration = Duration::from_secs(60);
-/// Clock the second restart starts at (never above the configured clock).
-const SLOW_RESTART_START_MHZ: u32 = 300;
-/// Clock step back up to the configured clock after the second restart,
-/// each step checked before the next.
-const SLOW_RESTART_STEP_MHZ: u32 = 50;
+/// Restarts per run for a board not clean at its configured settings.
+const BASELINE_RESTARTS: u8 = 2;
+/// Restarts per run for saved settings that didn't hold. With
+/// [`BASELINE_RESTARTS`], a board restarts at most four times in a run,
+/// however long it runs.
+const WALK_RESTARTS: u8 = 2;
+/// Clock the slow (second) restart of each kind starts at, never above the
+/// configured clock: the bottom of the start ramp.
+const SLOW_RESTART_START_MHZ: u32 = super::thread::RAMP_START_MHZ;
+/// Clock step back up to the configured clock after a slow restart, each
+/// step checked before the next (a stronger retry than the start ramp).
+const SLOW_RESTART_STEP_MHZ: u32 = super::thread::RAMP_STEP_MHZ;
 /// A restarted board that is not hashing again within this long after its
 /// supply comes back on is given up on (the restart failed). The full
-/// bring-up takes about 10 s; the rest is margin.
+/// bring-up takes about 10 s and the start ramp about 30 s; the rest is
+/// margin.
 const RESTART_BRINGUP_TIMEOUT: Duration = Duration::from_secs(120);
 /// What to do when a board is still slow after the last restart.
 const WALL_POWER_ADVICE: &str =
@@ -2733,10 +2744,19 @@ struct ResumeState {
     targets: Vec<u32>,
     /// Index of the current walk target; past the end means no more walks.
     /// The saved voltage is tried at the start and again after the first
-    /// restart; after the second restart the walk goes to the fallback.
+    /// walk restart; after the second walk restart the walk goes to the
+    /// fallback. Baseline restarts never change it.
     target_idx: usize,
-    /// Restarts used so far (at most two).
-    restarts: u8,
+    /// Restarts used so far because the board was not clean at its
+    /// configured settings (at most [`BASELINE_RESTARTS`]).
+    baseline_restarts: u8,
+    /// Restarts used so far because the saved settings (or the fallback)
+    /// didn't hold, on the walk or while watching (at most
+    /// [`WALK_RESTARTS`]).
+    walk_restarts: u8,
+    /// Why the saved settings didn't hold (empty until they fail once):
+    /// the reason a Fallback or Baseline outcome reports.
+    walk_reason: String,
     /// Baseline measured/nominal yield (plus one sigma, at most 1.0): what
     /// this chain can do, used to set the expected hashrate.
     reference_ratio: f64,
@@ -2794,13 +2814,14 @@ enum ResumeStep {
     /// are weak in two windows in a row (a 24 h run has about 280 windows
     /// per board, so a few marginal chips can line up once by chance).
     Watch(WindowPhase),
-    /// Waiting for a restarted board to hash again. `slow` marks the second
-    /// restart, which comes back at a low clock and ramps up.
+    /// Waiting for a restarted board to hash again (after its start ramp).
+    /// `slow` marks a second restart, which comes back at a low clock and
+    /// steps up with a checked window per step.
     Restarting {
         slow: bool,
         wait: RestartWait,
     },
-    /// After the second restart: one clock step at the baseline voltage.
+    /// After a slow restart: one checked clock step at the baseline voltage.
     Ramp(WindowPhase),
     Done,
 }
@@ -3235,26 +3256,55 @@ fn log_outcome(chain: u8, st: &ChainState, r: &ResumeState) {
     }
 }
 
-/// Restarts the hashboard: the first time at the configured settings, the
-/// second (last) time with a longer supply-off and a low start clock.
-/// Without a restart left, the chain is left as it is and `None` is
-/// returned. The tuner's view of the chain goes to what the board comes
-/// back at.
+/// Why a saved-profile start restarts a board. Each cause has its own
+/// budget, so a board that needed restarts to come up cleanly still gets
+/// its tries at the saved settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RestartCause {
+    /// Not clean at the configured settings (the baseline check or a slow
+    /// restart's clock step failed). Never changes the walk target.
+    Baseline,
+    /// The saved settings or the fallback didn't hold (walk or Watch).
+    Walk,
+}
+
+/// Restarts the hashboard for `cause`: the first time of each cause at
+/// the configured settings, the second with a low start clock and checked
+/// clock steps. Without a restart of that cause left, the chain is left as
+/// it is and `None` is returned. The tuner's view of the chain goes to
+/// what the board comes back at.
 fn restart_board(
     chain: u8,
     st: &mut ChainState,
     r: &mut ResumeState,
+    cause: RestartCause,
     reason: String,
     actions: &mut Vec<TuneAction>,
 ) -> Option<()> {
-    if r.restarts >= 2 {
+    let (used, limit, what) = match cause {
+        RestartCause::Baseline => (
+            &mut r.baseline_restarts,
+            BASELINE_RESTARTS,
+            "not clean at its configured settings",
+        ),
+        RestartCause::Walk => (
+            &mut r.walk_restarts,
+            WALK_RESTARTS,
+            "saved settings didn't hold",
+        ),
+    };
+    if *used >= limit {
         return None;
     }
-    let slow = r.restarts == 1;
-    r.restarts += 1;
-    // After the first restart the saved voltage is tried again; after the
-    // second, the fallback (index past the end when there is none).
-    r.target_idx = if r.restarts >= 2 { 1 } else { 0 };
+    *used += 1;
+    let n = *used;
+    let slow = n >= 2;
+    if cause == RestartCause::Walk {
+        // After the first walk restart the saved voltage is tried again;
+        // after the second, the fallback (index past the end when there is
+        // none).
+        r.target_idx = if n >= 2 { 1 } else { 0 };
+    }
     let base_f = st.stage1.baseline_freq_mhz;
     let start = if slow {
         SLOW_RESTART_START_MHZ.min(base_f)
@@ -3263,11 +3313,12 @@ fn restart_board(
     };
     warn!(
         chain,
-        restart = r.restarts,
+        restart = n,
+        cause = ?cause,
         off_secs = RESTART_OFF.as_secs(),
         start_mhz = start,
         reason = %reason,
-        "Restarting hashboard J{chain}."
+        "Restarting hashboard J{chain} ({what}: restart {n} of {limit} for this cause)."
     );
     send_restart(chain, st, start, actions);
     r.watch_dropped = [false; EXPECTED_CHIPS_ON_CHAIN];
@@ -3292,7 +3343,8 @@ fn walk_failed(
     actions: &mut Vec<TuneAction>,
 ) {
     let reason = format!("at {:.2} V: {why}", st.voltage_mv as f32 / 1000.0);
-    if restart_board(chain, st, r, reason.clone(), actions).is_none() {
+    r.walk_reason = reason.clone();
+    if restart_board(chain, st, r, RestartCause::Walk, reason.clone(), actions).is_none() {
         return_to_baseline(chain, st, actions);
         finish_resume(
             config,
@@ -3380,7 +3432,9 @@ fn advance_resume(
                 } else {
                     ResumeStep::Baseline(WindowPhase::ApplyPending)
                 };
-                let reason = r.reason.clone();
+                // The restart reason is done with: while walking, only a
+                // saved-settings failure is still worth showing.
+                let reason = r.walk_reason.clone();
                 r.set_outcome(ResumeOutcome::Walking, reason);
             } else if matches!(progress, RestartProgress::Failed) {
                 let reason = format!("the restart didn't bring it back ({})", r.reason);
@@ -3467,7 +3521,16 @@ fn advance_resume(
                 // Not clean at the configured settings: restart before any
                 // step down, never walk from here.
                 let reason = format!("at the configured settings: {why}");
-                if restart_board(chain, st, r, reason.clone(), actions).is_none() {
+                if restart_board(
+                    chain,
+                    st,
+                    r,
+                    RestartCause::Baseline,
+                    reason.clone(),
+                    actions,
+                )
+                .is_none()
+                {
                     finish_resume(
                         config,
                         chain,
@@ -3487,7 +3550,7 @@ fn advance_resume(
             log_baseline_weak_chips(chain, st, r, &w);
             if r.target_idx >= r.targets.len() {
                 // Restarted after the last walk failed: stay here.
-                let reason = r.reason.clone();
+                let reason = r.walk_reason.clone();
                 finish_resume(
                     config,
                     chain,
@@ -3534,7 +3597,7 @@ fn advance_resume(
                 if st.voltage_mv == r.voltage_mv {
                     r.set_outcome(ResumeOutcome::Held, String::new());
                 } else {
-                    let reason = r.reason.clone();
+                    let reason = r.walk_reason.clone();
                     r.set_outcome(ResumeOutcome::Fallback, reason);
                 }
                 log_outcome(chain, st, r);
@@ -3583,18 +3646,33 @@ fn advance_resume(
         ResumeStep::Ramp(_) => {
             let base_f = st.stage1.baseline_freq_mhz;
             if let Some(why) = baseline_shortfall(config, st, &w) {
-                // Leave the board at its best working state: the last clock
-                // that passed, or this one if none did.
-                // If even the start clock fails, the low clock did not help:
-                // the configured clock hashes more.
                 let failed = st.base_freq_mhz;
+                let reason = format!("at the configured voltage and {failed} MHz: {why}");
+                // Not clean at the configured voltage: a baseline restart
+                // if one is left.
+                if restart_board(
+                    chain,
+                    st,
+                    r,
+                    RestartCause::Baseline,
+                    reason.clone(),
+                    actions,
+                )
+                .is_some()
+                {
+                    return;
+                }
+                // None left: leave the board at its best working state, the
+                // last clock that passed, or this one if none did. If even
+                // the start clock fails, the low clock did not help: the
+                // configured clock hashes more.
                 let start = SLOW_RESTART_START_MHZ.min(base_f);
                 let back = if failed > start {
                     failed.saturating_sub(SLOW_RESTART_STEP_MHZ).max(start)
                 } else {
                     base_f
                 };
-                if back < failed {
+                if back != failed {
                     actions.push(TuneAction::SetChainFreq {
                         chain,
                         freq_mhz: back,
@@ -3602,15 +3680,8 @@ fn advance_resume(
                     st.base_freq_mhz = back;
                     st.chip_freqs = [back; EXPECTED_CHIPS_ON_CHAIN];
                 }
-                let reason = format!("after two restarts, at {failed} MHz: {why}");
-                if back > failed {
-                    actions.push(TuneAction::SetChainFreq {
-                        chain,
-                        freq_mhz: back,
-                    });
-                    st.base_freq_mhz = back;
-                    st.chip_freqs = [back; EXPECTED_CHIPS_ON_CHAIN];
-                }
+                let restarts = r.baseline_restarts + r.walk_restarts;
+                let reason = format!("after {restarts} restarts, {reason}");
                 finish_resume(
                     config,
                     chain,
@@ -3621,24 +3692,28 @@ fn advance_resume(
                     actions,
                 );
             } else if st.base_freq_mhz >= base_f && r.target_idx < r.targets.len() {
-                // Back at the configured clock and clean after the second
-                // restart: this is the new baseline; walk to the fallback
-                // voltage, saved clocks first at the configured voltage.
+                // Back at the configured clock and clean after the slow
+                // restart: this is the new baseline; walk to the current
+                // target (the saved voltage unless the saved settings
+                // already failed twice), saved clocks first at the
+                // configured voltage.
                 let nominal = st.nominal_ths();
                 let ratio = if nominal > 0.0 { w.ths / nominal } else { 0.0 };
                 r.reference_ratio = (ratio + nonce_noise(w.nonces)).min(1.0);
                 r.weak_at_baseline = w.weak;
                 apply_saved_clocks(chain, st, r, actions);
+                let target_mv = r.targets[r.target_idx];
                 info!(
                     chain,
-                    target_mv = r.targets[r.target_idx],
-                    "Chain hashes cleanly at its configured clock again; walking to the fallback voltage."
+                    target_mv,
+                    "Chain hashes cleanly at its configured clock again; walking to {:.2} V.",
+                    target_mv as f32 / 1000.0
                 );
                 r.step = ResumeStep::Clocks(WindowPhase::ApplyPending);
             } else if st.base_freq_mhz >= base_f {
-                // Back at the configured clock and clean, with no fallback
-                // to try: stay at the configured settings for this run.
-                let reason = r.reason.clone();
+                // Back at the configured clock and clean, with no walk
+                // target left: stay at the configured settings for this run.
+                let reason = r.walk_reason.clone();
                 finish_resume(
                     config,
                     chain,
@@ -5949,6 +6024,17 @@ mod tests {
         assert_eq!(state_of(&tuner, 6), "held");
     }
 
+    /// Clocks the tuner set on `b`, in order.
+    fn clock_log(b: &MockBoard) -> Vec<u32> {
+        b.log
+            .iter()
+            .filter_map(|&(_, a)| match a {
+                TuneAction::SetChainFreq { freq_mhz, .. } => Some(freq_mhz),
+                _ => None,
+            })
+            .collect()
+    }
+
     #[test]
     fn the_walk_starts_no_window_until_the_start_ramp_is_done() {
         let (_dir, _path, mut tuner) = resume_tuner_for("resume-ramp", &[6]);
@@ -5964,32 +6050,70 @@ mod tests {
     }
 
     #[test]
-    fn a_board_that_needs_the_second_restart_ramps_its_clock_then_walks_to_8_volts() {
+    fn a_board_that_fails_its_baseline_twice_recovers_on_the_slow_restart_and_holds_7_95_volts() {
+        // The test miner's J8: slow at 8.20 V from the start and after an
+        // ordinary restart, fine after one that began at 300 MHz.
         let (_dir, _path, mut tuner) = resume_tuner_for("resume-second", &[6]);
-        let mut b = board(6);
+        let mut b = ramped(6, 450);
         b.stuck = true;
         b.lost_mask = true;
         b.cure_at = 2;
         let mut boards = [b];
-        drive(&mut tuner, &mut boards, 0, 700);
+        drive(&mut tuner, &mut boards, 0, 800);
         let b = &boards[0];
         assert_eq!(b.restarts, vec![(RESTART_OFF, 450), (RESTART_OFF, 300)]);
-        // Clock back up in steps at 8.2 V, never above the configured clock.
-        let clocks: Vec<u32> = b
+        // Nothing during a restart's off time and start ramp (35 + 15 ticks).
+        let first = b
             .log
             .iter()
-            .filter_map(|&(_, a)| match a {
-                TuneAction::SetChainFreq { freq_mhz, .. } => Some(freq_mhz),
-                _ => None,
-            })
-            .collect();
-        // Then the saved clocks at 8.2 V, and only then the voltage down.
-        assert_eq!(clocks, vec![350, 400, 450, 463]);
-        assert_eq!(b.voltages(), vec![8_100, 8_000]);
-        assert_eq!((b.v, b.freqs[0]), (8_000, 463));
+            .position(|(_, a)| matches!(a, TuneAction::RestartChain { .. }))
+            .unwrap();
+        assert!(b.log[first + 1].0 >= b.log[first].0 + 50, "{:?}", b.log);
+        // Checked clock steps at 8.2 V after the slow restart, then the
+        // saved clocks, then the walk to the saved voltage, not the fallback.
+        assert_eq!(clock_log(b), vec![350, 400, 450, 463]);
+        assert_eq!(b.voltages(), vec![8_100, 8_000, 7_950]);
+        assert_eq!((b.v, b.freqs[0]), (7_950, 463));
         let st = chain_status(&tuner, 6);
-        assert_eq!(st.resume_state.as_deref(), Some("fallback"));
+        assert_eq!(st.resume_state.as_deref(), Some("held"));
+        assert_eq!(st.resume_reason, None);
         assert!(st.locked);
+    }
+
+    #[test]
+    fn both_restart_budgets_used_up_end_at_baseline_with_the_walk_reason_and_no_more_restarts() {
+        let (_dir, _path, mut tuner) = resume_tuner_for("resume-budgets", &[6]);
+        // Needs the slow restart to come up, then loses chips below 8.15 V
+        // every time (each later restart clears them again).
+        let mut b = ramped(6, 450);
+        b.stuck = true;
+        b.lost_mask = true;
+        b.cure_at = 2;
+        b.fails_below_mv = 8_150;
+        let mut boards = [b];
+        drive(&mut tuner, &mut boards, 0, 1_500);
+        let b = &boards[0];
+        // Two baseline restarts, then two walk restarts: the second of each
+        // kind is the slow one.
+        assert_eq!(
+            b.restarts,
+            vec![
+                (RESTART_OFF, 450),
+                (RESTART_OFF, 300),
+                (RESTART_OFF, 450),
+                (RESTART_OFF, 300)
+            ]
+        );
+        assert_eq!((b.v, b.freqs[0]), (8_200, 450));
+        let st = chain_status(&tuner, 6);
+        assert_eq!(st.resume_state.as_deref(), Some("baseline"));
+        let reason = st.resume_reason.unwrap_or_default();
+        assert!(reason.starts_with("at 8.10 V: "), "{reason}");
+        assert!(!reason.contains("configured settings"), "{reason}");
+        // Bounded over a long run.
+        drive(&mut tuner, &mut boards, 1_500, 5_000);
+        assert_eq!(boards[0].restarts.len(), 4);
+        assert_eq!(tuner.stage(), AutotunerStage::Locked);
     }
 
     #[test]
