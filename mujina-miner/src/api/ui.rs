@@ -579,6 +579,34 @@ mod tests {
         assert!(!APP_JS.contains("hashrate_ths).toFixed"));
     }
 
+    /// From 761 px up the shared spacing values are trimmed so the page
+    /// fits a 1440 px tall screen; phones keep the original values, and no
+    /// fixed page height is set.
+    #[test]
+    fn desktop_spacing_is_trimmed_through_shared_values_only() {
+        let desktop = STYLE_CSS
+            .split(
+                "@media (min-width: 761px) {
+  :root {",
+            )
+            .nth(1)
+            .and_then(|r| r.split("}").next())
+            .expect("desktop spacing block");
+        for (name, phone) in [
+            ("--page-pad", "16px"),
+            ("--section-gap", "14px"),
+            ("--panel-pad-y", "14px"),
+            ("--cell-pad-y", "8px"),
+            ("--chip-cell-h", "16px"),
+        ] {
+            assert!(STYLE_CSS.contains(&format!("  {name}: {phone};")), "{name}");
+            assert!(desktop.contains(&format!("{name}: ")), "{name}");
+        }
+        assert!(STYLE_CSS.contains("padding: var(--panel-pad-y) 16px;"));
+        assert!(STYLE_CSS.contains("height: var(--chip-cell-h);"));
+        assert!(!STYLE_CSS.contains("100vh"), "no fixed page height");
+    }
+
     /// Cooling is only as wide as four fan tiles; Best Share & Blocks gets
     /// the rest, and on narrow screens both stack at full width.
     #[test]
