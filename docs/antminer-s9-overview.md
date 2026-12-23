@@ -38,13 +38,13 @@ older hardware.
 | Hashing on all three hashboards | Works; every nonce is checked in software |
 | Stability, fixed settings | 24-hour soak completed: 0 hardware errors, 0 rejected shares, no restarts |
 | Efficiency, fixed settings | 75.9 J/TH at the wall over 24 hours (9.149 TH/s, 694.1 W) |
-| Efficiency, autotuned | 71.2 J/TH on a 5-minute average shortly after the tuner locked; the 24-hour autotuned soak has not finished yet |
+| Efficiency, autotuned | About 74.4 J/TH over 7 h 7 min after the tuner locked (interim); the 24-hour autotuned soak has not finished yet |
 | Fan, thermal and power safety | Works; cutoff and fan logic covered by unit tests |
 | Status web UI, JSON feed, Prometheus | Works; no login |
 | Stratum V1 pools | Works on live pools |
 | Fallback pool | Works; switching logic covered by unit tests |
 | Stratum V2 | Implemented and tested against a mock pool; not yet run against a live pool |
-| Booting without Braiins OS (SD card, NAND) | SD boot used for all live runs; NAND installer tested against mocks only |
+| Booting without Braiins OS (SD card, NAND) | SD boot used for the measured runs; NAND installer run once on the live S9i, which then booted and mined from NAND; built-in backup and restore tested with mocks only |
 | Hardware coverage | One Antminer S9i tested; S9 (batch 6+) and S9j expected to work but untested |
 
 ## What works
@@ -119,14 +119,19 @@ starvation problem raised the realized hashrate from about 7.8 to about
 - **Fans first:** no hashboard is powered until enough fans report RPM.
   While hashing, a PI loop steers the fans toward a 70 °C target and
   never below 50 % duty.
+- **Voltage controller check:** before a board gets any voltage, its
+  PIC firmware version is read and must be the verified one.
 - **Thermal cutoff:** each board's sensor is read every 2 s; at 85 °C
   die, 75 °C PCB, or five failed reads in a row, every board is powered
-  off and the fans go to full speed.
+  off and the fans go to full speed. No chain starts hashing without a
+  working temperature sensor.
 - **Power guard:** each powered board keeps a heartbeat going to its
   voltage controller and is switched off on shutdown, on error and on
-  drop. If Mujina dies, the controller cuts power by itself about 10 s
-  later.
-- **Hard limits:** 7.95-9.2 V and 100-650 MHz. Unsafe settings stop
+  drop. A start-up error after power-on turns that board off. If Mujina
+  dies, the controller cuts power by itself about 10 s later.
+- **Partial bring-up:** a chain that fails to start stays off while the
+  others run.
+- **Hard limits:** 7.95-9.2 V and 100-650 MHz. Out-of-range settings stop
   start-up with an error instead of being clamped. The voltage
   controller firmware is never rewritten.
 
@@ -180,7 +185,12 @@ miner state, hashrate and efficiency with rolling 5-minute, 1-hour and
 statistics, best share and blocks found, fan control, pool editing with
 a reboot prompt, Force New Autotune, and a light / dark theme. The same
 data is available as JSON (`/api/v1/feed`) for Home Assistant or
-scripts, and as Prometheus metrics (`/metrics`).
+scripts, and as Prometheus metrics (`/metrics`). Pool settings saved
+in the web UI are validated before they are written, so a saved value
+cannot add extra lines to the settings file. The per-chain hashrates
+on the dashboard and in the feed are not measured per chain: they are
+the measured total split between the chains in proportion to their
+clock speeds.
 
 - UI: [`mujina-miner/src/api/ui/`](../mujina-miner/src/api/ui/) and
   [`ui.rs`](../mujina-miner/src/api/ui.rs)
@@ -219,7 +229,8 @@ has the pieces that are specific to the S9:
   hardware
   ([`contrib/antminer-s9/u-boot/`](../contrib/antminer-s9/u-boot/));
 - an installer that copies a verified SD setup onto NAND with backup,
-  read-back checks and a rollback path
+  read-back checks and a rollback path. It was run once on the live
+  NAND of the tested S9i, and the unit then booted and mined from NAND
   ([`install-nand.sh`](../contrib/antminer-s9/install-nand.sh));
 - a tool that keeps an SD card's MAC address across re-flashes
   ([`pin-mac.sh`](../contrib/antminer-s9/pin-mac.sh));
@@ -254,13 +265,18 @@ has the pieces that are specific to the S9:
 | Run | Settings | Result |
 |---|---|---|
 | 24-hour soak, fixed settings | 450 / 375 / 450 MHz, 8.20 V | 9.149 TH/s, 694.1 W, **75.9 J/TH**; 0 hardware errors, 0 duplicates, 0 rejected shares, no restarts |
-| Braiins OS+ on the same unit (reference) | Braiins defaults | about 9.1 TH/s, 699 W, about 77 J/TH |
-| Earlier autotuner version, at lock | tuned | about 74.7-75.4 J/TH |
-| Current autotuner, 26 minutes after lock | 463 / 375 / 463 MHz base, 7.95 V | 9.39 TH/s (5-minute average), about 669 W, **71.2 J/TH**; 0 hardware errors, 0 rejected shares |
+| Braiins OS+ on the same unit (informal reference) | Braiins defaults | about 9.1 TH/s, 699 W, about 77 J/TH, from Braiins OS+'s own power estimate, not a wall meter |
+| Current autotuner, 7 h 7 min after the snapshot | 463 / 375 / 463 MHz base, 7.95 V | 8.985 TH/s, 668.7 W, **about 74.4 J/TH**; 0 hardware errors, 0 new duplicates, 0 rejected shares |
+| Current autotuner, short snapshot 26 minutes after lock | 463 / 375 / 463 MHz base, 7.95 V | 9.39 TH/s (5-minute average), about 669 W, 71.2 J/TH; a lucky window that did not hold |
 
-The last row is a short snapshot, not a sustained result. A 24-hour
-soak with the autotuned profile is running and has not finished, so
-there is no tuned 24-hour figure yet. See
+The Braiins OS+ row is a brief reading of its own estimate, not a
+controlled comparison, and nothing here shows that Mujina is more
+efficient than Braiins OS+. The 7-hour autotuned figure is interim and
+about 2 % better than the untuned 24-hour baseline. A 24-hour soak with
+the autotuned profile is running and has not finished, so there is no
+tuned 24-hour figure yet. The fixed-settings soak averaged 9.149 TH/s,
+about 68 % of the S9i's 13.5 TH/s rating, because the settings favor
+efficiency over hashrate. See
 [Antminer S9 results](antminer-s9-results.md) for the full tables and
 method.
 
@@ -270,11 +286,11 @@ method.
   S9i. Plain S9 (batch 6 and later) and S9j use the same control board
   and hashboards and should work, but nobody has run them yet. Next:
   test on more units, including boards with dead chips.
-- **No tuned 24-hour result yet.** The 71.2 J/TH figure comes from a
-  window right after the tuner locked. Next: finish the 24-hour
-  autotuned soak and publish it next to the untuned baseline.
-- **The sub-70 J/TH goal is not met.** The power model suggests this
-  unit tops out at about 70.6 J/TH: the chains already sit at the
+- **No tuned 24-hour result yet.** The interim 7-hour figure is about
+  74.4 J/TH, about 2 % better than the untuned baseline. Next: finish
+  the 24-hour autotuned soak and publish it next to the untuned
+  baseline.
+- **The sub-70 J/TH goal is not met.** The chains already sit at the
   lowest voltage the hardware allows, and higher voltages cost more
   power than they return in hashrate.
 - **One weak hashboard.** Chain J7 has several weak chips and locked at
@@ -299,9 +315,21 @@ method.
   dashboard shows a model calibrated on one unit (within about 0.1 W of
   the wall meter at the autotuner lock). Other units, PSUs and
   temperatures may differ.
-- **NAND install not yet proven on hardware.** The NAND installer and
-  boot loader changes pass their mock tests and the emulator, but the
-  live runs all booted from microSD.
+- **NAND install proven only once.** On 2026-12-22 the installer wrote
+  the live NAND of the tested S9i (Micron on-die-ECC NAND), using a
+  separately taken backup and `--skip-backup`. The partitions passed
+  readback and the unit booted and mined from NAND. The installer's
+  built-in backup, its rollback and restoring the stock firmware have
+  only been tested with mocks. Other NAND chips are untested, and there
+  is no long soak from NAND. Next: run one full backup, install and
+  restore on hardware.
+- **Bring-up watches the fans only at the start.** Chains start one at
+  a time, and fan speed is not checked again until all chains are up.
+  The chips get no work during bring-up, so they produce little heat.
+- **A bad pool setting can stop the daemon.** A malformed Stratum V2
+  address or authority key edited by hand into the settings file stops
+  the daemon before the web UI starts. Pool settings saved from the web
+  UI are validated, so this only happens with hand edits.
 - **The SD image recipe is not in this repository.** The guide covers
   installing Mujina on a running Braiins OS or on the project's own
   image, but the scripts that build the OpenWrt image (kernel config,
