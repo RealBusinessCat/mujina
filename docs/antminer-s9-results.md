@@ -19,23 +19,26 @@ three 63-chip hashboards. Other units will differ.
   `contrib/antminer-s9/pin-mac.sh` keeps an SD card's Ethernet MAC
   address across re-flashes, and `contrib/antminer-s9/install-nand.sh`
   installs a verified SD setup onto the onboard NAND flash. It backs
-  up the partitions it writes and verifies them by reading them back;
-  its backup and rollback have been tested with mocks only (see
+  up every flash partition first and checks what it writes by reading it
+  back; its backup and rollback have been tested with mocks only (see
   below).
-- **NAND install.** On 2026-12-22, `install-nand.sh` was run three
-  times on the live NAND of the tested S9i, which has Micron on-die-ECC
-  NAND, each time with a separately taken backup and `--skip-backup`.
-  The first run, with an earlier version of the installer, hit an erase
-  I/O error on one partition and reported large ECC-failed counts, yet
-  still reported OK. The third run was clean: all five written
-  partitions passed readback verification. The unit then booted from
-  NAND and mined for 57 minutes (725 shares, 0 hardware errors, while
-  autotuning). A cold power-cycle boot from NAND is unproven. The
-  installer's built-in backup, its rollback and restoring the stock
-  firmware have only been tested with mocks. The backup of the original
-  Braiins flash has uncorrectable ECC errors, so it may not restore
-  exactly. Other NAND chips are untested, and there is no long soak
-  from NAND.
+- **NAND install.** On 2026-12-22, `install-nand.sh` was run three times
+  on the live NAND of the tested S9i, which has Micron on-die-ECC NAND,
+  each time with a separately taken backup and `--skip-backup`. The
+  first run, with an earlier version of the installer, hit an erase I/O
+  error on one partition and reported large ECC-failed counts, yet still
+  reported OK. The third run was clean: all five written partitions
+  passed readback verification. All three runs used versions of the
+  installer older than the one in this repository. The current version
+  adds stricter erase and ECC checks, a full backup and a second
+  confirmation, and has been tested with mocks only, not on a miner. The
+  unit then booted from NAND and mined for 57 minutes (725 shares, 0
+  hardware errors, while autotuning). A cold power-cycle boot from NAND
+  is unproven. The installer's built-in backup, its rollback and
+  restoring the stock firmware have only been tested with mocks. The
+  backup of the original Braiins flash has uncorrectable ECC errors, so
+  it may not restore exactly. Other NAND chips are untested, and there
+  is no long soak from NAND.
 - **Efficiency.** At 450 / 375 / 450 MHz (chains J6 / J7 / J8) and
   8.20 V, Mujina measured about **75.8-76.0 J/TH** at the wall, drawing
   about **694-699 W**, with die temperatures around **65 °C** on the

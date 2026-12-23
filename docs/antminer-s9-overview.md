@@ -50,7 +50,7 @@ older hardware.
 | Stratum V1 pools | Works on live pools |
 | Fallback pool | Works; switching logic covered by unit tests |
 | Stratum V2 | Implemented and tested against a mock pool; not yet run against a live pool |
-| Booting without Braiins OS (SD card, NAND) | SD boot used for the measured runs; NAND installer run three times on the live S9i, which then booted and mined from NAND for 57 minutes; built-in backup and restore tested with mocks only |
+| Booting without Braiins OS (SD card, NAND) | SD boot used for the measured runs; earlier versions of the NAND installer run three times on the live S9i, which then booted and mined from NAND for 57 minutes; the current installer, including its backup and restore, tested with mocks only |
 | Hardware coverage | One Antminer S9i fully tested; one short S9j hashboard test, from notes made at the time with no log; plain S9 (batch 6+) expected to work but untested |
 
 ## What works
@@ -240,11 +240,12 @@ has the pieces that are specific to the S9:
   hardware
   ([`contrib/antminer-s9/u-boot/`](../contrib/antminer-s9/u-boot/));
 - an installer that copies a verified SD setup onto NAND. It backs up
-  the partitions it writes and verifies them by reading them back; its
-  backup, rollback and restore have been tested with mocks only (see
-  [Known limitations](#known-limitations-and-next-steps)). It was run
-  three times on the live NAND of the tested S9i, and the unit then
-  booted and mined from NAND for 57 minutes
+  every flash partition first and checks what it writes by reading it
+  back; its backup, rollback and restore have been tested with mocks
+  only (see
+  [Known limitations](#known-limitations-and-next-steps)). Earlier
+  versions were run three times on the live NAND of the tested S9i, and
+  the unit then booted and mined from NAND for 57 minutes
   ([`install-nand.sh`](../contrib/antminer-s9/install-nand.sh));
 - a tool that keeps an SD card's MAC address across re-flashes
   ([`pin-mac.sh`](../contrib/antminer-s9/pin-mac.sh));
@@ -358,14 +359,18 @@ method.
   NAND), each time with a separately taken backup and `--skip-backup`.
   The first run, with an earlier version of the installer, hit an erase
   I/O error on one partition and reported large ECC-failed counts, yet
-  still reported OK. The third run was clean. The miner then booted and
-  mined from NAND for 57 minutes (725 shares, 0 hardware errors, while
-  autotuning). A cold power-cycle boot from NAND is unproven. The
-  installer's own backup, rollback and restore have only been tested
-  with mock tools. The backup of the original Braiins flash has
-  uncorrectable ECC errors, so it may not restore exactly. Other NAND
-  chips are untested, and there is no long soak from NAND. Next: run
-  one full backup, install and restore on hardware.
+  still reported OK. The third run was clean. All three runs used
+  versions of the installer older than the one in this repository. The
+  current version adds stricter erase and ECC checks, a full backup and
+  a second confirmation, and has been tested with mocks only, not on a
+  miner. The miner then booted and mined from NAND for 57 minutes (725
+  shares, 0 hardware errors, while autotuning). A cold power-cycle boot
+  from NAND is unproven. The installer's own backup, rollback and
+  restore have only been tested with mock tools. The backup of the
+  original Braiins flash has uncorrectable ECC errors, so it may not
+  restore exactly. Other NAND chips are untested, and there is no long
+  soak from NAND. Next: run one full backup, install and restore on
+  hardware.
 - **Bring-up watches the fans only at the start.** Chains start one at
   a time, and fan speed is not checked again until all chains are up.
   The chips get no work during bring-up, so they produce little heat.

@@ -314,17 +314,20 @@ so the miner boots Mujina without a microSD card inserted.
 
 > **Warning: this step can leave the control board unable to boot from
 > NAND.** `install-nand.sh` erases and rewrites the onboard NAND.
-> It has been run three times on one live S9i on 2026-12-22, each time
-> with a separately taken backup and `--skip-backup`. The first run,
-> with an earlier version of the installer, hit an erase I/O error on
-> one partition and reported large ECC-failed counts, yet still
+> Earlier versions were run three times on one live S9i on 2026-12-22,
+> each time with a separately taken backup and `--skip-backup`. The
+> first run, with an earlier version of the installer, hit an erase I/O
+> error on one partition and reported large ECC-failed counts, yet still
 > reported OK. The third run was clean, and the miner then booted and
-> mined from NAND for 57 minutes. A cold power-cycle boot from NAND is
-> unproven. Its built-in backup, rollback and restore have only been
-> tested with mocks, and the backup of the original Braiins flash has
-> uncorrectable ECC errors, so it may not restore exactly.
-> It backs up every partition listed in `/proc/mtd`,
-> including `u-boot-env`.
+> mined from NAND for 57 minutes. All three runs used versions of the
+> installer older than the one in this repository. The current version
+> adds stricter erase and ECC checks, a full backup and a second
+> confirmation, and has been tested with mocks only, not on a miner. A
+> cold power-cycle boot from NAND is unproven. Its built-in backup,
+> rollback and restore have only been tested with mocks, and the backup
+> of the original Braiins flash has uncorrectable ECC errors, so it may
+> not restore exactly. The installer backs up every partition listed in
+> `/proc/mtd`, including `u-boot-env`.
 > A power cut, a bad payload or a bug during the write can leave NAND
 > unbootable. Booting from microSD (JP4 in the SD position) does not
 > depend on NAND and is the recovery path. Continue only if you accept
