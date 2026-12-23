@@ -22,6 +22,23 @@
 
   const el = (id) => document.getElementById(id);
 
+  // Display preference: 666 is shown as its nearest neighbour.
+  // A number whose whole part would read 666 shows the closest value that
+  // doesn't: 665 (665.9 with one decimal) below 666, 667 (667.0) at or
+  // above it. 6.66, 66.6 and 1666 are left alone. Display only.
+  function fmtNum(value, decimals) {
+    const text = Number(value).toFixed(decimals);
+    if (!/^-?666(\.|$)/.test(text)) return text;
+    const below = Math.abs(value) < 666;
+    const neighbour = below ? 666 - Math.pow(10, -decimals) : 667;
+    return (value < 0 ? "-" : "") + neighbour.toFixed(decimals);
+  }
+
+  // Counts and other plain numbers, with the same display preference.
+  function fmtCount(value) {
+    return Number.isInteger(value) ? fmtNum(value, 0) : String(value);
+  }
+
   function formatDifficulty(d) {
     if (typeof d !== "number" || !Number.isFinite(d) || d <= 0) {
       return "—";
@@ -30,10 +47,10 @@
     for (const [scale, suffix] of units) {
       if (d >= scale) {
         const v = d / scale;
-        return (v >= 100 ? v.toFixed(0) : v.toFixed(2)) + " " + suffix;
+        return (v >= 100 ? fmtNum(v, 0) : fmtNum(v, 2)) + " " + suffix;
       }
     }
-    return d >= 100 ? d.toFixed(0) : d.toFixed(1);
+    return d >= 100 ? fmtNum(d, 0) : fmtNum(d, 1);
   }
 
   // Boot time anchored on first sight: uptime_secs and the poll time each
@@ -65,9 +82,9 @@
       return "—";
     }
     if (kwh < 1) {
-      return (kwh * 1000).toFixed(0) + " Wh";
+      return fmtNum(kwh * 1000, 0) + " Wh";
     }
-    return kwh.toFixed(2) + " kWh";
+    return fmtNum(kwh, 2) + " kWh";
   }
 
   function formatUptime(secs) {
@@ -90,8 +107,8 @@
   function resumeProblems(at) {
     const out = [];
     for (const c of (at && at.chains) || []) {
-      const now = Number(c.voltage_v).toFixed(2) + " V";
-      const saved = typeof c.saved_voltage_v === "number" ? c.saved_voltage_v.toFixed(2) + " V" : "";
+      const now = fmtNum(Number(c.voltage_v), 2) + " V";
+      const saved = typeof c.saved_voltage_v === "number" ? fmtNum(c.saved_voltage_v, 2) + " V" : "";
       if (c.resume_state === "restarting") out.push("J" + c.chain + " restarting");
       else if (c.resume_state === "fallback" || c.resume_state === "baseline")
         out.push("J" + c.chain + " at " + now + " instead of " + saved);
@@ -152,7 +169,7 @@
     if (at.stage === "stage1_chain_sweep") {
       const sweeping = chains
         .filter((c) => !c.locked)
-        .map((c) => "J" + c.chain + " " + Number(c.voltage_v).toFixed(2) + " V / " + c.base_freq_mhz + " MHz");
+        .map((c) => "J" + c.chain + " " + fmtNum(Number(c.voltage_v), 2) + " V / " + fmtCount(c.base_freq_mhz) + " MHz");
       return "Stage 1: chain voltage/clock sweep" + progress + (sweeping.length ? ": " + sweeping.join(", ") : "");
     }
     if (at.stage === "stage2_chip_trim") {
@@ -260,12 +277,12 @@
       statusTd.appendChild(badge);
       tr.appendChild(statusTd);
 
-      tr.appendChild(metricCell("chain" + ch.chain + ":v", Number(ch.voltage_v).toFixed(2) + " V"));
-      tr.appendChild(metricCell("chain" + ch.chain + ":f", ch.base_freq_mhz + " MHz"));
+      tr.appendChild(metricCell("chain" + ch.chain + ":v", fmtNum(Number(ch.voltage_v), 2) + " V"));
+      tr.appendChild(metricCell("chain" + ch.chain + ":f", fmtCount(ch.base_freq_mhz) + " MHz"));
       // Measured from this chain's own nonces; null for the first 30 s.
-      const ths = ch.hashrate_ths == null ? "measuring" : Number(ch.hashrate_ths).toFixed(2) + " TH/s";
+      const ths = ch.hashrate_ths == null ? "measuring" : fmtNum(Number(ch.hashrate_ths), 2) + " TH/s";
       tr.appendChild(metricCell("chain" + ch.chain + ":ths", ths));
-      tr.appendChild(metricCell("chain" + ch.chain + ":w", Number(ch.estimated_watts).toFixed(0) + " W"));
+      tr.appendChild(metricCell("chain" + ch.chain + ":w", fmtNum(Number(ch.estimated_watts), 0) + " W"));
 
       const pcb = ch.pcb_temp_c == null ? "—" : Number(ch.pcb_temp_c).toFixed(1) + "°C";
       const die = ch.die_temp_c == null ? "—" : Number(ch.die_temp_c).toFixed(1) + "°C";
@@ -363,7 +380,7 @@
       if (spinning) {
         tile.icon.style.animationDuration = fanSpinSeconds(fan.rpm) + "s";
       }
-      const rpm = fan.rpm == null ? "—" : fan.rpm === 0 ? "0 RPM" : fan.rpm + " RPM";
+      const rpm = fan.rpm == null ? "—" : fan.rpm === 0 ? "0 RPM" : fmtCount(fan.rpm) + " RPM";
       if (tile.val.textContent !== rpm) {
         tile.val.textContent = rpm;
         trackRebuiltMetric(tile.val, "fan:" + fan.name, rpm);
@@ -420,7 +437,7 @@
         container.appendChild(row);
       }
       label.textContent =
-        "Chain J" + ch.chain + " — " + ch.chips.length + " chips @ " + ch.base_freq_mhz + " MHz base";
+        "Chain J" + ch.chain + " — " + fmtCount(ch.chips.length) + " chips @ " + fmtCount(ch.base_freq_mhz) + " MHz base";
 
       ch.chips.forEach((chip, chipIndex) => {
         const cell = reuse ? matrix.children[chipIndex] : document.createElement("div");
@@ -448,13 +465,13 @@
           " Chip #" +
           chip.chip +
           " | " +
-          chip.freq_mhz +
+          fmtCount(chip.freq_mhz) +
           " MHz | valid=" +
-          chip.valid_nonces +
+          fmtCount(chip.valid_nonces) +
           " dupes=" +
-          chip.duplicates +
+          fmtCount(chip.duplicates) +
           " hw_err=" +
-          chip.hw_errors +
+          fmtCount(chip.hw_errors) +
           " (" +
           health +
           ")";
@@ -485,13 +502,13 @@
     el("state-autotune").textContent = detail;
     el("state-autotune").hidden = !detail;
 
-    setMetricText(el("stat-hashrate"), Number(feed.hashrate_ths || 0).toFixed(2) + " TH/s");
+    setMetricText(el("stat-hashrate"), fmtNum(Number(feed.hashrate_ths || 0), 2) + " TH/s");
 
     const isEst = feed.power && feed.power.estimated;
     el("stat-power-label").textContent = isEst ? "Est. Power" : "Power";
     setMetricText(el("stat-power"),
       feed.power && typeof feed.power.wall_watts === "number"
-        ? feed.power.wall_watts.toFixed(0) + " W"
+        ? fmtNum(feed.power.wall_watts, 0) + " W"
         : "— W");
 
     setMetricText(el("stat-energy"), formatEnergy(feed.power ? feed.power.energy_kwh : null));
@@ -499,9 +516,9 @@
     el("stat-eff-label").textContent = isEst ? "Est. Efficiency" : "Efficiency";
     setMetricText(el("stat-eff"),
       feed.power && typeof feed.power.efficiency_j_per_th === "number"
-        ? feed.power.efficiency_j_per_th.toFixed(1) + " J/TH"
+        ? fmtNum(feed.power.efficiency_j_per_th, 1) + " J/TH"
         : "— J/TH");
-    const fmtEff = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(1) : "—");
+    const fmtEff = (v) => (typeof v === "number" && Number.isFinite(v) ? fmtNum(v, 1) : "—");
     setMetricText(el("stat-eff-windows"), feed.power
       ? fmtEff(feed.power.efficiency_5m_j_per_th) +
         " / " +
@@ -512,13 +529,13 @@
       : "— / — / — J/TH");
     setMetricText(el("stat-eff-best"),
       feed.power && typeof feed.power.best_efficiency_j_per_th === "number"
-        ? feed.power.best_efficiency_j_per_th.toFixed(1) + " J/TH"
+        ? fmtNum(feed.power.best_efficiency_j_per_th, 1) + " J/TH"
         : "— J/TH");
 
     setMetricText(el("record-best-share-session"), formatDifficulty(feed.best_share_difficulty_session));
     setMetricText(el("record-best-share-all"), formatDifficulty(feed.best_share_difficulty_all_time));
     setMetricText(el("record-blocks-found"),
-      typeof feed.blocks_found === "number" ? String(feed.blocks_found) : "0");
+      typeof feed.blocks_found === "number" ? fmtCount(feed.blocks_found) : "0");
 
     // Share outcome stats for the records card.
     const poolShares = (feed.pool && feed.pool.shares) || {};
@@ -527,11 +544,11 @@
     const staleShares = typeof poolShares.stale === "number" ? poolShares.stale : null;
     const answered = (accepted || 0) + (rejected || 0);
     setMetricText(el("record-accept-rate"),
-      accepted !== null && answered > 0 ? ((accepted / answered) * 100).toFixed(1) + " %" : "—");
+      accepted !== null && answered > 0 ? fmtNum((accepted / answered) * 100, 1) + " %" : "—");
     setMetricText(el("record-share-counts"),
       accepted === null && rejected === null
         ? "—"
-        : (accepted || 0) + " / " + (rejected || 0) + " / " + (staleShares || 0));
+        : fmtCount(accepted || 0) + " / " + fmtCount(rejected || 0) + " / " + fmtCount(staleShares || 0));
     const poolDiff = feed.pool ? feed.pool.difficulty : null;
     setMetricText(el("record-pool-diff"),
       typeof poolDiff === "number" ? formatDifficulty(poolDiff) : "—");
@@ -569,13 +586,13 @@
       setBadge(el("fallback-status-badge"), fallbackBadge[0], fallbackBadge[1]);
       el("fallback-role").textContent = st === "active" ? "Fallback (mining)" : "Fallback";
     }
-    setMetricText(el("pool-diff"), pool.difficulty == null ? "—" : String(pool.difficulty));
+    setMetricText(el("pool-diff"), pool.difficulty == null ? "—" : fmtCount(pool.difficulty));
 
     const shares = pool.shares || {};
-    const sub = shares.submitted == null ? "0" : String(shares.submitted);
-    const acc = shares.accepted == null ? "—" : String(shares.accepted);
-    const rej = shares.rejected == null ? "—" : String(shares.rejected);
-    const stale = shares.stale == null ? "—" : String(shares.stale);
+    const sub = shares.submitted == null ? "0" : fmtCount(shares.submitted);
+    const acc = shares.accepted == null ? "—" : fmtCount(shares.accepted);
+    const rej = shares.rejected == null ? "—" : fmtCount(shares.rejected);
+    const stale = shares.stale == null ? "—" : fmtCount(shares.stale);
     setMetricText(el("pool-shares"), sub + " / " + acc + " / " + rej + " / " + stale);
 
     if (pool.connected) {
@@ -590,7 +607,7 @@
     renderFans(feed.fans || []);
     renderFanControl(feed.fan_control);
 
-    const fmtWindow = (v) => (typeof v === "number" && Number.isFinite(v) ? v.toFixed(2) : "—");
+    const fmtWindow = (v) => (typeof v === "number" && Number.isFinite(v) ? fmtNum(v, 2) : "—");
     setMetricText(el("stat-hashrate-windows"),
       fmtWindow(feed.hashrate_5m_ths) +
       " / " +

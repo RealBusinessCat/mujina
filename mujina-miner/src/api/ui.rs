@@ -536,4 +536,24 @@ mod tests {
         assert!(INDEX_HTML.contains("<title>Mujina S9 — Miner status</title>"));
         assert!(!INDEX_HTML.contains(">Running<"));
     }
+
+    /// Displayed numbers go through the shared 666 formatter, power first.
+    #[test]
+    fn displayed_numbers_use_the_666_formatter() {
+        assert!(APP_JS.contains("// Display preference: 666 is shown as its nearest neighbour."));
+        for use_site in [
+            r#"fmtNum(feed.power.wall_watts, 0) + " W""#,
+            r#"fmtNum(Number(ch.estimated_watts), 0) + " W""#,
+            r#"fmtNum(Number(feed.hashrate_ths || 0), 2) + " TH/s""#,
+            r#"fmtNum(kwh * 1000, 0) + " Wh""#,
+            r#"fmtNum(feed.power.efficiency_j_per_th, 1) + " J/TH""#,
+            r#"fmtCount(ch.base_freq_mhz) + " MHz""#,
+            r#"fmtCount(shares.accepted)"#,
+        ] {
+            assert!(APP_JS.contains(use_site), "{use_site}");
+        }
+        // Power, hashrate and efficiency are never formatted around it.
+        assert!(!APP_JS.contains("wall_watts.toFixed"));
+        assert!(!APP_JS.contains("hashrate_ths).toFixed"));
+    }
 }
