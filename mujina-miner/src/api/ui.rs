@@ -149,7 +149,7 @@ mod tests {
     }
 
     /// The header has three zones in order: the Mujina logo link (top left,
-    /// opening mujina.org in a new tab), the live Current State (top center),
+    /// opening mujina.org in a new tab), the live Miner status (top center),
     /// and the updated clock plus Reboot button (top right).
     #[test]
     fn header_has_logo_centered_state_and_controls() {
@@ -498,5 +498,33 @@ mod tests {
         ] {
             assert!(!STYLE_CSS.contains(old), "hardcoded {old}");
         }
+    }
+
+    /// Saved-profile problems show in the Miner status and Autotuner boxes,
+    /// and a slow, warming or restarting board never gets the healthy badge.
+    #[test]
+    fn resume_problems_are_never_hidden_by_locked_saved() {
+        assert!(INDEX_HTML.contains(">Miner status<"));
+        assert!(!INDEX_HTML.contains("Current State"));
+        // The Miner status box no longer repeats the profile save time.
+        assert!(!APP_JS.contains("return formatProfileTime(at);"));
+        assert!(APP_JS.contains(r#"if (problems.length) return "Tuned settings didn't hold";"#));
+        assert!(
+            APP_JS.contains(
+                r#"if (problems.length) return "Saved profile: " + problems.join(", ");"#
+            )
+        );
+        assert!(APP_JS.contains(
+            r#"el("stat-autotune-profile").textContent = autotunerSubline(feed.autotuner);"#
+        ));
+        for state in ["fallback", "baseline", "below_expected", "restarting"] {
+            assert!(APP_JS.contains(&format!(r#""{state}""#)), "{state}");
+        }
+        assert!(APP_JS.contains(r#"below_expected: ["below expected", "badge-degraded"]"#));
+        assert!(APP_JS.contains(r#"restarting: ["restarting", "badge-booting"]"#));
+        assert!(APP_JS.contains(r#"warming_up: ["warming up", "badge-booting"]"#));
+        assert!(APP_JS.contains(r#""warming_up","#));
+        assert!(STYLE_CSS.contains(".dot-warming_up"));
+        assert!(STYLE_CSS.contains(".badge-warming_up"));
     }
 }

@@ -178,7 +178,8 @@ body {
 }
 
 .dot-running { background: var(--status-green); }
-.dot-booting { background: var(--status-blue); }
+.dot-booting,
+.dot-warming_up { background: var(--status-blue); }
 .dot-tuning_chains,
 .dot-tuning_chips { background: var(--status-purple); }
 .dot-degraded,
@@ -213,6 +214,7 @@ body {
 }
 
 .badge-running { color: var(--status-green); background: var(--green-bg); border-color: var(--green); }
+.badge-warming_up,
 .badge-booting { color: var(--status-blue); background: var(--blue-bg); border-color: var(--blue); }
 .badge-tuning_chains,
 .badge-tuning_chips { color: var(--status-purple); background: var(--purple-bg); border-color: var(--purple); }

@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use super::{control::read_env_config_summary, server::SharedState};
 use crate::api_client::types::{
-    AutotunerStatus, BoardTelemetry, ChainChipsTelemetry, Fan, FanControlStatus, MinerTelemetry,
+    AutotunerChainStatus, AutotunerStatus, BoardTelemetry, ChainChipsTelemetry, Fan,
+    FanControlStatus, MinerTelemetry,
 };
 use crate::board::s9_power;
 
@@ -38,6 +39,9 @@ pub enum MinerState {
     Rebooting,
     /// No pool URL or worker configured yet; hashboards stay off.
     AwaitingPoolSetup,
+    /// Hashing, but a chain has no measured hashrate yet (its first 30 s
+    /// of work, or a hashboard restart in progress).
+    WarmingUp,
 }
 
 impl MinerState {
@@ -52,6 +56,7 @@ impl MinerState {
             Self::Fault => "fault",
             Self::Rebooting => "rebooting",
             Self::AwaitingPoolSetup => "awaiting_pool_setup",
+            Self::WarmingUp => "warming_up",
         }
     }
 
@@ -66,11 +71,12 @@ impl MinerState {
             Self::Fault => "Fault",
             Self::Rebooting => "Rebooting",
             Self::AwaitingPoolSetup => "Awaiting pool setup",
+            Self::WarmingUp => "Warming up",
         }
     }
 
     /// All possible states in canonical order (for Prometheus gauge export).
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::Booting,
         Self::TuningChains,
         Self::TuningChips,
@@ -79,6 +85,7 @@ impl MinerState {
         Self::Fault,
         Self::Rebooting,
         Self::AwaitingPoolSetup,
+        Self::WarmingUp,
     ];
 }
 
@@ -206,6 +213,21 @@ pub struct ChainFeed {
     /// Chips the autotuner runs above the chain base frequency.
     pub nudged_up_chips: usize,
     pub autotuner_stage: Option<String>,
+    /// Hashrate this chain should reach at its chip clocks, in TH/s (each
+    /// chip's clock x its cores). 0 when the chain is stopped.
+    #[serde(default)]
+    pub expected_ths: f64,
+    /// Start-up with a saved profile: the saved voltage, the walk state
+    /// (see the autotuner's chain status), why it stopped short, and when
+    /// the state last changed (Unix seconds).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_voltage_v: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_since_unix: Option<u64>,
     pub chips: Vec<ChipFeed>,
 }
 
@@ -605,13 +627,132 @@ pub fn derive_miner_state(telemetry: &MinerTelemetry, rebooting: bool) -> (Miner
         );
     }
 
-    // 5. Running normally.
+    // 5. Tuned settings that didn't hold after a restart. These stay on
+    // the page for the whole run, until a later start holds the saved
+    // profile or a fresh tune replaces it.
+    if let Some(reason) = resume_warning(telemetry) {
+        return (MinerState::Degraded, reason);
+    }
+
+    // 6. A chain without a measured hashrate yet: its first 30 s of
+    // hashing, or its hashboard is restarting.
+    if let Some(reason) = warming_up_reason(telemetry) {
+        return (MinerState::WarmingUp, reason);
+    }
+
+    // 7. Hashing well below what the chip clocks should give. Only
+    // measured nonces count (never power), and only chains that are on.
+    let (measured_ths, expected_ths) = telemetry
+        .boards
+        .iter()
+        .flat_map(|b| &b.chip_telemetry)
+        .filter(|c| c.running)
+        .fold((0.0, 0.0), |(m, e), c| {
+            let ths = c.hashrate_hs.unwrap_or(0) as f64 / 1e12;
+            (m + ths, e + chain_expected_ths(c))
+        });
+    if below_expected(measured_ths, expected_ths) {
+        return (
+            MinerState::Degraded,
+            format!(
+                "Running below expected speed: {measured_ths:.1} of about {expected_ths:.0} TH/s"
+            ),
+        );
+    }
+
+    // 8. Running normally.
     let reason = if total_chains > 0 {
         format!("All {total_chains} chains hashing cleanly")
     } else {
         "Hashing cleanly".to_string()
     };
     (MinerState::Running, reason)
+}
+
+/// A chain hashing under this share of its expected rate is below
+/// expected speed. Wide enough that one minute of nonce noise (about 2 %
+/// at S9 rates) never trips it.
+const BELOW_EXPECTED_SHARE: f64 = 0.80;
+
+/// Hashrate a chain should reach at its chip clocks, in TH/s: one hash per
+/// core per clock cycle, summed over its chips.
+fn chain_expected_ths(chain: &ChainChipsTelemetry) -> f64 {
+    let mhz: f64 = chain.chips.iter().map(|c| f64::from(c.freq_mhz)).sum();
+    mhz * crate::asic::bm1387::NUM_CORES_ON_CHIP as f64 / 1e6
+}
+
+/// Whether a measured rate is below expected speed.
+fn below_expected(measured_ths: f64, expected_ths: f64) -> bool {
+    expected_ths > 0.0 && measured_ths < BELOW_EXPECTED_SHARE * expected_ths
+}
+
+/// The saved-profile start-up chain status for one chain, if any.
+fn resume_chain(telemetry: &MinerTelemetry, chain: u8) -> Option<&AutotunerChainStatus> {
+    telemetry
+        .boards
+        .iter()
+        .filter_map(|b| b.autotuner.as_ref())
+        .flat_map(|at| &at.chains)
+        .find(|c| c.chain == chain && c.resume_state.is_some())
+}
+
+/// The plain warning for chains whose saved profile didn't hold, for
+/// example "Tuned settings didn't hold after restart: J7 is running at
+/// 8.20 V instead of 7.95 V".
+fn resume_warning(telemetry: &MinerTelemetry) -> Option<String> {
+    let mut parts = Vec::new();
+    let mut below_after_restarts = false;
+    for at in telemetry.boards.iter().filter_map(|b| b.autotuner.as_ref()) {
+        for c in &at.chains {
+            let saved = c.saved_voltage_v.unwrap_or(c.voltage_v);
+            match c.resume_state.as_deref() {
+                Some("fallback" | "baseline") => parts.push(format!(
+                    "J{} is running at {:.2} V instead of {saved:.2} V",
+                    c.chain, c.voltage_v
+                )),
+                Some("below_expected") => {
+                    below_after_restarts = true;
+                    parts.push(format!(
+                        "J{} is still below expected speed at {:.2} V / {} MHz after the last restart",
+                        c.chain, c.voltage_v, c.base_freq_mhz
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let mut reason = format!(
+        "Tuned settings didn't hold after restart: {}",
+        parts.join("; ")
+    );
+    if below_after_restarts {
+        // Software restarts are used up; this is what may still help.
+        reason
+            .push_str(". Turn the miner off at the wall for about a minute, then turn it back on.");
+    }
+    Some(reason)
+}
+
+/// Why the miner is warming up, if a running chain has no measured
+/// hashrate yet or its hashboard is restarting.
+fn warming_up_reason(telemetry: &MinerTelemetry) -> Option<String> {
+    let mut restarting = Vec::new();
+    let mut measuring = Vec::new();
+    for chain in telemetry.boards.iter().flat_map(|b| &b.chip_telemetry) {
+        let state = resume_chain(telemetry, chain.chain).and_then(|c| c.resume_state.as_deref());
+        if chain.running && state == Some("restarting") {
+            restarting.push(format!("J{}", chain.chain));
+        } else if chain.running && chain.hashrate_hs.is_none() {
+            measuring.push(format!("J{}", chain.chain));
+        }
+    }
+    if !restarting.is_empty() {
+        return Some(format!("Restarting hashboard {}", restarting.join(", ")));
+    }
+    (!measuring.is_empty()).then(|| format!("Measuring hashrate on {}", measuring.join(", ")))
 }
 
 /// Estimates wall power draw (W) and efficiency (J/TH) from live telemetry.
@@ -744,7 +885,10 @@ fn estimate_fans_dc_watts(fans: &[Fan]) -> f64 {
         .sum()
 }
 
-fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> Vec<ChainFeed> {
+pub(super) fn build_chain_feeds(
+    telemetry: &MinerTelemetry,
+    chain_watts: &[(u8, f64)],
+) -> Vec<ChainFeed> {
     let mut out = Vec::new();
 
     for board in &telemetry.boards {
@@ -825,17 +969,31 @@ fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> V
                 .find(|(ch, _)| *ch == chain.chain)
                 .map_or(0.0, |(_, w)| *w);
 
-            let status = if !chain.running {
-                "stopped".to_string()
-            } else if let Some(ac) = auto_chain {
-                if ac.stage == "stage1_chain_sweep" || ac.stage == "stage2_chip_trim" {
-                    "tuning".to_string()
-                } else {
-                    "running".to_string()
-                }
+            let expected_ths = if chain.running {
+                chain_expected_ths(chain)
             } else {
-                "running".to_string()
+                0.0
             };
+            let tuning = auto_chain.is_some_and(|ac| {
+                ac.stage == "stage1_chain_sweep" || ac.stage == "stage2_chip_trim"
+            });
+            let resume_state = auto_chain.and_then(|ac| ac.resume_state.as_deref());
+            let status = if !chain.running {
+                "stopped"
+            } else if tuning {
+                "tuning"
+            } else if resume_state == Some("restarting") {
+                "restarting"
+            } else if chain.hashrate_hs.is_none() {
+                "warming_up"
+            } else if resume_state == Some("below_expected")
+                || below_expected(hashrate_ths.unwrap_or(0.0), expected_ths)
+            {
+                "below_expected"
+            } else {
+                "running"
+            }
+            .to_string();
 
             out.push(ChainFeed {
                 board: board.name.clone(),
@@ -855,6 +1013,11 @@ fn build_chain_feeds(telemetry: &MinerTelemetry, chain_watts: &[(u8, f64)]) -> V
                 trimmed_down_chips: trimmed_down,
                 nudged_up_chips: nudged_up,
                 autotuner_stage: auto_chain.map(|ac| ac.stage.clone()),
+                expected_ths,
+                saved_voltage_v: auto_chain.and_then(|ac| ac.saved_voltage_v),
+                resume_state: resume_state.map(str::to_string),
+                resume_reason: auto_chain.and_then(|ac| ac.resume_reason.clone()),
+                resume_since_unix: auto_chain.and_then(|ac| ac.resume_since_unix),
                 chips,
             });
         }

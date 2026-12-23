@@ -109,9 +109,11 @@ pub struct AutotunerChainStatus {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_voltage_v: Option<f32>,
     /// Start-up with a saved profile: "walking" (still reaching it),
-    /// "held" (running it), "stopped_above" (stopped above the saved
-    /// voltage) or "baseline" (back on the configured settings). The last
-    /// two mean the tuned settings didn't hold and stay set for the run.
+    /// "restarting" (its hashboard is being restarted), "held" (running
+    /// it), "fallback" (running at 8.00 V instead), "baseline" (back on the
+    /// configured settings) or "below_expected" (below expected speed on
+    /// the configured voltage after two restarts). The last three mean the
+    /// tuned settings didn't hold and stay set for the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_state: Option<String>,
     /// Why the start-up stopped short of the saved profile.

@@ -84,14 +84,34 @@
     return m + "m " + r + "s";
   }
 
+  // Saved-profile start-up problems per chain, such as
+  // "J7 at 8.20 V instead of 7.95 V". Shown in both the Miner status and
+  // Autotuner boxes, so "Locked (saved)" never hides them.
+  function resumeProblems(at) {
+    const out = [];
+    for (const c of (at && at.chains) || []) {
+      const now = Number(c.voltage_v).toFixed(2) + " V";
+      const saved = typeof c.saved_voltage_v === "number" ? c.saved_voltage_v.toFixed(2) + " V" : "";
+      if (c.resume_state === "restarting") out.push("J" + c.chain + " restarting");
+      else if (c.resume_state === "fallback" || c.resume_state === "baseline")
+        out.push("J" + c.chain + " at " + now + " instead of " + saved);
+      else if (c.resume_state === "below_expected") out.push("J" + c.chain + " below expected speed");
+    }
+    return out;
+  }
+
   function formatAutotunerStage(at) {
     if (!at) return "Off";
+    const problems = resumeProblems(at).filter((p) => !p.endsWith("restarting"));
     switch (at.stage) {
+      case "resuming":
+        return "Resuming saved profile";
       case "stage1_chain_sweep":
         return "Stage 1: Chains";
       case "stage2_chip_trim":
         return "Stage 2: Chips";
       case "locked":
+        if (problems.length) return "Tuned settings didn't hold";
         return at.profile_loaded ? "Locked (saved)" : "Locked";
       case "disabled":
         return "Disabled";
@@ -116,7 +136,14 @@
     return "Profile saved " + when;
   }
 
-  // Autotuning details for the top-left Current State section.
+  // Autotuner box subline: start-up problems first, then the profile time.
+  function autotunerSubline(at) {
+    const problems = resumeProblems(at);
+    const when = formatProfileTime(at);
+    return problems.length ? problems.join(", ") + (when ? " · " + when : "") : when;
+  }
+
+  // Autotuning details for the Miner status section at the top.
   function autotuneDetail(at) {
     if (!at) return "";
     const chains = at.chains || [];
@@ -133,9 +160,8 @@
       const nudged = chains.reduce((n, c) => n + (c.nudged_up_chips || 0), 0);
       return "Stage 2: per-chip trim" + progress + ", " + trimmed + " trimmed down, " + nudged + " nudged up";
     }
-    if (at.stage === "locked" && (at.profile_loaded || at.profile_saved)) {
-      return formatProfileTime(at);
-    }
+    const problems = resumeProblems(at);
+    if (problems.length) return "Saved profile: " + problems.join(", ");
     return "";
   }
 
@@ -220,13 +246,17 @@
 
       const statusTd = document.createElement("td");
       const badge = document.createElement("span");
-      const cls =
-        ch.status === "running"
-          ? "badge-running"
-          : ch.status === "tuning"
-            ? "badge-tuning_chains"
-            : "badge-fault";
-      setBadge(badge, ch.status, cls);
+      // Chain status label and colour; a slow or restarting board never
+      // gets the healthy colour.
+      const chainBadges = {
+        running: ["running", "badge-running"],
+        tuning: ["tuning", "badge-tuning_chains"],
+        warming_up: ["warming up", "badge-booting"],
+        restarting: ["restarting", "badge-booting"],
+        below_expected: ["below expected", "badge-degraded"],
+      };
+      const [label, cls] = chainBadges[ch.status] || [ch.status, "badge-fault"];
+      setBadge(badge, label, cls);
       statusTd.appendChild(badge);
       tr.appendChild(statusTd);
 
@@ -443,6 +473,7 @@
       "fault",
       "rebooting",
       "awaiting_pool_setup",
+      "warming_up",
     ]);
     const st = allowedStates.has(feed.state) ? feed.state : "booting";
     setBadge(el("state-badge"), feed.state_label || st, "badge-" + st);
@@ -507,7 +538,7 @@
     setMetricText(el("stat-uptime"), formatUptime(feed.uptime_secs));
     setMetricText(el("stat-booted"), formatBootTime(feed.uptime_secs));
     el("stat-autotuner").textContent = formatAutotunerStage(feed.autotuner);
-    el("stat-autotune-profile").textContent = formatProfileTime(feed.autotuner);
+    el("stat-autotune-profile").textContent = autotunerSubline(feed.autotuner);
 
     const pool = feed.pool || {};
     el("pool-url").textContent = pool.url || "(not configured)";

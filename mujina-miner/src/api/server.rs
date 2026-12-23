@@ -1166,6 +1166,120 @@ mod tests {
     }
 
     #[test]
+    fn state_and_chain_feed_show_every_saved_profile_outcome() {
+        use crate::api::feed::{MinerState, build_chain_feeds, derive_miner_state};
+
+        let (mut miner, mut boards) = sample_s9_telemetry();
+        // Puts J7 in a saved-profile start-up state at the given voltage.
+        let set_j7 = |boards: &mut Vec<BoardTelemetry>, state: &str, volts: f32| {
+            let at = boards[0].autotuner.as_mut().unwrap();
+            let c = at.chains.iter_mut().find(|c| c.chain == 7).unwrap();
+            c.voltage_v = volts;
+            c.saved_voltage_v = Some(7.95);
+            c.resume_state = Some(state.into());
+            c.resume_reason = Some("J7 hashed below expected".into());
+            c.resume_since_unix = Some(1_800_000_000);
+        };
+        let check = |miner: &MinerTelemetry| {
+            let (st, reason) = derive_miner_state(miner, false);
+            let j7 = build_chain_feeds(miner, &[]).remove(1);
+            (st, reason, j7)
+        };
+
+        // Walking and held: nothing to warn about; the feed carries the fields.
+        for state in ["walking", "held"] {
+            set_j7(&mut boards, state, 8.0);
+            miner.boards = boards.clone();
+            let (st, _, j7) = check(&miner);
+            assert_eq!(st, MinerState::Running, "{state}");
+            assert_eq!(j7.status, "running");
+            assert_eq!(j7.resume_state.as_deref(), Some(state));
+            assert_eq!(j7.saved_voltage_v, Some(7.95));
+            assert_eq!(
+                j7.resume_reason.as_deref(),
+                Some("J7 hashed below expected")
+            );
+            assert_eq!(j7.resume_since_unix, Some(1_800_000_000));
+            assert!((j7.expected_ths - 2.69).abs() < 0.01, "{}", j7.expected_ths);
+        }
+
+        // Restarting: the miner is warming up and says which board.
+        set_j7(&mut boards, "restarting", 8.2);
+        miner.boards = boards.clone();
+        let (st, reason, j7) = check(&miner);
+        assert_eq!(st, MinerState::WarmingUp);
+        assert_eq!(st.label(), "Warming up");
+        assert_eq!(reason, "Restarting hashboard J7");
+        assert_eq!(j7.status, "restarting");
+
+        // Fallback and baseline: the plain warning, never "Running".
+        set_j7(&mut boards, "fallback", 8.0);
+        miner.boards = boards.clone();
+        let (st, reason, j7) = check(&miner);
+        assert_eq!(st, MinerState::Degraded);
+        assert_eq!(
+            reason,
+            "Tuned settings didn't hold after restart: J7 is running at 8.00 V instead of 7.95 V"
+        );
+        assert_eq!(
+            j7.status, "running",
+            "the board itself hashes at full speed"
+        );
+        set_j7(&mut boards, "baseline", 8.2);
+        miner.boards = boards.clone();
+        let (st, reason, _) = check(&miner);
+        assert_eq!(st, MinerState::Degraded);
+        assert!(
+            reason.ends_with("J7 is running at 8.20 V instead of 7.95 V"),
+            "{reason}"
+        );
+
+        // Below expected after two restarts: warned, and the chain says so.
+        set_j7(&mut boards, "below_expected", 8.2);
+        miner.boards = boards.clone();
+        let (st, reason, j7) = check(&miner);
+        assert_eq!(st, MinerState::Degraded);
+        assert!(
+            reason.contains("J7 is still below expected speed"),
+            "{reason}"
+        );
+        assert!(
+            reason.ends_with(
+                "Turn the miner off at the wall for about a minute, then turn it back on."
+            ),
+            "{reason}"
+        );
+        assert_eq!(j7.status, "below_expected");
+
+        // Warming up: a chain without its first measured minute yet.
+        set_j7(&mut boards, "held", 7.95);
+        boards[0].chip_telemetry[2].hashrate_hs = None;
+        miner.boards = boards.clone();
+        let (st, reason, _) = check(&miner);
+        assert_eq!(st, MinerState::WarmingUp);
+        assert_eq!(reason, "Measuring hashrate on J8");
+
+        // Below expected speed from measured nonces against the chip clocks.
+        for c in &mut boards[0].chip_telemetry {
+            c.hashrate_hs = Some(1_100_000_000_000);
+        }
+        miner.boards = boards.clone();
+        let (st, reason, j7) = check(&miner);
+        assert_eq!(st, MinerState::Degraded);
+        assert_eq!(reason, "Running below expected speed: 3.3 of about 9 TH/s");
+        assert_eq!(j7.status, "below_expected");
+
+        // A board that is off is not expected to hash.
+        boards[0].chip_telemetry[0].running = false;
+        boards[0].chip_telemetry[1].hashrate_hs = Some(2_690_000_000_000);
+        boards[0].chip_telemetry[2].hashrate_hs = Some(3_230_000_000_000);
+        miner.boards = boards;
+        let (st, reason, _) = check(&miner);
+        assert_eq!(st, MinerState::Degraded);
+        assert!(reason.contains("J6 offline"), "{reason}");
+    }
+
+    #[test]
     fn power_and_efficiency_model_matches_calibrated_s9i_target() {
         use crate::api::feed::estimate_power;
 
@@ -1215,7 +1329,8 @@ mod tests {
                 .to_vec(),
         )
         .unwrap();
-        assert!(html.contains("Current State"));
+        assert!(html.contains("Miner status"));
+        assert!(!html.contains("Current State"));
         assert!(html.contains("/api/v1/feed"));
         assert!(html.contains("/metrics"));
         assert!(!html.contains("http://"));

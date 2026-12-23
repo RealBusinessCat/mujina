@@ -944,10 +944,24 @@ plus a human-readable `state_reason`:
 - `tuning_chains`: autotuner Stage 1, sweeping chain voltage and base
   frequency.
 - `tuning_chips`: autotuner Stage 2, trimming per-chip frequencies.
+- `warming_up`: hashing, but a chain has no measured hashrate yet (its
+  first 30 s of work) or its hashboard is restarting.
 - `running`: all detected chains are hashing cleanly on the configured
   pool.
 - `degraded`: mining paused, a chain offline, the pool disconnected, a
-  fan at 0 RPM, or elevated hardware errors.
+  fan at 0 RPM, elevated hardware errors, tuned settings that didn't
+  hold after a restart ("Tuned settings didn't hold after restart: J7 is
+  running at 8.20 V instead of 7.95 V"), or hashing below 80 % of the
+  rate the chip clocks should give ("Running below expected speed: 3.4
+  of about 9 TH/s"). Only measured nonces count, never power, and only
+  boards that are on.
+
+The header box is called **Miner status**. Saved-profile problems are
+also shown on the Autotuner card ("Tuned settings didn't hold" instead
+of "Locked (saved)"). Each `chains[]` entry of the feed carries
+`expected_ths`, `saved_voltage_v`, `resume_state`, `resume_reason` and
+`resume_since_unix`, and a `status` of `stopped`, `tuning`,
+`restarting`, `warming_up`, `below_expected` or `running`.
 - `fault`: thermal cutoff, fan failure, or all hashboards stopped.
 - `rebooting`: graceful shutdown and reboot in progress.
 
