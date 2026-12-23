@@ -386,6 +386,23 @@ impl S9ioChain {
         self.cmd.take()
     }
 
+    /// Maps the command window again after the one taken by [`take_cmd`]
+    /// was dropped (the temperature poller stopped), so a restarted chain
+    /// can be enumerated.
+    pub fn reattach_cmd(&mut self, devices: &[UioDeviceInfo]) -> Result<()> {
+        if self.cmd.is_some() {
+            return Ok(());
+        }
+        let name = ChainWindow::CmdRx.uio_name(self.chain);
+        let info =
+            uio::find(devices, &name).with_context(|| format!("UIO device {name} not found"))?;
+        self.cmd = Some(S9ioCmd {
+            chain: self.chain,
+            cmd: Mmio::open(info)?,
+        });
+        Ok(())
+    }
+
     fn cmd_port(&self) -> Result<&S9ioCmd> {
         self.cmd
             .as_ref()

@@ -112,8 +112,8 @@ use s9io::S9ioChain;
 use sensor::{NCT218_DIE_ESTIMATE_OFFSET_C, SensorModel, TempPoller, TempSensor, Temperature};
 use thermal::{FanController, FanCurve, ThermalGuard, ThermalLimits, ThermalVerdict};
 use thread::{
-    ChainHardware, ChainParams, ChainTelemetry, ChainTuneHandle, ChipStats, S9HashThread,
-    TuneCommand,
+    ChainHardware, ChainParams, ChainTelemetry, ChainTuneHandle, ChipStats, Restarted,
+    S9HashThread, TuneCommand,
 };
 
 /// Device type used to register and look up this board.
@@ -771,6 +771,8 @@ struct ChainState {
     fpga_build_id: u32,
     /// Current FPGA baud divisor, re-applied whenever the core is re-enabled.
     baud_divisor: u32,
+    /// Divisor for the 115,740 baud the chips start at after a reset.
+    init_baud_divisor: u32,
     /// Base divisor of this s9io version (4 on 1.x, 16 on 0.x).
     base_baud_div: u32,
     /// Clock driving the s9io `WORK_TIME` counter (100 MHz on 1.x, 50 MHz on 0.x).
@@ -986,6 +988,7 @@ fn bring_up_chain(
         fpga_version: version.to_string(),
         fpga_build_id: build_id,
         baud_divisor: divisor,
+        init_baud_divisor: divisor,
         base_baud_div: base_div,
         work_time_clk_hz: version.work_time_clk_hz(),
         pic_version,
@@ -994,6 +997,15 @@ fn bring_up_chain(
         io,
     };
 
+    enumerate_chain(&mut state, config, abort)?;
+    Ok(state)
+}
+
+/// Power-cycles and resets a powered chain, then enumerates its chips and
+/// assigns and verifies their addresses at the start-up baud rate. Used at
+/// bring-up and again when one hashboard is restarted.
+fn enumerate_chain(state: &mut ChainState, config: &S9Config, abort: &AtomicBool) -> Result<()> {
+    let chain = state.chain;
     let mut found = Vec::new();
     for attempt in 0..=config.enum_retries {
         let last = attempt == config.enum_retries;
@@ -1107,7 +1119,7 @@ fn bring_up_chain(
         warn!(chain, crc_errors, "s9io dropped responses with bad CRC.");
     }
     state.chips = verified.len();
-    Ok(state)
+    Ok(())
 }
 
 /// Plug-detect a connector. Errors (missing GPIO) count as "not present".
@@ -1127,12 +1139,44 @@ fn init_hashing(
     config: &S9Config,
     abort: &AtomicBool,
 ) -> Result<HashingChain> {
+    let pll_hz = config.pll_hz_for(state.chain);
+    let init = init_chain(&mut state, config, abort, pll_hz)?;
+    Ok(HashingChain {
+        state,
+        temp_poller: init.temp_poller,
+        midstates: config.midstates,
+        pll_hz: init.pll_hz,
+        chip_freq_mhz: init.chip_freq_mhz,
+        first_reading: init.first_reading,
+        config: Arc::new(config.clone()),
+    })
+}
+
+/// What [`init_chain`] set up on an enumerated chain.
+struct ChainInit {
+    temp_poller: TempPoller,
+    pll_hz: u32,
+    chip_freq_mhz: [u32; EXPECTED_CHIPS_ON_CHAIN],
+    first_reading: Temperature,
+}
+
+/// The steps of [`init_hashing`] on a chain it does not own, so one
+/// hashboard can be restarted in place.
+/// `pll_hz` is the broadcast clock to start at; per-chip overrides are
+/// applied only when it is the configured clock.
+fn init_chain(
+    state: &mut ChainState,
+    config: &S9Config,
+    abort: &AtomicBool,
+    pll_hz: u32,
+) -> Result<ChainInit> {
+    let start_pll_hz = pll_hz;
     let chain = state.chain;
     let chips = state.chips;
 
     // 1. PLL. Every chip derives its core clock from the 25 MHz chain
     //    oscillator through this PLL; a broadcast sets them all.
-    let pll = PllConfig::from_frequency(CHIP_OSC_CLK_HZ, config.pll_hz_for(chain))?;
+    let pll = PllConfig::from_frequency(CHIP_OSC_CLK_HZ, start_pll_hz)?;
     let pll_hz = pll.frequency_hz(CHIP_OSC_CLK_HZ);
     state
         .io
@@ -1176,7 +1220,11 @@ fn init_hashing(
     let base_mhz = (pll_hz + 500_000) / 1_000_000;
     let mut chip_freq_mhz = [base_mhz; EXPECTED_CHIPS_ON_CHAIN];
     let mut max_pll_hz = pll_hz;
-    let overrides = config.chip_pll_overrides_for(chain);
+    let overrides = if start_pll_hz == config.pll_hz_for(chain) {
+        config.chip_pll_overrides_for(chain)
+    } else {
+        Vec::new()
+    };
     if !overrides.is_empty() {
         let mut applied: Vec<(u8, PllConfig, u32)> = Vec::with_capacity(overrides.len());
         for (chip_idx, target_hz) in overrides {
@@ -1403,10 +1451,8 @@ fn init_hashing(
         .context("s9io command window already detached")?;
     let temp_poller = TempPoller::spawn(chain, sensor, cmd, reading, TEMP_INTERVAL)?;
 
-    Ok(HashingChain {
-        state,
+    Ok(ChainInit {
         temp_poller,
-        midstates: config.midstates,
         pll_hz,
         chip_freq_mhz,
         first_reading: reading,
@@ -1423,6 +1469,8 @@ struct HashingChain {
     /// Effective per-chip PLL frequencies in MHz after any unicast overrides.
     chip_freq_mhz: [u32; EXPECTED_CHIPS_ON_CHAIN],
     first_reading: Temperature,
+    /// Settings a restart brings the chain up at (the configured ones).
+    config: Arc<S9Config>,
 }
 
 impl HashingChain {
@@ -1502,6 +1550,45 @@ impl ChainHardware for HashingChain {
     fn set_ticket_mask(&mut self, mask: u32) -> Result<()> {
         self.temp_poller
             .write_register(ChipAddress::All, bm1387::reg::TICKET_MASK, mask)
+    }
+
+    fn restart(&mut self, abort: &AtomicBool, off: Duration, pll_hz: u32) -> Result<Restarted> {
+        let chain = self.state.chain;
+        let config = Arc::clone(&self.config);
+        let chips_before = self.state.chips;
+        // Never start above the configured clock.
+        let pll_hz = pll_hz.min(config.pll_hz_for(chain));
+        // The temperature poller owns the command window: stop it (this
+        // unmaps the window) before anything else talks to the chips.
+        self.temp_poller.stop();
+        self.state.io.reset_work_fifos();
+        // Supply off for `off`, then back at the configured voltage and at
+        // the baud rate the chips start at after their reset.
+        self.state.io.disable();
+        self.state.reset.set(false)?;
+        self.state.power.set_output(false)?;
+        sleep_or_abort(off, abort)?;
+        self.state.power.set_voltage(config.voltage_for(chain))?;
+        self.state.baud_divisor = self.state.init_baud_divisor;
+        let devices = uio::scan(Path::new(uio::SYSFS_UIO_ROOT))
+            .context("cannot list the s9io UIO devices for the restart")?;
+        self.state.io.reattach_cmd(&devices)?;
+        enumerate_chain(&mut self.state, &config, abort)?;
+        if self.state.chips != chips_before {
+            bail!(
+                "chain {chain} came back with {} chips instead of {chips_before}",
+                self.state.chips
+            );
+        }
+        let init = init_chain(&mut self.state, &config, abort, pll_hz)?;
+        self.temp_poller = init.temp_poller;
+        self.pll_hz = init.pll_hz;
+        self.chip_freq_mhz = init.chip_freq_mhz;
+        Ok(Restarted {
+            pll_hz: init.pll_hz,
+            chip_difficulty: config.chip_difficulty,
+            reading: init.first_reading,
+        })
     }
 
     fn power_off(&mut self) {
@@ -2258,6 +2345,35 @@ impl S9Board {
                     } else {
                         l.freq_mhz = freq_mhz;
                         l.chip_freq_mhz = [freq_mhz; EXPECTED_CHIPS_ON_CHAIN];
+                    }
+                }
+            }
+            TuneAction::RestartChain {
+                chain,
+                off,
+                start_freq_mhz,
+            } => {
+                let config = &self.autotune_config;
+                if let Some(l) = self.loops.iter_mut().find(|l| l.chain == chain) {
+                    let base_hz = config.pll_hz_for(chain);
+                    let pll_hz = (start_freq_mhz * 1_000_000).min(base_hz);
+                    if let Err(e) = l.tune.send(TuneCommand::Restart { off, pll_hz }) {
+                        warn!(chain, error = %e, "Failed to dispatch hashboard restart.");
+                    } else {
+                        // The board comes back at the configured voltage and
+                        // the start clock (per-chip overrides only at the
+                        // configured clock).
+                        let mhz = pll_hz / 1_000_000;
+                        l.volts = config.voltage_for(chain).volts();
+                        l.freq_mhz = mhz;
+                        l.chip_freq_mhz = [mhz; EXPECTED_CHIPS_ON_CHAIN];
+                        if pll_hz == base_hz {
+                            for (chip, hz) in config.chip_pll_overrides_for(chain) {
+                                if let Some(slot) = l.chip_freq_mhz.get_mut(usize::from(chip)) {
+                                    *slot = hz / 1_000_000;
+                                }
+                            }
+                        }
                     }
                 }
             }

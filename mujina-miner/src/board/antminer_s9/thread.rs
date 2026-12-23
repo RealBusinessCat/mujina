@@ -130,6 +130,14 @@ pub trait ChainHardware: Send + 'static {
         let _ = mask;
         Ok(())
     }
+    /// Turns the supply off for `off`, then power-cycles, resets and fully
+    /// re-initialises the chain at its configured voltage with the broadcast
+    /// clock `pll_hz` (never above the configured one), while it stays
+    /// owned by this hash loop. The default is for hardware that cannot.
+    fn restart(&mut self, abort: &AtomicBool, off: Duration, pll_hz: u32) -> Result<Restarted> {
+        let _ = (abort, off, pll_hz);
+        Err(anyhow!("this chain cannot be restarted on its own"))
+    }
     /// Stops work, turns the DC-DC converter off and holds the chips in
     /// reset. Must be idempotent.
     fn power_off(&mut self);
@@ -212,6 +220,17 @@ impl Default for ChainTelemetry {
     }
 }
 
+/// A chain after [`ChainHardware::restart`].
+#[derive(Debug, Clone)]
+pub struct Restarted {
+    /// Broadcast PLL frequency the chain came back at, in Hz.
+    pub pll_hz: u32,
+    /// Ticket difficulty the chain came back at.
+    pub chip_difficulty: u32,
+    /// First temperature reading after the restart.
+    pub reading: Temperature,
+}
+
 /// Called (from the hash loop) when a chain shuts itself down because of
 /// a fault: the board forces the fans to full speed.
 pub type FaultHook = Box<dyn Fn(u8, &str) + Send>;
@@ -231,6 +250,12 @@ pub enum TuneCommand {
     },
     /// Reprogram the chips' ticket mask to this power-of-two difficulty.
     SetChipDifficulty(u32),
+    /// Power-cycle and re-initialise this one hashboard (see
+    /// [`ChainHardware::restart`]); the job resumes after.
+    Restart {
+        off: Duration,
+        pll_hz: u32,
+    },
 }
 
 /// Cloneable handle for dispatching live tuning commands to a chain hash loop.
@@ -423,6 +448,8 @@ enum Exit {
     Stop,
     HandleDropped,
     Fault(String),
+    /// A restart of this board failed: it stays off, the others go on.
+    RestartFailed(String),
 }
 
 struct HashLoop<H: ChainHardware> {
@@ -476,6 +503,14 @@ impl<H: ChainHardware> HashLoop<H> {
                     "Scheduler released the chain; hashboard powered off."
                 )
             }
+            Exit::RestartFailed(reason) => {
+                error!(
+                    chain,
+                    reason = %reason,
+                    "Hashboard restart failed; this board stays off and the others keep hashing."
+                );
+                self.telemetry.lock().fault = Some(format!("restart failed: {reason}"));
+            }
             Exit::Fault(reason) => {
                 error!(
                     chain,
@@ -501,6 +536,11 @@ impl<H: ChainHardware> HashLoop<H> {
             }
             loop {
                 match self.commands.try_recv() {
+                    Ok(Command::Tune(TuneCommand::Restart { off, pll_hz })) => {
+                        if let Err(e) = self.restart_chain(off, pll_hz) {
+                            return Exit::RestartFailed(format!("{e:#}"));
+                        }
+                    }
                     Ok(cmd) => self.handle_command(cmd),
                     Err(std_mpsc::TryRecvError::Empty) => break,
                     Err(std_mpsc::TryRecvError::Disconnected) => return Exit::HandleDropped,
@@ -599,6 +639,8 @@ impl<H: ChainHardware> HashLoop<H> {
                 }
             },
             TuneCommand::SetChipDifficulty(difficulty) => self.set_chip_difficulty(difficulty),
+            // Handled in main_loop, which can end the loop if it fails.
+            TuneCommand::Restart { .. } => {}
             TuneCommand::SetChipFreq {
                 chip,
                 pll_hz,
@@ -621,6 +663,38 @@ impl<H: ChainHardware> HashLoop<H> {
                 }
             }
         }
+    }
+
+    /// Restarts this hashboard in place: work stops, the supply stays off
+    /// for `off`, the chain is brought up again at its configured voltage
+    /// and the clock `pll_hz`, and the
+    /// current job resumes. Fans and the other boards are not touched; the
+    /// thermal guard keeps checking this board's sensor afterwards.
+    fn restart_chain(&mut self, off: Duration, pll_hz: u32) -> Result<()> {
+        let chain = self.params.chain;
+        warn!(
+            chain,
+            "Restarting hashboard: power-cycle, reset and full bring-up at the configured settings."
+        );
+        let task = self.current.take();
+        self.generator = None;
+        self.registry.clear();
+        self.set_active(false);
+        self.telemetry.lock().hashing = false;
+        let restarted = self.hw.restart(&self.stop, off, pll_hz)?;
+        self.params.pll_hz = restarted.pll_hz;
+        self.params.chip_difficulty = restarted.chip_difficulty;
+        self.chip_target = Difficulty::from(u64::from(restarted.chip_difficulty)).to_target();
+        {
+            let mut t = self.telemetry.lock();
+            t.chip_difficulty = restarted.chip_difficulty;
+            t.temperature = Some(restarted.reading);
+        }
+        info!(chain, "Hashboard restarted at its configured settings.");
+        if let Some(task) = task {
+            self.start_task(task, true)?;
+        }
+        Ok(())
     }
 
     /// Programs a new chip ticket difficulty and verifies nonces against it.
@@ -1073,6 +1147,10 @@ mod tests {
         masks: Arc<Mutex<Vec<u32>>>,
         /// Stop asking for work after this many frames.
         max_works: usize,
+        /// (supply-off time, start clock) of each restart asked for.
+        restarts: Arc<Mutex<Vec<(Duration, u32)>>>,
+        /// Make restarts fail.
+        fail_restart: bool,
     }
 
     fn cool() -> Temperature {
@@ -1111,6 +1189,22 @@ mod tests {
         }
         fn power_off(&mut self) {
             self.powered_off.store(true, Ordering::SeqCst);
+        }
+        fn restart(
+            &mut self,
+            _abort: &AtomicBool,
+            off: Duration,
+            pll_hz: u32,
+        ) -> Result<Restarted> {
+            self.restarts.lock().push((off, pll_hz));
+            if self.fail_restart {
+                return Err(anyhow!("chips did not answer"));
+            }
+            Ok(Restarted {
+                pll_hz,
+                chip_difficulty: 64,
+                reading: cool(),
+            })
         }
         fn set_ticket_mask(&mut self, mask: u32) -> Result<()> {
             self.masks.lock().push(mask);
@@ -1194,6 +1288,60 @@ mod tests {
         assert_eq!(*rig.sim.masks.lock(), expected);
         rig.stop.store(true, Ordering::SeqCst);
         rig.join.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn restart_command_restarts_only_this_board_and_keeps_its_loop() {
+        let rig = rig(Sim::default());
+        let tune = rig.thread.tune_handle();
+        tune.send(TuneCommand::SetChipDifficulty(16)).unwrap();
+        let telemetry = Arc::clone(&rig.telemetry);
+        wait_for("difficulty 16", || telemetry.lock().chip_difficulty == 16).await;
+        tune.send(TuneCommand::Restart {
+            off: Duration::from_secs(10),
+            pll_hz: 300_000_000,
+        })
+        .unwrap();
+        // It comes back at the difficulty the restart programmed.
+        wait_for("difficulty 64", || telemetry.lock().chip_difficulty == 64).await;
+        assert_eq!(
+            *rig.sim.restarts.lock(),
+            vec![(Duration::from_secs(10), 300_000_000)]
+        );
+        assert!(!rig.sim.powered_off.load(Ordering::SeqCst));
+        assert!(telemetry.lock().running);
+        assert!(rig.faults.lock().is_empty());
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn failed_restart_turns_this_board_off_without_a_rig_fault() {
+        let rig = rig(Sim {
+            fail_restart: true,
+            ..Default::default()
+        });
+        rig.thread
+            .tune_handle()
+            .send(TuneCommand::Restart {
+                off: Duration::from_secs(10),
+                pll_hz: 450_000_000,
+            })
+            .unwrap();
+        rig.join.join().unwrap();
+        assert!(rig.sim.powered_off.load(Ordering::SeqCst));
+        // The fault hook stops every board and forces the fans; a failed
+        // restart must not call it.
+        assert!(rig.faults.lock().is_empty());
+        let t = rig.telemetry.lock();
+        assert!(!t.running);
+        assert!(
+            t.fault
+                .as_deref()
+                .unwrap_or_default()
+                .contains("restart failed")
+        );
+        assert!(!rig.stop.load(Ordering::SeqCst));
     }
 
     #[test]

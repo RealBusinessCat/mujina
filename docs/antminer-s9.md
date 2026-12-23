@@ -613,17 +613,45 @@ the chain is below 85 % of its expected hashrate (beyond three sigma of
 counting noise), or when chips that were fine at the configured settings
 give under 40 % of their expected nonces. A slow chain can show any one
 of these without the others. Below-target nonces never count toward the
-measured hashrate. A
-failed voltage step goes back to the last voltage that passed and stops
-there (`stopped_above`); a failure with the saved clocks or in the final
-check returns the chain to the configured settings (`baseline`). Either
-way the walk is not retried during that run and the saved profile file
-is not changed. Each chain's `autotuner.chains[]` entry in the API
-reports `saved_voltage_v`, `resume_state` (`walking`, `held`,
-`stopped_above` or `baseline`), `resume_reason` and
-`resume_since_unix`, and the log says "Tuned settings didn't hold after
-restart". A chip that dropped out may need its hashboard power-cycled to
-recover; a higher voltage alone does not count as recovery.
+measured hashrate.
+
+Each hashboard is judged on its own; the others keep hashing, and fans
+and thermal protection stay on. When a board fails, that board alone is
+restarted: its supply is turned off, then it is reset, enumerated and
+brought up again at the configured voltage. At most two restarts per
+board per run:
+
+1. The first keeps the supply off for 10 s and comes back at the
+   configured clocks.
+2. The second keeps it off for 30 s, comes back at 300 MHz and steps the
+   clock up 50 MHz at a time to the configured clock, checking each step.
+
+These are precautions, not a proven cure; the values are named constants
+at the top of the restart code. A board that is not clean at the
+configured settings is restarted before it walks down. After a failed
+walk and a restart, it walks to 8.00 V instead, when 8.00 V lies between
+the saved and the configured voltage. After the second restart it stays
+at the configured settings, and a board still slow after it is left at
+its best working clock. Once a board holds the saved settings (or
+8.00 V), it is watched in 300 s windows. A sustained shortfall below
+90 % of the expected rate, or a burst of below-target nonces, counts as a
+failure. Time without work, a pool reconnect or a board that is off
+restarts the window instead.
+
+The saved profile file is never changed. Each chain's
+`autotuner.chains[]` entry in the API reports `saved_voltage_v`,
+`resume_state`, `resume_reason` and `resume_since_unix`:
+
+| `resume_state` | Meaning |
+|---|---|
+| `walking` | Still on its way to the saved settings. |
+| `restarting` | The board is being restarted. |
+| `held` | Running the saved settings. |
+| `fallback` | Running 8.00 V because the saved voltage didn't hold. |
+| `baseline` | Back on the configured settings because the tuned settings didn't hold. |
+| `below_expected` | Still below its expected speed after the last restart. |
+
+The log says "Tuned settings didn't hold after restart" with the voltage.
 
 To start over, use **Force New Autotune** on the Autotuner card of the
 web UI (it asks "For real?" before it acts) or
