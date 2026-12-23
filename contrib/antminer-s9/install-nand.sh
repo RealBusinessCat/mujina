@@ -538,9 +538,23 @@ check_backup_target() {
 		""|*[!0-9]*) die "could not determine free disk space on $parent_dir" ;;
 	esac
 	avail_bytes=$((avail_kb * 1024))
+	need_mib=$(mib_up "$total_bytes")
+	free_mib=$(mib_down "$avail_bytes")
+	# Shown on every run, --dry-run included, so the space is known
+	# before anyone types YES.
+	info "NAND backup needs $need_mib MiB; $free_mib MiB free in $parent_dir."
 	if [ "$avail_bytes" -lt "$total_bytes" ]; then
-		die "insufficient free space in $parent_dir for NAND backup (need $total_bytes bytes, have $avail_bytes bytes; pass --backup-dir on a larger volume or --skip-backup)"
+		die "not enough free space in $parent_dir for the NAND backup: it needs $need_mib MiB and $free_mib MiB are free. Pass --backup-dir on a partition with at least $need_mib MiB free. Use --skip-backup only if you already hold a full, checked NAND backup on another computer (see the guide)."
 	fi
+}
+
+# Bytes as MiB with one decimal: rounded up for a size that is needed,
+# down for free space, so the two never look equal when one is short.
+mib_up() {
+	awk -v b="$1" 'BEGIN { t = b * 10 / 1048576; r = int(t); if (r < t) r++; printf "%.1f", r / 10 }'
+}
+mib_down() {
+	awk -v b="$1" 'BEGIN { printf "%.1f", int(b * 10 / 1048576) / 10 }'
 }
 
 confirm_flash() {
@@ -623,7 +637,7 @@ backup_nand() {
 	info "backup complete; manifest written to $BACKUP_DIR/SHA256SUMS"
 
 	if [ "$BACKUP_UNCORRECTABLE" -gt 0 ]; then
-		die "the backup hit $BACKUP_UNCORRECTABLE uncorrectable ECC read(s), so parts of it are damaged. NAND has not been changed. The backup and its nanddump logs are in $BACKUP_DIR. Check the kernel NAND ECC setting first; to install without a trustworthy backup, re-run with --skip-backup."
+		die "the backup hit $BACKUP_UNCORRECTABLE uncorrectable ECC read(s), so parts of it are damaged. NAND has not been changed. The backup and its nanddump logs are in $BACKUP_DIR. Check the kernel NAND ECC setting first, then take the backup again (with --backup-dir on another partition if this one may be at fault). Use --skip-backup only if you already hold a full, checked NAND backup on another computer (see the guide)."
 	fi
 }
 
@@ -752,20 +766,38 @@ flash_nand() {
 
 		if [ "$NO_VERIFY" -eq 0 ]; then
 			info "verifying readback of $dev_path ($part_name) ..."
-			verify_bin="$TMPDIR_WORK/verify-${mtd_dev}.bin"
 			verify_log="$TMPDIR_WORK/verify-${mtd_dev}.log"
+			verify_status="$TMPDIR_WORK/verify-${mtd_dev}.status"
 			ecc_fail_before=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_failures")
-			if ! nanddump -l "$payload_size" -f "$verify_bin" "$dev_path" </dev/null 2>"$verify_log"; then
+			# Stream the readback straight into sha256sum: /tmp is RAM on
+			# the S9, too small for a copy of a large partition. nanddump
+			# reads whole pages, so exactly payload_size bytes are hashed
+			# and the rest is read and dropped (head alone would close the
+			# pipe early and make nanddump fail). BusyBox sh has no
+			# pipefail, so nanddump's exit status is written to a file from
+			# inside the pipe and checked after it (CWE-252).
+			rm -f "$verify_status"
+			actual_sha=$(
+				{
+					# An if, so set -e cannot end this part before the status is kept.
+					if nanddump -l "$payload_size" "$dev_path" </dev/null 2>"$verify_log"; then
+						dump_rc=0
+					else
+						dump_rc=$?
+					fi
+					echo "$dump_rc" > "$verify_status"
+				} | { head -c "$payload_size"; cat > /dev/null; } \
+					| sha256sum | awk '{print tolower($1)}'
+			)
+			dump_status=$(cat "$verify_status" 2>/dev/null || true)
+			if [ "$dump_status" != "0" ]; then
 				cat "$verify_log" >&2
-				fail_flash "nanddump readback failed on $dev_path ($part_name)"
+				fail_flash "nanddump readback failed on $dev_path ($part_name) (exit status ${dump_status:-unknown})"
 			fi
 			bad=$(count_uncorrectable "$mtd_dev" "$ecc_fail_before" "$verify_log")
 			if [ "$bad" -gt 0 ]; then
-				rm -f "$verify_bin"
 				fail_flash "POST-WRITE ECC FAILURE on $dev_path ($part_name): $bad uncorrectable ECC read(s), even if the hash would match"
 			fi
-			actual_sha=$(head -c "$payload_size" "$verify_bin" | sha256sum | awk '{print tolower($1)}')
-			rm -f "$verify_bin"
 			if [ "$actual_sha" != "$expected_sha" ]; then
 				fail_flash "POST-WRITE VERIFICATION FAILED on $dev_path ($part_name): expected $expected_sha, got $actual_sha"
 			fi

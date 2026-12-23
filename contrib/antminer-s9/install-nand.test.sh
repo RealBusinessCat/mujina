@@ -70,14 +70,31 @@ case "${MOCK_UNCORRECTABLE:-}:$length" in
 	backup:|readback:?*)
 		printf 'ECC: 4 uncorrectable bitflip(s) at offset 0x00000000\n' >&2 ;;
 esac
-if [ -n "${MOCK_CORRUPT_READBACK:-}" ] && [ -n "$length" ]; then
-	printf 'CORRUPTED_DATA' > "$out"
-	exit 0
-fi
+# Like the real tool: without -f the dump goes to stdout.
+[ -n "$out" ] || out=/dev/stdout
 if [ -n "$length" ]; then
-	head -c "$length" "$dev" > "$out"
+	# Readbacks show what is in the work directory while they run.
+	if [ -n "${MOCK_TMP_LIST:-}" ]; then
+		find "${TMPDIR:-/tmp}" -type f >> "$MOCK_TMP_LIST"
+	fi
+	if [ -n "${MOCK_CORRUPT_READBACK:-}" ]; then
+		printf 'CORRUPTED_DATA' > "$out"
+		exit 0
+	fi
+	if [ "${MOCK_DUMP_FAIL:-}" = readback ]; then
+		# Part of the data, then an error exit, as on a failed read.
+		head -c $((length / 2)) "$dev" > "$out"
+		printf 'nanddump: read error\n' >&2
+		exit 1
+	fi
+	# Whole 2 KiB pages, like the real tool: the payload, then erased bytes.
+	pages=$(( (length + 2047) / 2048 ))
+	{
+		head -c "$length" "$dev"
+		head -c $((pages * 2048 - length)) /dev/zero | tr '\000' '\377'
+	} > "$out"
 else
-	cp "$dev" "$out"
+	cat "$dev" > "$out"
 fi
 EOF
 
@@ -190,6 +207,11 @@ if run_inst "$E" --backup-dir "$E/boot/bak" --dry-run >"$E/out" 2>"$E/err"; then
 [ ! -e "$E/boot/bak" ] && ok || bad "dry-run created backup dir"
 [ ! -s "$E/mock.log" ] && ok || bad "dry-run invoked mtd tools: $(cat "$E/mock.log")"
 cmp -s "$E/dev/mtd0" "$E/orig/mtd0" && ok || bad "dry-run modified mtd0"
+# These lines are quoted in the guide and must not change.
+grep -qx 'install-nand\.sh: DRY RUN: no backups were written and no NAND blocks were erased or flashed.' "$E/out" \
+	&& grep -q 'All payload SHA-256 checksums verified\.$' "$E/out" && ok || bad "dry-run quoted lines changed: $(cat "$E/out")"
+# The backup space is shown in a dry run too, on its own line.
+grep -q "NAND backup needs 41.0 MiB; [0-9]*\.[0-9] MiB free in $E/boot\.$" "$E/out" && ok || bad "dry-run backup space line: $(cat "$E/out")"
 
 # 4. Checksum mismatch abort (zero writes)
 E=$(setup_env badsum)
@@ -367,7 +389,25 @@ if PATH="$E/tinybin:$T/bin:$PATH" \
 	sh "$INST" --payload-dir "$E/boot/nand" --boot-dir "$E/boot" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then
 	bad "insufficient free space accepted"
 else
-	grep -q 'insufficient free space' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "nospace wrong err: $(cat "$E/err")"
+	grep -q 'not enough free space' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "nospace wrong err: $(cat "$E/err")"
+	# Both sizes in MiB, --backup-dir first, --skip-backup only with a
+	# checked backup elsewhere.
+	grep -q 'it needs 41.0 MiB and 0.0 MiB are free\. Pass --backup-dir on a partition with at least 41.0 MiB free\. Use --skip-backup only if you already hold a full, checked NAND backup on another computer' "$E/err" \
+		&& ! grep -q 'or --skip-backup' "$E/err" && ok || bad "nospace wording: $(cat "$E/err")"
+fi
+# The same refusal, with both sizes, in a dry run.
+if PATH="$E/tinybin:$T/bin:$PATH" \
+	MOCK_LOG="$E/mock.log" \
+	MUJINA_NAND_PROC_MTD="$E/proc/mtd" \
+	MUJINA_NAND_PROC_CMDLINE="$E/proc/cmdline" \
+	MUJINA_NAND_PROC_MOUNTS="$E/proc/mounts" \
+	MUJINA_NAND_DT_COMPAT="$E/proc/compatible" \
+	MUJINA_NAND_DEV_DIR="$E/dev" \
+	sh "$INST" --payload-dir "$E/boot/nand" --boot-dir "$E/boot" --backup-dir "$E/boot/bak" --dry-run >"$E/out" 2>"$E/err"; then
+	bad "dry run with too little space passed"
+else
+	grep -q 'NAND backup needs 41.0 MiB; 0.0 MiB free' "$E/out" && grep -q 'it needs 41.0 MiB and 0.0 MiB are free' "$E/err" \
+		&& ok || bad "dry-run nospace: $(cat "$E/out" "$E/err")"
 fi
 
 # 16. Weak NAND ECC (<4-bit) refused unless --allow-weak-ecc is passed
@@ -442,6 +482,10 @@ else
 	grep -q 'uncorrectable ECC read' "$E/err" && grep -q 'NAND has not been changed' "$E/err" \
 		&& ! grep -q '^flash_erase ' "$E/mock.log" && [ -s "$E/boot/bak/nanddump-mtd0.log" ] \
 		&& ok || bad "eccbackup wrong result: $(cat "$E/err")"
+	# Take the backup again first; --skip-backup only with a checked backup elsewhere.
+	grep -q 'then take the backup again (with --backup-dir on another partition' "$E/err" \
+		&& grep -q 'Use --skip-backup only if you already hold a full, checked NAND backup on another computer' "$E/err" \
+		&& ! grep -q 're-run with --skip-backup' "$E/err" && ok || bad "eccbackup wording: $(cat "$E/err")"
 fi
 
 # 20. Uncorrectable ECC on readback is caught from nanddump's messages when
@@ -488,6 +532,40 @@ if MUJINA_NAND_SYSFS_MTD="$E/sys" run_inst "$E" --skip-backup --allow-weak-ecc -
 	bad "payload larger than usable space accepted"
 else
 	grep -q 'usable space' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "badblocks wrong err: $(cat "$E/err")"
+fi
+
+# 25. A nanddump readback that fails partway stops the install, although
+# the pipe into sha256sum itself succeeds
+E=$(setup_env dumpfail)
+if MOCK_DUMP_FAIL=readback run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+	bad "failed readback accepted"
+else
+	grep -q 'nanddump readback failed on .*mtd0 (boot) (exit status 1)' "$E/err" && grep -q 'NAND IS NOT SAFE TO BOOT' "$E/err" \
+		&& [ "$(grep -c '^nandwrite ' "$E/mock.log")" -eq 1 ] && ! grep -q 'installation complete' "$E/out" \
+		&& ok || bad "dumpfail wrong result: $(cat "$E/err")"
+fi
+
+# 26. A payload that is not page-aligned and larger than a pipe buffer is
+# hashed on exactly its own bytes, and the rest of the last page is read
+# to the end (the mock fails if its output pipe closes early)
+E=$(setup_env unaligned)
+head -c 70001 /dev/urandom > "$E/boot/nand/system.bit.gz"
+(cd "$E/boot/nand" && sha256sum boot.bin u-boot.img system.bit.gz fit.itb rootfs.ubi > SHA256SUMS)
+if run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+	grep -q "verified $E/dev/mtd3 (fpga): OK" "$E/out" && grep -q 'installation complete' "$E/out" \
+		&& ok || bad "unaligned output: $(cat "$E/out")"
+else
+	bad "unaligned payload failed: $(cat "$E/err")"
+fi
+
+# 27. Nothing is written to /tmp for the readback, and nothing is left there
+E=$(setup_env notmp)
+mkdir -p "$E/tmp"
+if TMPDIR="$E/tmp" MOCK_TMP_LIST="$E/tmplist" run_inst "$E" --backup-dir "$E/boot/bak" --yes >"$E/out" 2>"$E/err"; then
+	[ -s "$E/tmplist" ] && ! grep -q 'verify-.*\.bin' "$E/tmplist" \
+		&& [ -z "$(find "$E/tmp" -mindepth 1)" ] && ok || bad "readback left files in /tmp: $(cat "$E/tmplist")"
+else
+	bad "notmp run failed: $(cat "$E/err")"
 fi
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
