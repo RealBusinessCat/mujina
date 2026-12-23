@@ -1,39 +1,46 @@
 # Antminer S9 (experimental)
 
 Mujina can drive all three hashboards (189 BM1387 chips) of an Antminer
-S9 from its own control board (Xilinx Zynq-7010, 32-bit ARMv7). It has
-completed an 8 h 49 min continuous 3-chain soak at 350 MHz / 8.30 V
-averaging 6.47 TH/s (2.16–2.17 TH/s per chain, 748,873 valid nonces,
-8,600 pool shares submitted, 0 hardware errors, 0 rejected shares, 0
-faults or disconnects, 59.6–65.6 °C die, 52.9–56.9 °C PCB, flat 11.7 MB
-RSS, ~15.6% of one CPU core).
+S9 from the S9's own control board (Xilinx Zynq-7010, 32-bit ARMv7). On
+the tested S9i it has completed a 24-hour soak at fixed settings with 0
+hardware errors and 0 rejected shares; see
+[antminer-s9-results.md](antminer-s9-results.md) for the measurements
+and [antminer-s9-overview.md](antminer-s9-overview.md) for a plain
+overview of what the port does and what is still missing.
 
-With no configuration beyond `MUJINA_S9_ENABLE=1`, the daemon finds the
+With `MUJINA_S9_ENABLE=1` and a pool configured, the daemon finds the
 plugged hashboards, brings them up at conservative settings (8.60 V,
-250 MHz), controls the fans from the board temperatures, and hashes jobs
-from a pool or from the built-in dummy job source. Every nonce is checked
-in software before it is reported as a share.
+250 MHz), controls the fans from the board temperatures, and hashes the
+pool's jobs. Every nonce is checked in software before it is reported as
+a share. Without a pool URL and worker the daemon stays idle in the
+"Awaiting pool setup" state with the hashboards off, and serves the web
+UI so a pool can be entered there.
 
 ## Contents
 
 - [Requirements](#requirements)
-- [Quick test from /tmp (non-destructive)](#quick-test-from-tmp-non-destructive)
+- [Quick test from /tmp
+  (non-destructive)](#quick-test-from-tmp-non-destructive)
 - [Persistent install](#persistent-install)
 - [SD card MAC address](#sd-card-mac-address)
 - [Permanent NAND installation](#permanent-nand-installation)
 - [Configuration reference](#configuration-reference)
+- [Pools: fallback and Stratum V2](#pools-fallback-and-stratum-v2)
+- [Two-stage autotuner](#two-stage-autotuner)
 - [Safety behavior](#safety-behavior)
 - [Building from source](#building-from-source)
 - [Bring-up sequence](#bring-up-sequence)
 - [Hardware interfaces](#hardware-interfaces)
 - [Tuning takeaways](#tuning-takeaways)
+- [Web UI and live data feeds](#web-ui-and-live-data-feeds)
 - [Troubleshooting](#troubleshooting)
 
 ## Requirements
 
 - An Antminer S9 (batch 6+), S9i, or S9j Zynq-7010 control board and
-  63-chip BM1387 hashboards (see [SUPPORTED_HARDWARE.md](../SUPPORTED_HARDWARE.md)
-  for the full compatibility matrix and unsupported variants).
+  63-chip BM1387 hashboards (see
+  [SUPPORTED_HARDWARE.md](../SUPPORTED_HARDWARE.md) for the full
+  compatibility matrix and unsupported variants).
 - A Linux image on the control board that loads an s9io FPGA bitstream
   and exposes its register windows as UIO devices named
   `chainN-common`, `chainN-cmd-rx`, `chainN-work-rx`, `chainN-work-tx`
@@ -81,12 +88,15 @@ the existing miner stays installed.
    /etc/init.d/bosminer stop      # Braiins OS
    ```
 
-3. Start Mujina with the dummy job source. It hashes real work (a known
-   block), but submits nothing to any pool:
+3. Start Mujina with your pool. The hashboards are only powered when a
+   pool URL and worker are set; without them the daemon logs
+   `Awaiting pool setup` and stays idle with the boards off:
 
    ```sh
    cd /tmp
-   MUJINA_S9_ENABLE=1 MUJINA_USB_DISABLE=1 RUST_LOG=info ./mujina-minerd
+   MUJINA_S9_ENABLE=1 MUJINA_USB_DISABLE=1 RUST_LOG=info \
+     MUJINA_POOL_URL=stratum+tcp://pool.example.com:3333 \
+     MUJINA_POOL_USER=<worker> MUJINA_POOL_PASS=x ./mujina-minerd
    ```
 
    Within a few seconds the log should show, for each plugged board:
@@ -103,7 +113,9 @@ the existing miner stays installed.
      `ths`
 
 4. In a second SSH session, check the API (it listens on
-   `127.0.0.1:7785` by default):
+   `127.0.0.1:7785` by default; see
+   [Web UI and live data feeds](#web-ui-and-live-data-feeds) to open it
+   to your LAN):
 
    ```sh
    curl -s http://127.0.0.1:7785/api/v0/health
@@ -113,15 +125,7 @@ the existing miner stays installed.
 5. Stop it with Ctrl-C (or `kill -TERM <pid>`). The log ends with
    `Antminer S9 shut down: hashboards off, fans at fail-safe speed.`
 
-6. Try a pool:
-
-   ```sh
-   MUJINA_S9_ENABLE=1 MUJINA_USB_DISABLE=1 RUST_LOG=info \
-     MUJINA_POOL_URL=stratum+tcp://pool.example.com:3333 MUJINA_POOL_USER=<worker> \
-     MUJINA_POOL_PASS=x ./mujina-minerd
-   ```
-
-7. Go back to the previous miner: stop Mujina, then
+6. Go back to the previous miner: stop Mujina, then
 
    ```sh
    /etc/init.d/bosminer start
@@ -151,10 +155,17 @@ logread -f | grep mujina
 
 To start at boot: `/etc/init.d/mujina-minerd enable`.
 
+The web UI saves pool settings to `MUJINA_CONFIG_PATH`, which defaults
+to `/boot/mujina.env` (the BOOT partition of the Mujina SD image). With
+this init script, set `MUJINA_CONFIG_PATH=/etc/mujina-minerd.env` in
+the environment file so that pool changes made in the web UI are the
+ones the service reads on its next start.
+
 `stop` and `restart` send SIGTERM and wait up to 20 s, so the daemon
 turns the hashboards off and leaves the fans at full speed before it
 exits. The init script does not stop `bosminer` by itself; set
-`MUJINA_STOP_BOSMINER=1` in the environment file to have `start` stop it.
+`MUJINA_STOP_BOSMINER=1` in the environment file to have `start` stop
+it.
 
 To go back to Braiins OS mining:
 
@@ -165,16 +176,15 @@ To go back to Braiins OS mining:
 /etc/init.d/bosminer start
 ```
 
-
 ## SD card MAC address
 
 A generic Mujina SD image for the S9 contains no MAC address. On the
-first boot from a card, the miner generates a random locally administered
-unicast address (`02:xx:xx:xx:xx:xx`) and saves it as
+first boot from a card, the miner generates a random locally
+administered unicast address (`02:xx:xx:xx:xx:xx`) and saves it as
 `mac-address.txt` on the card's BOOT partition (the FAT partition that
 also holds `mujina.env`). Every later boot reads that file and uses the
-same address, so the miner keeps the same DHCP lease. Lines starting with
-`#` are comments; the address itself is written in lowercase
+same address, so the miner keeps the same DHCP lease. Lines starting
+with `#` are comments; the address itself is written in lowercase
 `xx:xx:xx:xx:xx:xx` form.
 
 Because the address lives on the card, flashing a new image onto the card
@@ -195,7 +205,8 @@ Keep the MAC across a re-flash:
 
 2. Flash the new image, then mount the new card's BOOT partition.
 
-3. Write the saved MAC back (`--mac-file` is an alias for `--preserve-mac`):
+3. Write the saved MAC back (`--mac-file` is an alias for
+   `--preserve-mac`):
 
    ```sh
    contrib/antminer-s9/pin-mac.sh --boot-dir /mnt/sd-boot --preserve-mac s9-mac.txt
@@ -310,9 +321,9 @@ computer. To restore the original NAND firmware at any time:
 
 1. Move jumper **JP4** to the SD position, insert the NAND-capable
    microSD card, and boot the miner.
-2. Copy the backup directory onto the miner (for example `/tmp/nand-orig`)
-   and create a partition map file listing each `<mtd-name>:<dump-file>`
-   pair from `proc-mtd.txt`, e.g.:
+2. Copy the backup directory onto the miner (for example
+   `/tmp/nand-orig`) and create a partition map file listing each
+   `<mtd-name>:<dump-file>` pair from `proc-mtd.txt`, e.g.:
 
    ```text
    boot:mtd0-boot.bin
@@ -347,30 +358,62 @@ values stop startup with an error instead of being clamped.
 | `MUJINA_S9_CHAIN_FREQS` | unset | `chain:mhz,...` (100-650) | Optional per-chain frequency overrides, e.g. `6:450,7:425,8:450`. |
 | `MUJINA_S9_CHIP_FREQS` | unset | `chain:chip[-chip]=mhz,...` (chains 6-8, chips 0-62, 100-650 MHz) | Optional per-chip PLL frequency overrides via unicast writes, e.g. `6:0=425,7:5-10=400`. |
 | `MUJINA_S9_MIDSTATES` | `4` | 1, 2, 4 | Midstates per work. 4 enables AsicBoost and needs version rolling (dummy jobs and most pools allow it); use 1 otherwise. |
-| `MUJINA_S9_CHIP_DIFFICULTY` | `64` | power of two | Difficulty at which chips report nonces. Higher means fewer, coarser hashrate samples. |
+| `MUJINA_S9_CHIP_DIFFICULTY` | `64` | power of two, 1-65536 | Difficulty at which chips report nonces. Higher means fewer, coarser hashrate samples. |
 | `MUJINA_S9_TARGET_TEMP_C` | `70` | 50-72 | Closed-loop fan target for the hottest board temperature. |
 | `MUJINA_S9_FAN_SPEED` | unset (closed loop) | 50-100 | Fixed fan duty in percent; disables closed-loop control. Cutoffs stay active. |
 | `MUJINA_S9_MIN_FANS` | `2` | 1-4 | Fans that must report RPM before boards are powered and while they run. Set to `1` for single-fan conversions. |
-| `MUJINA_S9_PROBE_ONLY` | `0` | `0`, `1` | `1`: only enumerate the chips, hold them for `MUJINA_S9_PROBE_HOLD_SECS`, then power off. A hardware check without hashing. |
+| `MUJINA_S9_PROBE_ONLY` | `0` | `0`, `1` | `1`: only enumerate the chips, hold them for `MUJINA_S9_PROBE_HOLD_SECS`, then power off. A hardware check without hashing. The S9 board only starts when a pool URL and worker are set, so set them for a probe run too. |
 | `MUJINA_S9_PROBE_HOLD_SECS` | `10` | 0-600 | Probe mode only: how long probed boards stay powered. |
 | `MUJINA_S9_ENUM_RETRIES` | `3` | 0-6 | Extra enumeration attempts when fewer than 63 chips answer. |
 | `MUJINA_S9_I2C_BUS` | `/dev/i2c-0` | path | I2C bus of the hashboard voltage controllers. |
 | `MUJINA_S9_ALLOW_PARTIAL_CHAIN` | `0` | `0`, `1` | Allow hashing chains with fewer than 63 BM1387 chips (repair boards). By default non-63-chip boards are refused. |
 | `MUJINA_S9_DUMP_PIC_CAL` | `0` | `0`, `1` | Read and log factory calibration from PIC flash at startup (strictly read-only; never writes or erases). |
-| `MUJINA_S9_AUTOTUNE` | `off` | `off`, `auto`, `force` | Two-stage chain-then-chip autotuner. `off` preserves manual tuning; `auto` loads a valid saved profile or tunes and saves; `force` always re-tunes and overwrites the saved profile. |
-| `MUJINA_S9_AUTOTUNE_MODE` | `efficiency` | `efficiency`, `balanced` | Optimization objective when autotuning: `efficiency` minimizes J/TH proxy within conservative voltage/thermal bounds; `balanced` favors higher clean throughput. |
+| `MUJINA_S9_AUTOTUNE` | `off` | `off`, `auto`, `force` | Two-stage chain-then-chip autotuner (see [Two-stage autotuner](#two-stage-autotuner)). `off` keeps the manual settings; `auto` loads a valid saved profile, or tunes and saves one; `force` always re-tunes and overwrites the saved profile. |
+| `MUJINA_S9_AUTOTUNE_MODE` | `efficiency` | `efficiency`, `balanced` | Autotuner objective: `efficiency` searches 7.95-8.60 V and 350-600 MHz for the lowest modeled wall J/TH; `balanced` searches 8.10-8.90 V and 400-600 MHz in coarser steps, favoring hashrate. |
 | `MUJINA_S9_TUNE_PROFILE` | `/boot/mujina-tune.conf` | file path (no `..`) | Path where the converged autotuner profile is saved atomically and reloaded in `auto` mode. |
-| `MUJINA_POOL_URL` | unset (idle, awaiting pool setup) | Stratum v1 or v2 URL | Pool to mine for. `stratum+tcp://host:port` uses Stratum V1; `stratum2+tcp://host:port` or `sv2://host:port` uses native Stratum V2 over an encrypted Noise connection, optionally with `/<authority_pubkey>` appended. |
+| `MUJINA_POOL_URL` | unset (idle, awaiting pool setup) | Stratum V1 or V2 URL | Pool to mine for. `stratum+tcp://host:port` uses Stratum V1; `stratum2+tcp://host:port` or `sv2://host:port` uses native Stratum V2 over an encrypted Noise connection, optionally with `/<authority_pubkey>` appended. |
 | `MUJINA_POOL_USER`, `MUJINA_POOL_PASS` | unset (idle until set), `x` | strings | Pool credentials. Both the pool URL and the worker must be set, or the miner stays idle with hashboards off. |
-| `MUJINA_FALLBACK_POOL_URL` | unset | Stratum v1 or v2 URL | Optional fallback pool. Both pools stay connected; mining moves to the fallback after the primary has had no work for 30 s and returns once the primary has been stable for 2 min. Editable in the web UI. |
+| `MUJINA_FALLBACK_POOL_URL` | unset | Stratum V1 or V2 URL | Optional fallback pool. Both pools stay connected; mining moves to the fallback after the primary has had no work for 30 s and returns once the primary has been stable for 2 min. Editable in the web UI. |
 | `MUJINA_FALLBACK_POOL_USER`, `MUJINA_FALLBACK_POOL_PASS` | primary worker, `x` | strings | Fallback pool credentials. |
 | `MUJINA_POOL_AUTHORITY_PUBKEY` | unset | Base58Check key | Stratum V2 authority public key of the primary pool. When set, the pool must prove it holds the matching private key. A key in the URL path takes precedence. Editable in the web UI. |
 | `MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY` | unset | Base58Check key | Same, for a Stratum V2 fallback pool. |
 | `MUJINA_USB_DISABLE` | unset | any value | Skip USB board discovery; set it on the S9. |
-| `MUJINA_API_LISTEN` | `127.0.0.1:7785` | address | REST API listen address. |
-| `RUST_LOG` | `info` | log filter | `debug` adds per-nonce and register details. |
+| `MUJINA_API_LISTEN` | `127.0.0.1:7785` | address | Listen address of the REST API and web UI. A bare host gets port 7785. |
+| `MUJINA_CONFIG_PATH` | `/boot/mujina.env` | file path | Environment file the web UI writes pool settings to. |
+| `RUST_LOG` | `warn,mujina_miner=info` | log filter | `debug` adds per-nonce and register details. |
+| `MUJINA_STOP_BOSMINER` | `0` | `0`, `1` | Init script only: `1` makes `start` stop `bosminer` first. |
 
 `mujina-minerd --help` lists the same variables.
+
+## Pools: fallback and Stratum V2
+
+**Fallback pool.** With `MUJINA_FALLBACK_POOL_URL` set, the daemon
+connects to both pools and keeps both connections open, but only the
+active pool's jobs are hashed. Mining moves to the fallback once the
+primary has had no usable work for 30 s, and moves back after the
+primary has delivered work continuously for 2 min, so a flapping
+primary cannot bounce the miner back and forth. Shares always go to the
+pool that issued their job. The logic is in
+`mujina-miner/src/job_source/failover.rs`.
+
+**Stratum V2.** A pool URL starting with `stratum2+tcp://` or `sv2://`
+makes the daemon speak native Stratum V2. The connection is encrypted
+with the Noise NX handshake. Without an authority public key the pool is
+not authenticated, and the daemon logs a warning; with one (in the URL
+path, `MUJINA_POOL_AUTHORITY_PUBKEY`, or the web UI) the handshake fails
+unless the pool proves it holds the matching private key.
+
+The daemon opens an extended mining channel, so it can roll the
+extranonce. It handles future jobs (NewExtendedMiningJob without a start
+time) that SetNewPrevHash activates, share target changes, extranonce
+prefix changes, and batched share acknowledgements. If the pool sends
+Reconnect naming another host, the daemon ignores that host and
+reconnects to the configured pool. The primary and fallback pools can
+each be V1 or V2, in any combination.
+
+The Stratum V2 client is tested against an in-process mock pool over a
+real Noise connection, but it has not yet been run against a live
+Stratum V2 pool.
 
 ## Two-stage autotuner
 
@@ -384,51 +427,56 @@ difficulty is restored when the tuner locks, including when it gives up
 on a chain. Every point is scored on the **whole rig's** modeled wall
 J/TH, with the other chains as they last measured, using a conservative
 hashrate: the measured ratio to nominal minus one Poisson sigma. The
-power model is the same one the dashboard shows: per chain
-`1.028e-4 * chips * MHz * V^2 + 3.8e-3 * chips * V^2` W DC, plus 12 W for
-the control board and `0.5 + 7.6 * duty^3` W per fan, divided by 0.90 PSU
-efficiency with a +0.7 % wall-meter calibration.
+power model is the same one the dashboard shows. Per chain, in DC watts:
+
+```text
+1.028e-4 * chips * MHz * V^2  +  3.8e-3 * chips * V^2
+```
+
+plus 12 W for the control board and `0.5 + 7.6 * duty^3` W per fan
+(duty from 0 to 1), divided by 0.90 PSU efficiency, with a +0.7 %
+wall-meter calibration.
 
 1. **Stage 1 — Chain search:** Each active chain first measures its
    starting point (the configured voltage and frequency) as the baseline
    to beat and as the yield reference later points are judged against.
    At a fixed chain voltage a BM1387 chain's own share of wall J/TH is
    close to `V^2`, while shared overhead (control board, fans, PSU
-   losses) is amortized by more hashrate, so the efficiency valley is the
-   lowest voltage the chain tolerates run at the highest clean frequency
-   there. The search therefore *descends* in 50 mV steps at constant
-   frequency (one 50 MHz fallback per voltage) down to the PIC floor of
-   7.95 V, stopping at the first unclean point, then *ascends* in
-   12.5 MHz steps on the two lowest clean voltages. A lane stops when the
-   chain is no longer clean, the score regresses by more than the
+   losses) is amortized by more hashrate, so the efficiency valley is
+   the lowest voltage the chain tolerates run at the highest clean
+   frequency there. The search therefore *descends* in 50 mV steps at
+   constant frequency (one 50 MHz fallback per voltage) down to the PIC
+   floor of 7.95 V, stopping at the first unclean point, then *ascends*
+   in 12.5 MHz steps on the two lowest clean voltages. A lane stops when
+   the chain is no longer clean, the score regresses by more than the
    measurement noise, or the modeled rig wall power would pass 1,000 W.
-   It then re-measures the baseline and the best points; the winner always
-   gets at least two windows, and a new point is adopted only if it beats
-   the baseline by more than 1 %. A chain still hashing clearly below
-   nominal gets a short 8.1-8.3 V lane that is kept only if it improves
-   the rig J/TH. Points are rejected on sustained duplicate (>0.5 %) or
-   HW-error (>0.5 %) rates and on thermal ceilings (die <= 75 °C,
-   PCB <= 65 °C), and a starving (browning-out) point is abandoned after
-   30 s.
+   It then re-measures the baseline and the best points; the winner
+   always gets at least two windows, and a new point is adopted only if
+   it beats the baseline by more than 1 %. A chain still hashing clearly
+   below nominal gets a short 8.1-8.3 V lane that is kept only if it
+   improves the rig J/TH. Points are rejected on sustained duplicate
+   (>0.5 %) or HW-error (>0.5 %) rates and on thermal ceilings
+   (die <= 75 °C, PCB <= 65 °C), and a starving (browning-out) point is
+   abandoned after 30 s.
 2. **Stage 2 — Probe, bounded chip trim and lock:** A 240 s probe at
    8.4 V / 350 MHz finds chips with low yield at any clock (dead cores);
    their expected yield is scaled down so they are not trimmed for
    nothing. From each chain's Stage 1 point the tuner then accumulates
    per-chip counters over 240 s windows. Chips duping or erroring at a
    sustained rate are trimmed down in 12 MHz PLL steps (at most three
-   ordinary steps). A chip that only lags the chain by more than
-   3 Poisson sigmas gets a *trial* trim, kept only if its normalized yield
+   ordinary steps). A chip that only lags the chain by more than 3
+   Poisson sigmas gets a *trial* trim, kept only if its normalized yield
    measurably rises and reverted otherwise. Strong, clean chips on a
    chain with a duplicate rate under 0.1 % are nudged up one verified
    step per pass in the first four passes, up to +48 MHz at the voltage
    floor and one step elsewhere; a nudge that does not hold is rolled
-   back for good. Stage 2 is capped at six passes. A final 300 s window compares the profile
-   with the Stage 1 winner on the same score and reverts to it if rig
-   J/TH is more than 1 % worse or hashrate drops by more than 3 %. The
-   profile is then written atomically (temp file + `fsync` + `rename`) to
-   `MUJINA_S9_TUNE_PROFILE` and the autotuner transitions to `locked`,
-   stopping all further hunting for multi-day stability. A full tune
-   takes about 45-90 minutes.
+   back for good. Stage 2 is capped at six passes. A final 300 s window
+   compares the profile with the Stage 1 winner on the same score and
+   reverts to it if rig J/TH is more than 1 % worse or hashrate drops by
+   more than 3 %. The profile is then written atomically (temp file +
+   `fsync` + `rename`) to `MUJINA_S9_TUNE_PROFILE` and the autotuner
+   transitions to `locked`, stopping all further hunting for multi-day
+   stability. A full tune takes about 45-90 minutes.
 
 The chip matrix colors chips by duplicates counted since the tuner
 locked, so duplicates provoked by the sweep do not mark a healthy chip;
@@ -440,12 +488,19 @@ Saved profile format (`/boot/mujina-tune.conf`):
 # Mujina Antminer S9 Autotuner Profile
 version=1
 mode=efficiency
+created_unix=1700000000
 chain.6.voltage_mv=8200
 chain.6.freq_mhz=425
 chain.6.chip.12.freq_mhz=413
 chain.7.voltage_mv=8300
 chain.7.freq_mhz=425
 ```
+
+To start over, use **Force New Autotune** on the Autotuner card of the
+web UI (it asks "For real?" before it acts) or
+`POST /api/v1/autotune/reset`. Either one deletes the saved profile and
+restarts the tuner from Stage 1 without a reboot; it does nothing when
+`MUJINA_S9_AUTOTUNE=off`.
 
 On load, the parser enforces a 16 KiB size cap, rejects control bytes
 and path traversal (`..`), and bounds-checks every chain index (1-8),
@@ -465,16 +520,16 @@ exposed under `autotuner` on `GET /api/v0/boards/antminer-s9` and
   pins on J6, J7 and J8. A connector without a board is skipped.
 - **Fans first.** Fans run at 70 % before any board is powered, and no
   board is powered unless `MUJINA_S9_MIN_FANS` fans report RPM.
-- **Closed-loop fans.** While hashing, fan duty follows the hottest board
-  temperature with a PI loop toward 70 °C (`MUJINA_S9_TARGET_TEMP_C`,
-  50-72 °C), goes to 100 % at 8 °C above the target, and never drops
-  below 50 % while boards are powered.
+- **Closed-loop fans.** While hashing, fan duty follows the hottest
+  board temperature with a PI loop toward 70 °C
+  (`MUJINA_S9_TARGET_TEMP_C`, 50-72 °C), goes to 100 % at 8 °C above the
+  target, and never drops below 50 % while boards are powered.
 - **Thermal cutoff.** Each board's temperature sensor (behind chip 61 or
   62) is read every 2 s. A die at 85 °C or above, a board at 75 °C or
   above, or five failed reads in a row stop every board, turn off their
   DC-DC converters, and set the fans to 100 %.
-- **No sensor, no hashing.** A board whose sensor cannot be found or read
-  at startup is not hashed.
+- **No sensor, no hashing.** A board whose sensor cannot be found or
+  read at startup is not hashed.
 - **Fan loss.** If fewer than `MUJINA_S9_MIN_FANS` fans spin for about
   6 s while boards are powered, every board stops.
 - **Clean shutdown.** On SIGINT/SIGTERM, on bring-up errors and on drop,
@@ -539,11 +594,11 @@ follow Braiins' GPL-3.0-or-later open-source S9 work (the
 
 ## Tuning takeaways
 
-Empirical results from per-chain (Phase 2) and per-chip (Phase 3) sweeps on
-one live-tested S9i with three 63-chip boards. Treat the numbers as a
-starting point for your own unit, not as guaranteed settings. Wall power
-is measured at the wall, so it includes the PSU and fans. Efficiency
-(J/TH) is wall watts divided by hashrate.
+Empirical results from manual per-chain and per-chip sweeps on one
+live-tested S9i with three 63-chip boards, made before the autotuner
+existed. Treat the numbers as a starting point for your own unit, not as
+guaranteed settings. Wall power is measured at the wall, so it includes
+the PSU and fans. Efficiency (J/TH) is wall watts divided by hashrate.
 
 ### Measuring hashrate
 
@@ -571,8 +626,8 @@ is measured at the wall, so it includes the PSU and fans. Efficiency
 - Lowering the voltage on the stronger chains by 0.05-0.10 V with
   `MUJINA_S9_CHAIN_VOLTAGES` cost more hashrate than it saved in watts.
 - No per-chain setting clearly beat uniform 450 MHz / 8.30 V on
-  efficiency. The useful trade-off was power: the 8.20 V profile with the
-  weak chain slowed down used about 53 W less at similar J/TH.
+  efficiency. The useful trade-off was power: the 8.20 V profile with
+  the weak chain slowed down used about 53 W less at similar J/TH.
 - Chains differ. On the tested unit one chain browned out as a whole at
   8.20 V / 450 MHz while the other two stayed healthy.
 
@@ -603,55 +658,131 @@ Findings:
 - Keep the FPGA work cadence unchanged when tuning; per-chip overrides
   pace work for the fastest chip on the chain.
 
-## Embedded Web UI & Live Data Feeds
+## Web UI and live data feeds
 
-`mujina-minerd` serves a lightweight, zero-dependency dark status dashboard and
-live telemetry feeds on `MUJINA_API_LISTEN` (default `127.0.0.1:7785`). Set
-`MUJINA_API_LISTEN=0.0.0.0:7785` (or `0.0.0.0:80` on a dedicated S9 SD/NAND
-image) to access it from your LAN.
+`mujina-minerd` serves a small status dashboard and live telemetry
+feeds on `MUJINA_API_LISTEN` (default `127.0.0.1:7785`, reachable only
+from the miner itself). Set `MUJINA_API_LISTEN=0.0.0.0:7785` (or
+`0.0.0.0:80` on a dedicated S9 SD or NAND image) to open it to your LAN.
+
+> **The web UI has no login.** Anyone who can reach the port can change
+> the pool, the fan mode, start a new autotune, or reboot the miner.
+> Only expose it on a network you trust.
+
+### Dashboard
+
+The page at `/` refreshes every 5 s and shows:
+
+- **Header:** the Mujina wordmark (links to mujina.org), the current
+  miner state with its reason and autotuner progress, the time of the
+  last update, and a **Reboot Miner** button (asks for confirmation).
+- **Summary cards:** total hashrate with 5 min / 1 h / 1 day averages;
+  estimated power and energy used since boot; estimated efficiency with
+  the best-ever value and 5 min / 1 h / 24 h averages; uptime and last
+  boot time; and the autotuner stage with a **Force New Autotune**
+  button (asks "For real?" before it acts).
+- **Pool & Shares:** one row per pool with its status badge, URL,
+  worker, difficulty and submitted / accepted / rejected / stale shares.
+  A fallback pool row appears when one is configured. **Edit** opens the
+  pool form (primary and fallback URL, worker, password and optional
+  Stratum V2 authority key). **Save** writes the settings to
+  `MUJINA_CONFIG_PATH` and offers **Reboot Now**, because pool changes
+  apply on the next start. Saved passwords are never sent back to the
+  browser; leaving a password field empty keeps the saved one.
+- **Hashboards:** per chain status, voltage, base frequency, hashrate,
+  estimated power, PCB and die temperature, valid nonces / duplicates /
+  hardware errors, and the number of chips the autotuner trimmed or
+  nudged.
+- **Cooling:** fan RPM and duty, and **Auto** / **Manual** fan control.
+  Manual mode takes 50-100 %, applies at once and lasts until the next
+  restart. A board running well above the fan target forces manual mode
+  back to 100 % until it cools down.
+- **Best Share & Blocks:** best share difficulty this session and all
+  time, blocks found, share accept rate and pool difficulty.
+- **Chip Health Matrix:** one tile per chip, colored clean, trimmed,
+  lagging or error. Duplicates count from the moment the autotuner
+  locked, so duplicates provoked by the tuning sweep do not mark a
+  healthy chip.
+- **Footer:** links to the data feeds, the Swagger UI and the source
+  repository, and a light / dark theme toggle. Dark is the default; the
+  choice is stored in the browser.
+
+Green confirmations fade after a few seconds. Errors, and the reboot
+prompt after a pool save, stay until dismissed or replaced.
 
 ### Endpoints
 
 | Endpoint | Format | Purpose |
 |----------|--------|---------|
-| `GET /` | HTML | Bare-bones status UI (auto-refreshes every 5 s with Pause/Resume). |
-| `GET /api/v1/feed` | JSON | Stable live telemetry feed for Home Assistant, Grafana, and scripts. |
-| `GET /metrics` | Prometheus 0.0.4 | Standard Prometheus metrics (`mujina_miner_state`, hashrate, estimated power/efficiency, chain temps/voltages/freqs/errors, fan RPM/PWM, pool shares). |
-| `POST /api/v1/config` | JSON | Validates and atomically updates `MUJINA_POOL_URL`, `MUJINA_POOL_USER`, optional `MUJINA_POOL_PASS`, and `MUJINA_S9_AUTOTUNE` in `MUJINA_CONFIG_PATH` (default `/boot/mujina.env`). |
-| `POST /api/v1/reboot` | JSON | Requires `{"confirm": true}`; powers hashboards off cleanly before rebooting. |
+| `GET /` | HTML | Status dashboard described above. |
+| `GET /api/v1/feed` | JSON | Live telemetry feed for Home Assistant, Grafana and scripts (`schema_version` 1). |
+| `GET /metrics` | Prometheus 0.0.4 | Metrics such as `mujina_miner_state`, hashrate, estimated power and efficiency, chain temperatures, voltages, frequencies and errors, fan RPM and PWM, and pool shares. |
+| `POST /api/v1/config` | JSON | Validates and atomically saves the primary pool (`pool_url`, `pool_user`, optional `pool_pass` and `pool_authority_pubkey`) and the fallback pool (`fallback_pool_url`, `fallback_pool_user`, `fallback_pool_pass`, `fallback_pool_authority_pubkey`) to `MUJINA_CONFIG_PATH`. An optional `autotune` field sets `MUJINA_S9_AUTOTUNE`. Changes apply after a restart. |
+| `POST /api/v1/fan` | JSON | `{"mode": "auto"}` or `{"mode": "manual", "percent": N}`. Applies on the next monitor tick and lasts until restart. Values below the 50 % floor are raised to it. |
+| `POST /api/v1/autotune/reset` | JSON | Deletes the saved autotune profile and restarts the tuner from Stage 1. |
+| `POST /api/v1/reboot` | JSON | Requires `{"confirm": true}`; powers the hashboards off cleanly, then reboots. |
+| `GET /api/v0/...`, `/swagger-ui` | JSON, HTML | The general Mujina REST API and its OpenAPI browser; see [api.md](api.md). |
 
-### Miner State Model
+### Miner state model
 
-The top status bar, `/api/v1/feed`, and `/metrics` report one explicit state
+The header, `/api/v1/feed` and `/metrics` report one explicit state
 plus a human-readable `state_reason`:
 
-- `booting` — daemon starting up or warming hashboards.
-- `tuning_chains` — autotuner Stage 1 sweeping chain voltage and base frequency.
-- `tuning_chips` — autotuner Stage 2 trimming per-chip frequencies.
-- `running` — all detected chains hashing cleanly on the configured pool.
-- `degraded` — mining paused, chain offline, dummy/disconnected pool, 0 RPM fan, or elevated HW errors.
-- `fault` — thermal cutoff exceeded, fan failure, or all hashboards stopped.
-- `rebooting` — graceful shutdown and reboot in progress.
+- `booting`: the daemon is starting up or warming the hashboards.
+- `awaiting_pool_setup`: no pool URL or worker is configured; the
+  hashboards stay off.
+- `tuning_chains`: autotuner Stage 1, sweeping chain voltage and base
+  frequency.
+- `tuning_chips`: autotuner Stage 2, trimming per-chip frequencies.
+- `running`: all detected chains are hashing cleanly on the configured
+  pool.
+- `degraded`: mining paused, a chain offline, the pool disconnected, a
+  fan at 0 RPM, or elevated hardware errors.
+- `fault`: thermal cutoff, fan failure, or all hashboards stopped.
+- `rebooting`: graceful shutdown and reboot in progress.
 
-### Estimated Power & Efficiency
+### Estimated power and efficiency
 
-Because the Antminer S9 has no built-in PSU or hashboard current sensor, the UI
-and feeds report calibrated **Est. Power (W)** and **Est. Efficiency (J/TH)**
-modeled from each running chain's live voltage, chip frequencies, active chip
-count, and fan PWM (clearly flagged `estimated: true` in JSON and `Est.` in the UI).
+The Antminer S9 has no PSU or hashboard current sensor, so the UI and
+feeds report **Est. Power (W)** and **Est. Efficiency (J/TH)** from a
+model of each running chain's voltage, chip frequencies and chip count,
+plus fan duty. The model lives in `mujina-miner/src/board/s9_power.rs`;
+the autotuner uses the same one. It was calibrated against a wall meter
+on the tested S9i (see [Two-stage autotuner](#two-stage-autotuner) for
+the formula). Estimated values are flagged `estimated: true` in JSON
+and `Est.` in the UI.
 
-### Security Controls
+The best-ever efficiency is only recorded once tuning has finished
+(autotuner locked or disabled) and the miner has then hashed steadily
+for 15 minutes, so a short lucky window during tuning cannot set it.
+Best-ever efficiency, best share difficulty and blocks found are kept
+in `mujina-records.json` next to `MUJINA_CONFIG_PATH` (normally
+`/boot/mujina-records.json`).
 
-- All HTML/CSS/JS assets are embedded at compile time with zero external CDNs or fonts.
-- Strict `Content-Security-Policy` (no `unsafe-inline` or `unsafe-eval`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: no-referrer` on `/`.
-- DOM updates use `textContent` / `createElement` only (no `innerHTML`).
-- State-changing `POST` endpoints require `Content-Type: application/json`, `X-Mujina-Action: 1`, same-origin `Origin`/`Referer` matching `Host`, strict input validation rejecting shell metacharacters, and atomic temp-file + `fsync` + `rename` writes (`0600`). Pool passwords are never echoed back on `GET`.
+### Security controls
+
+- All HTML, CSS, JavaScript and icons are embedded in the binary at
+  compile time; the page loads nothing from other sites.
+- The dashboard is served with a strict `Content-Security-Policy` (no
+  `unsafe-inline` or `unsafe-eval`), `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY` and `Referrer-Policy: no-referrer`.
+- DOM updates use `textContent` and `createElement` only (no
+  `innerHTML`).
+- Requests whose `Host` header is not an IP address, `localhost` or a
+  `.local` name are refused, which blocks DNS-rebinding attacks.
+- State-changing `POST` endpoints require `X-Mujina-Action: 1` and a
+  same-origin `Origin` or `Referer` matching `Host`. The config
+  endpoint also requires `Content-Type: application/json`, validates
+  every field against a strict allowlist (rejecting shell
+  metacharacters), and writes the file atomically (temporary file,
+  `fsync`, `rename`, mode `0600`). Pool passwords are never returned.
 
 ## Troubleshooting
 
 | Message or symptom | Cause and fix |
 |--------------------|---------------|
-| The daemon starts but never mentions the S9. | `MUJINA_S9_ENABLE=1` is not set. |
+| The daemon starts but never mentions the S9. | `MUJINA_S9_ENABLE=1` is not set, or no pool is configured (the log shows `Awaiting pool setup`). Set `MUJINA_POOL_URL` and `MUJINA_POOL_USER`. |
+| Pool changes saved in the web UI have no effect. | They apply on the next start, so reboot. With the init script, also set `MUJINA_CONFIG_PATH=/etc/mujina-minerd.env` (see [Persistent install](#persistent-install)). |
 | `no hashboard came up` | No board detected, or bring-up failed on every board. Check the ribbon cables and the `Chain bring-up failed` lines above. |
 | `No hashboard on this connector.` | Normal for an empty connector. |
 | `only N fan(s) report RPM` | Fans not spinning or not connected. Fix the fans, or lower `MUJINA_S9_MIN_FANS` if fewer fans are fitted. |
@@ -668,19 +799,3 @@ count, and fan PWM (clearly flagged `estimated: true` in JSON and `Est.` in the 
 | `duplicates` rising | Nonces the chips reported again for the same work. They are dropped and are not hardware errors. |
 | `Chain responses dropped for bad CRC.` | Signal integrity problem on the chain. |
 | Hashrate reads 0 right after start | Normal until the first nonces are verified. |
-
-## Stratum V2
-
-A pool URL starting with `stratum2+tcp://` or `sv2://` makes the daemon speak
-native Stratum V2. The connection is encrypted with the Noise NX handshake.
-Without an authority public key the pool is not authenticated, and the daemon
-logs a warning.
-
-The daemon opens an extended mining channel, so it can roll the extranonce.
-It handles future jobs (NewExtendedMiningJob without a start time) that are
-activated by SetNewPrevHash, share target changes, extranonce prefix
-changes, and batched share acknowledgements.
-
-If the pool sends Reconnect naming another host, the daemon ignores that
-host and reconnects to the configured pool. The primary and fallback pools
-can each be V1 or V2, in any combination.
