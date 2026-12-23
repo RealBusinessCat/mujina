@@ -863,11 +863,11 @@ mod tests {
     #[test]
     fn power_price_field_and_cost_since_boot() {
         assert!(INDEX_HTML.contains(
-            r#"<label for="power-price" class="muted small">Power price, $ per kWh</label>"#
+            r#"<label for="power-price" class="muted small"><span id="power-price-note" hidden>US average</span><span id="power-price-name">Power price</span>, $ per kWh</label>"#
         ));
         assert!(INDEX_HTML.contains(r#"inputmode="decimal""#));
         assert!(INDEX_HTML.contains(
-            r#"<span id="power-price-note" class="muted small" hidden>US average</span>"#
+            r#"aria-label="Power price, $ per kWh" aria-describedby="power-price-note power-price-status""#
         ));
         let field = INDEX_HTML
             .split(r#"<input id="power-price""#)
@@ -882,6 +882,11 @@ mod tests {
             assert!(!text.contains("0.181"));
         }
         assert!(APP_JS.contains("el(\"power-price-note\").hidden = !power.price_is_default;"));
+        // Exactly one of "US average" and "Power price" is shown.
+        assert!(APP_JS.contains("el(\"power-price-name\").hidden = power.price_is_default;"));
+        // An edit made while a save is in flight stays unsaved.
+        assert!(APP_JS.contains("priceDirty = priceInput.value.trim() !== text;"));
+        assert!(!APP_JS.contains("priceDirty = false;\n        setPriceStatus(body.message"));
         // The refresh never overwrites a focused or edited field.
         assert!(
             APP_JS.contains("if (priceDirty || document.activeElement === priceInput) return;")

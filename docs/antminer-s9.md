@@ -1188,7 +1188,8 @@ prompt after a pool save, stay until dismissed or replaced.
 The Est. Power card shows the energy used since boot with its cost, for
 example "1.2 kWh · $0.22". The cost uses the miner's estimated power,
 not a wall meter. Until you save a price it uses a US average of
-$0.18 per kWh, and the field shows a small **US average** note. That is
+$0.18 per kWh, and the field's label reads **US average, $ per kWh**
+instead of **Power price, $ per kWh**. That is
 the US residential average of 18.10 cents/kWh for the 12 months ending
 October 2026 (preliminary), from the EIA Electric Power Monthly,
 Table 5.3, released December 22, 2026.

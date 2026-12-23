@@ -1075,7 +1075,9 @@
   function renderPowerPrice(power) {
     if (!power || typeof power.price_usd_per_kwh !== "number") return;
     priceShown = priceText(power.price_usd_per_kwh);
+    // Exactly one of the two label words is shown.
     el("power-price-note").hidden = !power.price_is_default;
+    el("power-price-name").hidden = power.price_is_default;
     if (priceDirty || document.activeElement === priceInput) return;
     priceInput.value = priceShown;
   }
@@ -1101,7 +1103,8 @@
       });
       const body = await resp.json().catch(() => ({}));
       if (resp.ok) {
-        priceDirty = false;
+        // An edit made while the save was in flight stays unsaved.
+        priceDirty = priceInput.value.trim() !== text;
         setPriceStatus(body.message || "Saved.", true);
         refresh();
       } else {

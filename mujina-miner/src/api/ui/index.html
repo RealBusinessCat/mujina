@@ -57,9 +57,10 @@
         <!-- Power price for the cost; saved on the miner, applies at once. -->
         <div class="stat-actions power-price">
           <span id="power-price-status" class="action-status small" role="status" aria-live="polite"></span>
-          <span id="power-price-note" class="muted small" hidden>US average</span>
-          <label for="power-price" class="muted small">Power price, $ per kWh</label>
-          <input id="power-price" class="price-input mono" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="12" aria-describedby="power-price-note power-price-status">
+          <!-- While the default is in use, "US average" takes the place of
+               "Power price", so the row stays on one line. -->
+          <label for="power-price" class="muted small"><span id="power-price-note" hidden>US average</span><span id="power-price-name">Power price</span>, $ per kWh</label>
+          <input id="power-price" class="price-input mono" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" maxlength="12" aria-label="Power price, $ per kWh" aria-describedby="power-price-note power-price-status">
         </div>
       </div>
       <div class="stat-card">
