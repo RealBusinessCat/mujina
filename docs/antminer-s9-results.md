@@ -28,17 +28,20 @@ three 63-chip hashboards. Other units will differ.
   Braiins flash taken beforehand. The first run, with an earlier version
   of the installer, hit an erase I/O error on one partition and reported
   large ECC-failed counts, yet still reported OK. The third run was
-  clean: all five written partitions passed readback verification. All
-  three runs used versions of the installer older than the one in this
-  repository. The current version adds stricter erase and ECC checks, a
-  full backup and a second confirmation, and has been tested with mocks
-  only, not on a miner. The unit then booted from NAND and mined for 57
-  minutes (725 shares, 0 hardware errors, while autotuning). A cold
+  clean: all five written partitions passed readback verification. The
+  unit then booted from NAND and mined for 57 minutes (725 shares, 0
+  hardware errors, while autotuning). All three runs used versions of
+  the installer older than the one in this repository. The current
+  version adds stricter erase and ECC checks, a full backup and a second
+  confirmation, and has been tested with mocks only, not on a miner. A
+  cold
   power-cycle boot from NAND is unproven. The installer's built-in
   backup and restoring the stock firmware have only been tested with
-  mocks. There is no automatic rollback. The backup of the original
-  Braiins flash has uncorrectable ECC errors, so it may not restore
-  exactly. Other NAND chips are untested, and there is no long soak from
+  mocks. There is no automatic rollback. Our backup of the original Braiins
+  flash was read by a kernel set to 1-bit ECC instead of the chip's 4-bit
+  on-die ECC, which probably explains why it reports many uncorrectable reads,
+  and it may not restore exactly. The install guide checks the ECC mode before
+  the backup. Other NAND chips are untested, and there is no long soak from
   NAND.
 - **Efficiency.** At 450 / 375 / 450 MHz (chains J6 / J7 / J8) and
   8.20 V, Mujina measured about **75.8-76.0 J/TH** at the wall, drawing

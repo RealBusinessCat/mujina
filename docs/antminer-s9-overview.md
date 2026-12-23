@@ -360,18 +360,20 @@ method.
   original Braiins flash taken beforehand. The first run, with an
   earlier version of the installer, hit an erase I/O error on one
   partition and reported large ECC-failed counts, yet still reported OK.
-  The third run was clean. All three runs used versions of the installer
-  older than the one in this repository. The current version adds
-  stricter erase and ECC checks, a full backup and a second
-  confirmation, and has been tested with mocks only, not on a miner. The
-  miner then booted and mined from NAND for 57 minutes (725 shares, 0
-  hardware errors, while autotuning). A cold power-cycle boot from NAND
+  The third run was clean. The miner then booted and mined from NAND for
+  57 minutes (725 shares, 0 hardware errors, while autotuning). All
+  three runs used versions of the installer older than the one in this
+  repository. The current version adds stricter erase and ECC checks, a
+  full backup and a second confirmation, and has been tested with mocks
+  only, not on a miner. A cold power-cycle boot from NAND
   is unproven. The installer's own backup and restore have only been
-  tested with mock tools, and it has no automatic rollback. The backup
-  of the original Braiins flash has uncorrectable ECC errors, so it may
-  not restore exactly. Other NAND chips are untested, and there is no
-  long soak from NAND. Next: run one full backup, install and restore on
-  hardware.
+  tested with mock tools, and it has no automatic rollback. Our backup of the
+  original Braiins flash was read by a kernel set to 1-bit ECC instead of the
+  chip's 4-bit on-die ECC, which probably explains why it reports many
+  uncorrectable reads, and it may not restore exactly. The install guide
+  checks the ECC mode before the backup. Other NAND chips are untested, and
+  there is no long soak from NAND. Next: run one full backup, install and
+  restore on hardware.
 - **Bring-up watches the fans only at the start.** Chains start one at
   a time, and fan speed is not checked again until all chains are up.
   The chips get no work during bring-up, so they produce little heat.
