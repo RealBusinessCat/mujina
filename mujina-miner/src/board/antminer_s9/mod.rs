@@ -181,6 +181,8 @@ pub mod env {
     pub const AUTOTUNE_MODE: &str = "MUJINA_S9_AUTOTUNE_MODE";
     /// Persisted autotuner profile path (default `/boot/mujina-tune.conf`).
     pub const TUNE_PROFILE: &str = "MUJINA_S9_TUNE_PROFILE";
+    /// Lowest voltage the autotuner may try, in volts (default 7.95).
+    pub const TUNE_MIN_VOLTAGE: &str = "MUJINA_S9_TUNE_MIN_VOLTAGE";
 }
 
 /// Lowest fan duty cycle accepted while hashboards may be powered.
@@ -189,6 +191,9 @@ pub const MIN_FAN_SPEED: u8 = 50;
 pub const BRING_UP_FAN_SPEED: u8 = 70;
 /// Connectors an S9 control board has.
 pub const S9_CONNECTORS: [u8; 3] = [6, 7, 8];
+/// Highest accepted `MUJINA_S9_TUNE_MIN_VOLTAGE`, in millivolts: the top
+/// of the Efficiency search, so the floor is below every mode's ceiling.
+pub const TUNE_MIN_VOLTAGE_MAX_MV: u32 = 8_600;
 /// Default hashboard voltage, in millivolts.
 pub const DEFAULT_VOLTAGE_MV: u32 = 8_600;
 /// Default chip frequency, in MHz. Low and safe on every S9 board.
@@ -253,6 +258,8 @@ pub struct S9Config {
     pub autotune_mode: AutotuneMode,
     /// Persisted autotuner profile path.
     pub tune_profile_path: PathBuf,
+    /// Tuner voltage floor from `MUJINA_S9_TUNE_MIN_VOLTAGE`, in millivolts.
+    pub tune_min_voltage_mv: Option<u32>,
 }
 
 /// Diagnostic hint included when expected S9 control-board devices are absent.
@@ -635,6 +642,27 @@ impl S9Config {
             None => PathBuf::from(DEFAULT_PROFILE_PATH),
         };
 
+        // A floor for every tuning stage; a saved profile below it still
+        // loads and runs as saved (the floor applies to the next tune).
+        let tune_min_voltage_mv = match get(env::TUNE_MIN_VOLTAGE) {
+            Some(v) => {
+                let volts: f64 = parse_num(env::TUNE_MIN_VOLTAGE, &v)?;
+                let mv = (volts * 1000.0).round();
+                let range =
+                    f64::from(autotuner::MIN_VOLTAGE_MV)..=f64::from(TUNE_MIN_VOLTAGE_MAX_MV);
+                if !volts.is_finite() || !range.contains(&mv) {
+                    bail!(
+                        "{}: must be {:.2}-{:.2} V",
+                        env::TUNE_MIN_VOLTAGE,
+                        f64::from(autotuner::MIN_VOLTAGE_MV) / 1000.0,
+                        f64::from(TUNE_MIN_VOLTAGE_MAX_MV) / 1000.0
+                    );
+                }
+                Some(mv as u32)
+            }
+            None => None,
+        };
+
         Ok(Self {
             chains,
             chains_explicit,
@@ -657,6 +685,7 @@ impl S9Config {
             autotune_policy,
             autotune_mode,
             tune_profile_path,
+            tune_min_voltage_mv,
         })
     }
 
@@ -702,13 +731,18 @@ impl S9Config {
             FanMode::Auto { target_c } => target_c,
             FanMode::Fixed(_) => thermal::DEFAULT_TARGET_C,
         };
-        AutotunerConfig::for_mode(
+        let mut config = AutotunerConfig::for_mode(
             self.autotune_policy,
             self.autotune_mode,
             self.tune_profile_path.clone(),
             target_c,
             self.chip_difficulty,
-        )
+        );
+        // Only ever raises a mode's own floor (Balanced keeps 8.10 V).
+        if let Some(mv) = self.tune_min_voltage_mv {
+            config.min_voltage_mv = config.min_voltage_mv.max(mv);
+        }
+        config
     }
 
     /// Fan duty while bringing chains up.
@@ -3077,5 +3111,40 @@ MemFree:          312000 kB
         assert!(from_pairs(&[(env::AUTOTUNE, "bogus")]).is_err());
         assert!(from_pairs(&[(env::AUTOTUNE_MODE, "max")]).is_err());
         assert!(from_pairs(&[(env::TUNE_PROFILE, "/boot/../etc/passwd")]).is_err());
+    }
+
+    #[test]
+    fn tune_min_voltage_is_range_checked_and_only_raises_the_floor() {
+        let from_pairs = |pairs: &[(&str, &str)]| {
+            S9Config::from_lookup(|k| {
+                pairs
+                    .iter()
+                    .find(|&&(pk, _)| pk == k)
+                    .map(|&(_, v)| v.to_string())
+            })
+        };
+        let floor =
+            |pairs: &[(&str, &str)]| from_pairs(pairs).unwrap().autotuner_config().min_voltage_mv;
+        assert_eq!(floor(&[]), 7_950);
+        assert_eq!(floor(&[(env::TUNE_MIN_VOLTAGE, "8.05")]), 8_050);
+        assert_eq!(floor(&[(env::TUNE_MIN_VOLTAGE, "8.6")]), 8_600);
+        // Balanced keeps its own higher floor.
+        let balanced = [
+            (env::AUTOTUNE_MODE, "balanced"),
+            (env::TUNE_MIN_VOLTAGE, "7.95"),
+        ];
+        assert_eq!(floor(&balanced), 8_100);
+        for bad in ["7.9", "8.65", "NaN", "inf", "8,1", ""] {
+            assert!(
+                from_pairs(&[(env::TUNE_MIN_VOLTAGE, bad)]).is_err(),
+                "{bad}"
+            );
+        }
+        // The configuration it gives is valid in both modes.
+        for mode in ["efficiency", "balanced"] {
+            let cfg =
+                from_pairs(&[(env::AUTOTUNE_MODE, mode), (env::TUNE_MIN_VOLTAGE, "8.6")]).unwrap();
+            assert!(cfg.autotuner_config().validate().is_ok(), "{mode}");
+        }
     }
 }

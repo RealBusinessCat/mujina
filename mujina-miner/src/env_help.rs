@@ -404,6 +404,14 @@ const GROUPS: &[EnvGroup] = &[
                 default: Some("/boot/mujina-tune.conf"),
                 example: None,
             },
+            EnvVar {
+                name: "MUJINA_S9_TUNE_MIN_VOLTAGE",
+                summary: "Lowest hashboard voltage, in volts (7.95-8.60), the \
+                          autotuner may try in any stage. A saved profile \
+                          below it still runs as saved.",
+                default: Some("7.95"),
+                example: Some("8.00"),
+            },
         ],
     },
     EnvGroup {

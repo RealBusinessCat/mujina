@@ -25,7 +25,7 @@ is_allowed_key() {
 		MUJINA_S9_TARGET_TEMP_C|MUJINA_S9_FAN_SPEED|MUJINA_S9_MIN_FANS|\
 		MUJINA_S9_PROBE_ONLY|MUJINA_S9_PROBE_HOLD_SECS|\
 		MUJINA_S9_ENUM_RETRIES|MUJINA_S9_I2C_BUS|MUJINA_S9_ALLOW_PARTIAL_CHAIN|MUJINA_S9_DUMP_PIC_CAL|\
-		MUJINA_S9_AUTOTUNE|MUJINA_S9_AUTOTUNE_MODE|MUJINA_S9_TUNE_PROFILE|\
+		MUJINA_S9_AUTOTUNE|MUJINA_S9_AUTOTUNE_MODE|MUJINA_S9_TUNE_PROFILE|MUJINA_S9_TUNE_MIN_VOLTAGE|\
 		MUJINA_POOL_URL|MUJINA_POOL_USER|MUJINA_POOL_PASS|\
 		MUJINA_POOL_AUTHORITY_PUBKEY|\
 		MUJINA_FALLBACK_POOL_URL|MUJINA_FALLBACK_POOL_USER|MUJINA_FALLBACK_POOL_PASS|\
@@ -72,6 +72,9 @@ validate_kv() {
 			case "$val" in off|auto|force) return 0 ;; *) return 1 ;; esac ;;
 		MUJINA_S9_AUTOTUNE_MODE)
 			case "$val" in efficiency|balanced) return 0 ;; *) return 1 ;; esac ;;
+		MUJINA_S9_TUNE_MIN_VOLTAGE)
+			# Volts such as 8.00; the program checks the range.
+			printf '%s' "$val" | grep -qE '^[0-9]\.[0-9]{1,3}$' ;;
 		MUJINA_S9_TUNE_PROFILE|MUJINA_CONFIG_PATH)
 			# Absolute path without ".." components or shell metacharacters.
 			case "$val" in *..*) return 1 ;; esac

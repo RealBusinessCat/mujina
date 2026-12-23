@@ -66,6 +66,7 @@ sample() {
 		MUJINA_S9_AUTOTUNE) echo auto ;;
 		MUJINA_S9_AUTOTUNE_MODE) echo efficiency ;;
 		MUJINA_S9_TUNE_PROFILE) echo /etc/mujina/mujina-tune.conf ;;
+		MUJINA_S9_TUNE_MIN_VOLTAGE) echo 8.00 ;;
 		*) return 1 ;;
 	esac
 }
