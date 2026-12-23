@@ -241,8 +241,8 @@ has the pieces that are specific to the S9:
   ([`contrib/antminer-s9/u-boot/`](../contrib/antminer-s9/u-boot/));
 - an installer that copies a verified SD setup onto NAND. It backs up
   every flash partition first and checks what it writes by reading it
-  back; its backup, rollback and restore have been tested with mocks
-  only (see
+  back; its backup and restore have been tested with mocks only, and
+  it has no automatic rollback (see
   [Known limitations](#known-limitations-and-next-steps)). Earlier
   versions were run three times on the live NAND of the tested S9i, and
   the unit then booted and mined from NAND for 57 minutes
@@ -356,20 +356,21 @@ method.
   temperatures may differ.
 - **NAND install tested on one unit.** On 2026-12-22 the installer was
   run three times on the live NAND of the tested S9i (Micron on-die-ECC
-  NAND), each time with a separately taken backup and `--skip-backup`.
-  The first run, with an earlier version of the installer, hit an erase
-  I/O error on one partition and reported large ECC-failed counts, yet
-  still reported OK. The third run was clean. All three runs used
-  versions of the installer older than the one in this repository. The
-  current version adds stricter erase and ECC checks, a full backup and
-  a second confirmation, and has been tested with mocks only, not on a
-  miner. The miner then booted and mined from NAND for 57 minutes (725
-  shares, 0 hardware errors, while autotuning). A cold power-cycle boot
-  from NAND is unproven. The installer's own backup, rollback and
-  restore have only been tested with mock tools. The backup of the
-  original Braiins flash has uncorrectable ECC errors, so it may not
-  restore exactly. Other NAND chips are untested, and there is no long
-  soak from NAND. Next: run one full backup, install and restore on
+  NAND), each time with `--skip-backup`, relying on one backup of the
+  original Braiins flash taken beforehand. The first run, with an
+  earlier version of the installer, hit an erase I/O error on one
+  partition and reported large ECC-failed counts, yet still reported OK.
+  The third run was clean. All three runs used versions of the installer
+  older than the one in this repository. The current version adds
+  stricter erase and ECC checks, a full backup and a second
+  confirmation, and has been tested with mocks only, not on a miner. The
+  miner then booted and mined from NAND for 57 minutes (725 shares, 0
+  hardware errors, while autotuning). A cold power-cycle boot from NAND
+  is unproven. The installer's own backup and restore have only been
+  tested with mock tools, and it has no automatic rollback. The backup
+  of the original Braiins flash has uncorrectable ECC errors, so it may
+  not restore exactly. Other NAND chips are untested, and there is no
+  long soak from NAND. Next: run one full backup, install and restore on
   hardware.
 - **Bring-up watches the fans only at the start.** Chains start one at
   a time, and fan speed is not checked again until all chains are up.
