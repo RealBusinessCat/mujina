@@ -3,6 +3,11 @@
 //   bosminer-am1-s9 and the zynq-io-am1-s9 s9io documentation)
 // Copyright (C) 2026 RealBusinessCat and Mujina contributors
 
+// Numbers 6:24-26 (KJV)
+// The LORD bless thee, and keep thee:
+// The LORD make his face shine upon thee, and be gracious unto thee:
+// The LORD lift up his countenance upon thee, and give thee peace.
+
 //! Antminer S9 support (experimental).
 //!
 //! Runs on the S9 control board (Zynq-7010) under a Linux image that loads
