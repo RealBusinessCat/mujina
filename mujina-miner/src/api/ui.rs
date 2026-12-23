@@ -13,6 +13,7 @@ const STYLE_CSS: &str = include_str!("ui/style.css");
 const APP_JS: &str = include_str!("ui/app.js");
 const FAVICON_PNG: &[u8] = include_bytes!("ui/favicon.png");
 const FAVICON_ICO: &[u8] = include_bytes!("ui/favicon.ico");
+const LOGO_SVG: &str = include_str!("ui/mujina-logo.svg");
 
 /// `GET /` — main status dashboard HTML.
 pub async fn get_index() -> Response {
@@ -43,6 +44,19 @@ pub async fn get_script() -> Response {
             "application/javascript; charset=utf-8",
         )],
         APP_JS,
+    )
+        .into_response()
+}
+
+/// GET /ui/mujina-logo.svg: official Mujina wordmark shown in the header.
+pub async fn get_logo() -> Response {
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CACHE_CONTROL, "public, max-age=86400"),
+        ],
+        LOGO_SVG,
     )
         .into_response()
 }
@@ -118,5 +132,42 @@ mod tests {
     fn stale_feed_responses_are_ignored() {
         assert!(APP_JS.contains("const seq = ++feedRequests;"));
         assert!(APP_JS.contains("if (seq < feedRendered) return;"));
+    }
+
+    /// The header has three zones in order: the Mujina logo link (top left,
+    /// opening mujina.org in a new tab), the live Current State (top center),
+    /// and the updated clock plus Reboot button (top right).
+    #[test]
+    fn header_has_logo_centered_state_and_controls() {
+        let header = INDEX_HTML
+            .split("<header class=\"topbar\">")
+            .nth(1)
+            .and_then(|rest| rest.split("</header>").next())
+            .expect("topbar header");
+        let logo = header.find("class=\"brand-logo\"").expect("logo link");
+        let state = header.find("class=\"brand current-state\"").expect("state");
+        let controls = header.find("class=\"refresh-controls\"").expect("controls");
+        assert!(logo < state && state < controls);
+        assert!(header.contains(
+            "href=\"https://mujina.org/\" target=\"_blank\" rel=\"noopener noreferrer\""
+        ));
+        assert!(header.contains("<img src=\"/ui/mujina-logo.svg\" alt=\"Mujina\""));
+        assert!(header.contains("id=\"last-updated\""));
+        assert!(header.contains("id=\"reboot-btn\""));
+        // Embedded, self-contained wordmark: vector paths, no external references.
+        assert!(LOGO_SVG.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+        assert!(!LOGO_SVG.contains("href"));
+        assert!(!LOGO_SVG.contains("<script"));
+        // Three-column grid keeps the state in the center zone.
+        assert!(STYLE_CSS.contains("grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);"));
+    }
+
+    /// The page points at the official Mujina favicon with cache-buster v=4.
+    #[test]
+    fn favicon_links_use_cache_buster_v4() {
+        assert!(INDEX_HTML.contains("href=\"/favicon.png?v=4\""));
+        assert!(INDEX_HTML.contains("href=\"/favicon.ico?v=4\""));
+        assert!(!INDEX_HTML.contains("?v=3"));
+        assert!(FAVICON_PNG.starts_with(b"\x89PNG"));
     }
 }

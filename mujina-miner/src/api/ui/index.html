@@ -4,14 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mujina S9 — Miner Status</title>
-  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=3">
-  <link rel="alternate icon" href="/favicon.ico?v=3">
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=4">
+  <link rel="alternate icon" href="/favicon.ico?v=4">
   <link rel="stylesheet" href="/ui/style.css">
 </head>
 <body>
   <div class="container">
     <header class="topbar">
-      <!-- Live Current State replaces the static title in the top-left. -->
+      <!-- Top left: official Mujina wordmark, opens mujina.org in a new tab. -->
+      <a class="brand-logo" href="https://mujina.org/" target="_blank" rel="noopener noreferrer" aria-label="Mujina website (opens in a new tab)">
+        <img src="/ui/mujina-logo.svg" alt="Mujina" width="165" height="32">
+      </a>
+      <!-- Top center: live Current State. -->
       <div class="brand current-state" aria-live="polite">
         <span id="state-dot" class="state-dot dot-booting" aria-hidden="true"></span>
         <div class="current-state-text">

@@ -55,16 +55,38 @@ body {
   text-align: center;
 }
 
+/* Three-zone header: logo left, Current State centered, clock + Reboot right.
+   Equal side columns keep the center zone on the true middle of the bar. */
 .topbar {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  justify-content: space-between;
   gap: 12px;
   padding: 12px 16px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 6px;
+}
+
+/* Mujina wordmark link (top left). */
+.brand-logo {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  border-radius: 4px;
+}
+
+.brand-logo img {
+  display: block;
+  width: auto;
+  height: 32px;
+  max-width: 100%;
+}
+
+.brand-logo:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 4px;
 }
 
 .brand {
@@ -868,4 +890,38 @@ tbody tr:last-child td {
 .btn-small {
   padding: 4px 10px;
   font-size: 12px;
+}
+
+/* Header zones: center the live state, push the clock and Reboot right. */
+.topbar .current-state {
+  justify-self: center;
+}
+
+.topbar .refresh-controls {
+  justify-self: end;
+  justify-content: flex-end;
+}
+
+/* Narrow screens: logo and controls share the first row, state below. */
+@media (max-width: 760px) {
+  .topbar {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .topbar .current-state {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: center;
+    max-width: 100%;
+  }
+
+  .brand-logo img {
+    height: 26px;
+  }
+}
+
+@media (max-width: 400px) {
+  .topbar .refresh-controls {
+    flex-wrap: wrap;
+  }
 }

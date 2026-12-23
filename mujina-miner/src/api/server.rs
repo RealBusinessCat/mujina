@@ -207,6 +207,7 @@ pub(crate) fn build_router_with_state(state: SharedState) -> Router {
         .route("/", routing::get(ui::get_index))
         .route("/ui/style.css", routing::get(ui::get_style))
         .route("/ui/app.js", routing::get(ui::get_script))
+        .route("/ui/mujina-logo.svg", routing::get(ui::get_logo))
         .route("/favicon.png", routing::get(ui::get_favicon_png))
         .route("/favicon.svg", routing::get(ui::get_favicon_ico))
         .route("/favicon.ico", routing::get(ui::get_favicon_ico))
@@ -1207,8 +1208,14 @@ mod tests {
         assert!(html.contains(
             r#"href="https://256foundation.org/" target="_blank" rel="noopener noreferrer""#
         ));
-        // Only the two footer links may be external URLs.
-        assert_eq!(html.matches("https://").count(), 2);
+        // The header logo links to the official Mujina site in a new tab.
+        assert!(
+            html.contains(
+                r#"href="https://mujina.org/" target="_blank" rel="noopener noreferrer""#
+            )
+        );
+        // Only the two footer links and the header logo link may be external URLs.
+        assert_eq!(html.matches("https://").count(), 3);
 
         let (js_status, js_body) = get(fixtures.router.clone(), "/ui/app.js").await;
         assert_eq!(js_status, StatusCode::OK);
@@ -1617,7 +1624,7 @@ mod tests {
         let (status, body) = get(fixtures.router.clone(), "/").await;
         assert_eq!(status, StatusCode::OK);
         assert!(body.contains(
-            r#"<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=3">"#
+            r#"<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=4">"#
         ));
     }
 
