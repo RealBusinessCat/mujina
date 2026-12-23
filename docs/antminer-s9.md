@@ -582,7 +582,9 @@ To start over, use **Force New Autotune** on the Autotuner card of the
 web UI (it asks "For real?" before it acts) or
 `POST /api/v1/autotune/reset`. Either one deletes the saved profile and
 restarts the tuner from Stage 1 without a reboot; it does nothing when
-`MUJINA_S9_AUTOTUNE=off`.
+`MUJINA_S9_AUTOTUNE=off`. The new tune starts from the configured
+voltage, frequency and per-chain settings, not from the deleted
+profile's winner.
 
 On load, the parser enforces a 16 KiB size cap, rejects control bytes
 and path traversal (`..`), and bounds-checks every chain index (1-8),

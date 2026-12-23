@@ -654,6 +654,18 @@ impl S9Config {
             .collect()
     }
 
+    /// Stage 1 starting points `(chain, chips, mV, MHz)` for `chains`
+    /// `(chain, chips)`, taken from this config's per-chain settings.
+    fn tune_starts(&self, chains: &[(u8, usize)]) -> Vec<(u8, usize, u32, u32)> {
+        chains
+            .iter()
+            .map(|&(c, n)| {
+                let mv = (self.voltage_for(c).volts() * 1000.0).round() as u32;
+                (c, n, mv, self.pll_hz_for(c) / 1_000_000)
+            })
+            .collect()
+    }
+
     /// Builds the autotuner configuration derived from this board config.
     pub fn autotuner_config(&self) -> AutotunerConfig {
         let target_c = match self.fan {
@@ -1549,7 +1561,9 @@ struct S9Board {
     active_fan_channels: [bool; fan::FAN_RPS_COUNT],
     /// Two-stage chain-then-chip autotuner state machine.
     autotuner: Autotuner,
-    /// Board configuration, kept for fresh autotune restarts.
+    /// Board configuration from the environment, before any saved profile
+    /// is applied, so a fresh autotune starts from the configured seeds
+    /// and not from the last winner.
     autotune_config: S9Config,
     /// Sequence number of the last fresh autotune request handled.
     autotune_reset_seq: u64,
@@ -1638,6 +1652,9 @@ impl S9Board {
             None
         };
 
+        // The chains come up at the saved profile's settings when there is
+        // one; a fresh tune always starts from the environment settings.
+        let env_config = config;
         let mut effective_config = config.clone();
         if let Some(ref profile) = loaded_profile {
             effective_config.apply_tune_profile(profile);
@@ -1666,7 +1683,7 @@ impl S9Board {
             low_fan_ticks: 0,
             active_fan_channels: initial_fan_rpm.map(|r| r > 0),
             autotuner: Autotuner::disabled(config.autotuner_config()),
-            autotune_config: config.clone(),
+            autotune_config: env_config.clone(),
             // Ignore reset requests made before this board came up.
             autotune_reset_seq: crate::api::autotune_reset::latest_seq(),
         };
@@ -1843,15 +1860,10 @@ impl S9Board {
             let active_chains: Vec<(u8, usize)> =
                 board.loops.iter().map(|l| (l.chain, l.chips)).collect();
             let active_ids: Vec<u8> = active_chains.iter().map(|&(c, _)| c).collect();
-            // Starting operating point per chain: measured first as the
-            // autotuner's baseline reference.
-            let tune_starts: Vec<(u8, usize, u32, u32)> = active_chains
-                .iter()
-                .map(|&(c, n)| {
-                    let mv = (config.voltage_for(c).volts() * 1000.0).round() as u32;
-                    (c, n, mv, config.pll_hz_for(c) / 1_000_000)
-                })
-                .collect();
+            // Starting operating point per chain, measured first as the
+            // autotuner's baseline reference. It comes from the environment
+            // settings, never from a saved profile, so a new tune is fresh.
+            let tune_starts = env_config.tune_starts(&active_chains);
             let at_cfg = config.autotuner_config();
             board.autotuner = match config.autotune_policy {
                 AutotunePolicy::Off => Autotuner::disabled(at_cfg),
@@ -1909,14 +1921,8 @@ impl S9Board {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => warn!(error = %e, "Could not delete saved autotune profile."),
         }
-        let starts: Vec<(u8, usize, u32, u32)> = self
-            .loops
-            .iter()
-            .map(|l| {
-                let mv = (config.voltage_for(l.chain).volts() * 1000.0).round() as u32;
-                (l.chain, l.chips, mv, config.pll_hz_for(l.chain) / 1_000_000)
-            })
-            .collect();
+        let chains: Vec<(u8, usize)> = self.loops.iter().map(|l| (l.chain, l.chips)).collect();
+        let starts = config.tune_starts(&chains);
         match Autotuner::start_tuning(config.autotuner_config(), &starts) {
             Ok(fresh) => {
                 self.autotuner = fresh;
@@ -2553,6 +2559,38 @@ mod tests {
         assert_eq!(c.pll_hz_for(6), 450_000_000);
         assert_eq!(c.pll_hz_for(7), 425_000_000);
         assert_eq!(c.pll_hz_for(8), 350_000_000);
+    }
+
+    #[test]
+    fn fresh_tune_starts_from_env_settings_not_the_saved_profile() {
+        let env_cfg = cfg(&[
+            (env::VOLTAGE, "8.30"),
+            (env::FREQ_MHZ, "350"),
+            (env::CHAIN_FREQS, "6:450"),
+        ])
+        .unwrap();
+        let profile = TuneProfile {
+            version: autotuner::PROFILE_VERSION,
+            mode: AutotuneMode::Efficiency,
+            chains: BTreeMap::from([(
+                6,
+                autotuner::ChainProfile {
+                    voltage_mv: 7950,
+                    base_freq_mhz: 375,
+                    chip_freqs: BTreeMap::new(),
+                },
+            )]),
+            created_unix: None,
+        };
+        // Bring-up runs at the saved winner...
+        let mut effective = env_cfg.clone();
+        effective.apply_tune_profile(&profile);
+        assert_eq!(effective.tune_starts(&[(6, 63)]), vec![(6, 63, 7950, 375)]);
+        // ...but a fresh tune seeds from the configured settings.
+        assert_eq!(
+            env_cfg.tune_starts(&[(6, 63), (7, 63)]),
+            vec![(6, 63, 8300, 450), (7, 63, 8300, 350)]
+        );
     }
 
     #[test]
