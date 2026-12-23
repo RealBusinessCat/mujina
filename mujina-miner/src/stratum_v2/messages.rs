@@ -19,7 +19,7 @@ pub enum PoolMessage<'a> {
     Other(&'static str),
 }
 
-/// Parse a decrypted frame into a typed message.
+/// Parses a decrypted frame into a typed message.
 pub fn parse_frame(frame: &mut Frame) -> Result<PoolMessage<'_>> {
     let header = frame.header();
     let payload = frame.payload();
@@ -35,14 +35,14 @@ pub fn parse_frame(frame: &mut Frame) -> Result<PoolMessage<'_>> {
     })
 }
 
-/// Read the next typed message. The returned message borrows `frame`, so
+/// Reads the next typed message. The returned message borrows `frame`, so
 /// the caller passes the frame storage in and gets the parsed view back.
 pub async fn read_message(reader: &mut Sv2Reader, frame: &mut Frame) -> Result<()> {
     *frame = reader.read_frame().await?;
     Ok(())
 }
 
-/// Encode and send a mining or common protocol message.
+/// Encodes and sends a mining or common protocol message.
 pub async fn send_message<'a>(writer: &mut Sv2Writer, msg: AnyMessage<'a>) -> Result<()> {
     let frame = MessageFrame::try_from(msg).map_err(|e| anyhow!("SV2 encode failed: {e:?}"))?;
     writer.write_frame(frame).await

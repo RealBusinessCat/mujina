@@ -62,7 +62,7 @@ pub fn is_sv2_url(url: &str) -> bool {
     SV2_SCHEMES.iter().any(|s| url.starts_with(s))
 }
 
-/// Decode a Base58Check authority public key: version `1` (little-endian
+/// Decodes a Base58Check authority public key: version `1` (little-endian
 /// u16), the 32-byte x-only key, and a 4-byte checksum.
 pub fn decode_authority_key(text: &str) -> Result<AuthorityKey, Sv2UrlError> {
     let text = text.trim();
@@ -84,7 +84,7 @@ pub fn decode_authority_key(text: &str) -> Result<AuthorityKey, Sv2UrlError> {
     Ok(AuthorityKey(key))
 }
 
-/// Encode an authority public key back to Base58Check (used by tests).
+/// Encodes an authority public key back to Base58Check (used by tests).
 #[cfg(test)]
 pub fn encode_authority_key(key: &XOnlyPublicKey) -> String {
     let mut bytes = [0u8; 34];

@@ -71,7 +71,7 @@ pub struct PicCalibration {
 }
 
 impl PicCalibration {
-    /// Parse raw PIC flash and temperature-offset bytes without panicking on
+    /// Parses raw PIC flash and temperature-offset bytes without panicking on
     /// blank (`0xff`), zeroed, or malformed flash contents.
     pub fn parse(
         freq_raw: &[u8; FREQ_SECTION_LEN],
@@ -105,7 +105,7 @@ impl PicCalibration {
         }
     }
 
-    /// Format a compact summary of non-zero bad-core entries for logging.
+    /// Formats a compact summary of non-zero bad-core entries for logging.
     pub fn bad_core_summary(&self) -> String {
         match &self.bad_cores {
             None => "absent".to_string(),
@@ -149,7 +149,7 @@ pub fn i2c_address(chain: u8) -> Result<u8> {
     Ok(PIC_BASE_ADDRESS + chain - 1)
 }
 
-/// Build a command frame.
+/// Builds a command frame.
 pub fn frame(command: u8, data: &[u8]) -> Vec<u8> {
     let mut v = Vec::with_capacity(3 + data.len());
     v.extend_from_slice(&PIC_MAGIC);
@@ -174,7 +174,7 @@ impl Voltage {
     const COEF_1: f64 = 1608.420446;
     const COEF_2: f64 = 170.423497;
 
-    /// Create a voltage inside [`Self::MIN`, `Self::MAX`].
+    /// Creates a voltage inside [`Self::MIN`, `Self::MAX`].
     pub fn new(volts: f32) -> Result<Self> {
         if !volts.is_finite() || !(Self::MIN.0..=Self::MAX.0).contains(&volts) {
             bail!(

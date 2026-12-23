@@ -35,7 +35,7 @@ static PENDING: Mutex<Pending> = Mutex::new(Pending {
     request: None,
 });
 
-/// Record a new fan mode request.
+/// Records a new fan mode request.
 pub fn request(mode: FanModeRequest) {
     let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
     p.seq = p.seq.wrapping_add(1);
@@ -47,7 +47,7 @@ pub fn latest_seq() -> u64 {
     PENDING.lock().unwrap_or_else(|e| e.into_inner()).seq
 }
 
-/// Return the latest request if it is newer than `seen_seq`, updating
+/// Returns the latest request if it is newer than `seen_seq`, updating
 /// `seen_seq`.
 pub fn take_new(seen_seq: &mut u64) -> Option<FanModeRequest> {
     let p = PENDING.lock().unwrap_or_else(|e| e.into_inner());
@@ -58,7 +58,7 @@ pub fn take_new(seen_seq: &mut u64) -> Option<FanModeRequest> {
     p.request
 }
 
-/// Clear any pending request (tests only).
+/// Clears any pending request (tests only).
 #[cfg(test)]
 pub fn reset_for_test() {
     let mut p = PENDING.lock().unwrap_or_else(|e| e.into_inner());

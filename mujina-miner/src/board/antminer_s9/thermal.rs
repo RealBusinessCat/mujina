@@ -84,7 +84,7 @@ pub enum ThermalVerdict {
     Ok,
     /// This read failed; `failures` in a row so far, still below the limit.
     ReadFailed { failures: u32 },
-    /// Stop the chain now.
+    /// Stops the chain now.
     Trip(TripReason),
 }
 
@@ -207,7 +207,7 @@ pub struct FanController {
 }
 
 impl FanController {
-    /// Start at `initial_pwm` (the bring-up duty) until readings arrive.
+    /// Starts at `initial_pwm` (the bring-up duty) until readings arrive.
     pub fn new(curve: FanCurve, initial_pwm: u8) -> Self {
         Self {
             curve,

@@ -1,4 +1,4 @@
-//! Embedded bare-bones Braiins-style dark web UI.
+//! Embedded web UI: the miner dashboard with dark and light themes.
 //!
 //! All HTML, CSS, and JavaScript assets are embedded at compile time with
 //! zero external CDNs, fonts, or scripts.

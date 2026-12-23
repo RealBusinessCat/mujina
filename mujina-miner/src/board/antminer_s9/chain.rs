@@ -22,10 +22,10 @@ use crate::asic::bm1387::{
 
 /// Command channel to a chain of chips.
 pub trait CommandLink {
-    /// Send a command; with `wait`, block until it has left the host.
+    /// Sends a command; with `wait`, block until it has left the host.
     fn send(&mut self, command: &Command, wait: bool) -> Result<()>;
 
-    /// Send a read command and collect replies until the line is quiet
+    /// Sends a read command and collect replies until the line is quiet
     /// for `timeout`.
     fn query(&mut self, command: &Command, timeout: Duration) -> Result<Vec<RegisterResponse>>;
 }
@@ -78,7 +78,7 @@ fn read_chip_addresses(
         .collect())
 }
 
-/// Count the chips on the chain and check that they are all BM1387s.
+/// Counts the chips on the chain and checks that they are all BM1387s.
 pub fn detect_chips(link: &mut impl CommandLink, timeout: Duration) -> Result<Vec<ChipAddressReg>> {
     let chips = read_chip_addresses(link, timeout)?;
     if chips.is_empty() {
@@ -97,7 +97,7 @@ pub fn detect_chips(link: &mut impl CommandLink, timeout: Duration) -> Result<Ve
     Ok(chips)
 }
 
-/// Reset every chip's address, then assign addresses 0, 4, 8, ...
+/// Resets every chip's address, then assign addresses 0, 4, 8, ...
 ///
 /// Every command waits until it has left the host, and
 /// `set_address_delay` is slept after each `SET_ADDRESS` so the chip can

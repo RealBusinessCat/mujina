@@ -101,11 +101,11 @@ pub trait ChainHardware: Send + 'static {
     fn pop_nonce(&mut self) -> Result<Option<(u32, u32)>>;
     /// Drop queued work and unread nonces.
     fn flush_work(&mut self);
-    /// Read the hashboard temperature sensor.
+    /// Reads the hashboard temperature sensor.
     fn read_temperature(&mut self) -> Result<Temperature>;
     /// Responses the FPGA dropped for bad CRC (since bring-up).
     fn crc_errors(&mut self) -> u32;
-    /// Update the chain's PIC DC-DC voltage while running.
+    /// Updates the chain's PIC DC-DC voltage while running.
     fn set_voltage(&mut self, voltage: Voltage) -> Result<()> {
         let _ = voltage;
         Ok(())
@@ -115,7 +115,7 @@ pub trait ChainHardware: Send + 'static {
     fn set_chain_freq(&mut self, pll_hz: u32) -> Result<u32> {
         Ok(pll_hz)
     }
-    /// Set a single chip's PLL frequency (Hz) via unicast write and update
+    /// Sets a single chip's PLL frequency (Hz) via unicast write and updates
     /// FPGA work pacing for `max_chain_pll_hz`. Returns actual chip Hz.
     fn set_chip_freq(&mut self, chip: u8, pll_hz: u32, max_chain_pll_hz: u32) -> Result<u32> {
         let _ = (chip, max_chain_pll_hz);
@@ -126,7 +126,7 @@ pub trait ChainHardware: Send + 'static {
         let _ = mask;
         Ok(())
     }
-    /// Stop work, turn the DC-DC converter off and hold the chips in
+    /// Stops work, turns the DC-DC converter off and holds the chips in
     /// reset. Must be idempotent.
     fn power_off(&mut self);
 }
@@ -231,7 +231,7 @@ pub struct ChainTuneHandle {
 }
 
 impl ChainTuneHandle {
-    /// Send a live tuning command to the chain's hash loop.
+    /// Sends a live tuning command to the chain's hash loop.
     pub fn send(&self, cmd: TuneCommand) -> Result<()> {
         self.commands
             .send(Command::Tune(cmd))
@@ -257,7 +257,7 @@ pub struct S9HashThread {
 }
 
 impl S9HashThread {
-    /// Start the hash loop for a brought-up chain. Returns the handle and
+    /// Starts the hash loop for a brought-up chain. Returns the handle and
     /// the loop's join handle (the board joins it on shutdown).
     pub fn spawn<H: ChainHardware>(
         params: ChainParams,
@@ -310,7 +310,7 @@ impl S9HashThread {
         ))
     }
 
-    /// Return a handle that can send live voltage/frequency updates to this chain.
+    /// Returns a handle that can send live voltage/frequency updates to this chain.
     pub fn tune_handle(&self) -> ChainTuneHandle {
         ChainTuneHandle {
             commands: self.commands.clone(),
@@ -614,7 +614,7 @@ impl<H: ChainHardware> HashLoop<H> {
         }
     }
 
-    /// Program a new chip ticket difficulty and verify nonces against it.
+    /// Programs a new chip ticket difficulty and verifies nonces against it.
     ///
     /// Nonces already in flight at the old difficulty may be counted once
     /// as below target after a raise; the hashrate stays exact because each
@@ -873,7 +873,7 @@ impl<H: ChainHardware> HashLoop<H> {
         }
     }
 
-    /// Read the sensor and apply the guard. Returns the trip reason.
+    /// Reads the sensor and applies the guard. Returns the trip reason.
     fn check_temperature(&mut self) -> Option<String> {
         let chain = self.params.chain;
         let reading = match self.hw.read_temperature() {

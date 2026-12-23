@@ -103,7 +103,7 @@ pub struct WorkGenerator {
 }
 
 impl WorkGenerator {
-    /// Prepare to hash `task` with `midstates` midstates per work.
+    /// Prepares to hash `task` with `midstates` midstates per work.
     ///
     /// Multi-midstate work needs distinct versions, so the job must allow
     /// rolling at least log2(midstates) version bits.
@@ -189,7 +189,7 @@ impl WorkGenerator {
         Ok(())
     }
 
-    /// Build the next work under `work_id`.
+    /// Builds the next work under `work_id`.
     pub fn next_work(&mut self, work_id: u32) -> Result<(WorkFrame, InFlight)> {
         if self.work_index >= self.works_per_root {
             self.advance_root()?;
@@ -426,7 +426,7 @@ pub fn check_nonce_with_lookup(
     (first, None)
 }
 
-/// Build the share for a verified `header`, if it meets the task target.
+/// Builds the share for a verified `header`, if it meets the task target.
 fn share_for(
     item: &InFlight,
     header: BlockHeader,

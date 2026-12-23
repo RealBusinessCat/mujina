@@ -100,12 +100,12 @@ impl HashrateHistory {
         (now.saturating_duration_since(start).as_secs()) / BUCKET.as_secs()
     }
 
-    /// Record a hashrate sample (H/s) taken at now.
+    /// Records a hashrate sample (H/s) taken at now.
     pub fn record(&mut self, now: Instant, hashrate_hs: f64) {
         self.record_with_power(now, hashrate_hs, None);
     }
 
-    /// Record a hashrate sample (H/s) with an optional wall-power reading (W).
+    /// Records a hashrate sample (H/s) with an optional wall-power reading (W).
     pub fn record_with_power(&mut self, now: Instant, hashrate_hs: f64, wall_watts: Option<f64>) {
         let minute = self.minute_of(now);
         let powered = wall_watts.filter(|w| {

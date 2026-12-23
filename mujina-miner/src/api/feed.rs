@@ -247,7 +247,7 @@ pub(crate) async fn get_metrics(State(state): State<SharedState>) -> Response {
         .into_response()
 }
 
-/// Build a complete [`LiveFeed`] from miner telemetry and config state.
+/// Builds a complete [`LiveFeed`] from miner telemetry and config state.
 pub fn build_live_feed(
     telemetry: &MinerTelemetry,
     rebooting: bool,
@@ -578,7 +578,7 @@ pub fn derive_miner_state(telemetry: &MinerTelemetry, rebooting: bool) -> (Miner
     (MinerState::Running, reason)
 }
 
-/// Estimate wall power draw (W) and efficiency (J/TH) from live telemetry.
+/// Estimates wall power draw (W) and efficiency (J/TH) from live telemetry.
 ///
 /// Uses measured `power_w` when hardware reports it; otherwise applies the
 /// calibrated S9 physics model from chain voltage, chip frequencies, and fan PWM.
@@ -663,7 +663,7 @@ pub fn estimate_power(telemetry: &MinerTelemetry, fans: &[Fan]) -> (PowerSummary
     )
 }
 
-/// Estimate DC power draw (W) of a single Antminer S9 hashboard chain.
+/// Estimates DC power draw (W) of a single Antminer S9 hashboard chain.
 pub fn estimate_chain_dc_watts(chain: &ChainChipsTelemetry) -> f64 {
     if !chain.running || chain.voltage_v <= 0.0 || !chain.voltage_v.is_finite() {
         return 0.0;
@@ -895,7 +895,7 @@ fn classify_chip_health(
     }
 }
 
-/// Render [`LiveFeed`] in standard Prometheus 0.0.4 text exposition format.
+/// Renders [`LiveFeed`] in standard Prometheus 0.0.4 text exposition format.
 pub fn render_prometheus(feed: &LiveFeed) -> String {
     let mut out = String::with_capacity(4096);
 
@@ -1257,7 +1257,7 @@ static ENERGY: std::sync::Mutex<EnergyMeter> = std::sync::Mutex::new(EnergyMeter
     last: None,
 });
 
-/// Record a power sample (W) for the energy-since-boot total.
+/// Records a power sample (W) for the energy-since-boot total.
 pub fn record_energy_sample(now: std::time::Instant, watts: Option<f64>) {
     ENERGY
         .lock()

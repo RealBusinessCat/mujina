@@ -97,8 +97,9 @@ const GROUPS: &[EnvGroup] = &[
             },
             EnvVar {
                 name: "MUJINA_POOL_USER",
-                summary: "Worker username sent to the pool.",
-                default: Some("mujina-testing"),
+                summary: "Worker username sent to the pool. Required: without it \
+                          the daemon waits for pool setup.",
+                default: None,
                 example: Some("myworker.1"),
             },
             EnvVar {
@@ -234,7 +235,7 @@ const GROUPS: &[EnvGroup] = &[
                 summary: "Closed-loop fan control target for the hottest chain \
                           temperature in °C (50-72). Fans never drop below 50% \
                           while boards are powered.",
-                default: Some("65"),
+                default: Some("70"),
                 example: None,
             },
             EnvVar {

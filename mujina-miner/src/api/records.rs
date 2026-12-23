@@ -114,7 +114,7 @@ impl Records {
         true
     }
 
-    /// Record a submitted share's difficulty and whether it met the network
+    /// Records a submitted share's difficulty and whether it met the network
     /// target (a valid block).
     pub fn record_share(&mut self, difficulty: f64, is_block: bool) {
         let mut changed = false;
@@ -208,7 +208,7 @@ fn load(path: &Path) -> Option<PersistedRecords> {
     serde_json::from_str(&text).ok()
 }
 
-/// Write the records through a fresh temporary file in the same directory,
+/// Writes the records through a fresh temporary file in the same directory,
 /// fsync it, then rename it over the old file, so a crash never leaves a
 /// half-written records file. The temporary file is removed on any failure.
 fn save_atomic(path: &Path, records: &PersistedRecords) -> std::io::Result<()> {
@@ -308,7 +308,7 @@ pub fn autotuner_stages(
         .map(|a| a.stage.as_str())
 }
 
-/// Read the process-wide records.
+/// Reads the process-wide records.
 pub fn global_snapshot() -> RecordsSnapshot {
     with_records(|r| r.snapshot())
 }

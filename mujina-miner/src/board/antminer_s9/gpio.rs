@@ -63,14 +63,14 @@ impl Gpio {
         Ok(Self { number, dir })
     }
 
-    /// Open a line as an input.
+    /// Opens a line as an input.
     pub fn input(number: u32) -> Result<Self> {
         let gpio = Self::export(number)?;
         gpio.write_attr("direction", "in")?;
         Ok(gpio)
     }
 
-    /// Open a line as an output, driving `high` immediately (glitch-free).
+    /// Opens a line as an output, driving `high` immediately (glitch-free).
     pub fn output(number: u32, high: bool) -> Result<Self> {
         let gpio = Self::export(number)?;
         gpio.write_attr("direction", if high { "high" } else { "low" })?;

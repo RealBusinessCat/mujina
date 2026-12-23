@@ -23,7 +23,7 @@ pub const FAN_PWM: usize = 0x10;
 /// keep airflow whatever happens next.
 pub const FAIL_SAFE_PWM: u8 = 100;
 
-/// Validate a duty cycle (0-100 %).
+/// Validates a duty cycle (0-100 %).
 pub fn pwm_register_value(percent: u8) -> Result<u32> {
     if percent > 100 {
         bail!("fan duty cycle {percent}% is above 100%");
@@ -31,7 +31,7 @@ pub fn pwm_register_value(percent: u8) -> Result<u32> {
     Ok(u32::from(percent))
 }
 
-/// Convert a tachometer register (revolutions per second) to RPM.
+/// Converts a tachometer register (revolutions per second) to RPM.
 pub fn rps_to_rpm(rps: u32) -> u32 {
     rps.saturating_mul(60)
 }
@@ -43,7 +43,7 @@ pub struct FanControl {
 }
 
 impl FanControl {
-    /// Map the controller.
+    /// Maps the controller.
     pub fn open(devices: &[UioDeviceInfo]) -> Result<Self> {
         let info = uio::find(devices, FAN_CONTROL_UIO_NAME)
             .with_context(|| format!("UIO device {FAN_CONTROL_UIO_NAME} not found"))?;
@@ -52,7 +52,7 @@ impl FanControl {
         Ok(Self { regs, current_pwm })
     }
 
-    /// Set the duty cycle in percent.
+    /// Sets the duty cycle in percent.
     pub fn set_pwm(&mut self, percent: u8) -> Result<()> {
         self.regs.write(FAN_PWM, pwm_register_value(percent)?);
         self.current_pwm = percent;
@@ -64,7 +64,7 @@ impl FanControl {
         self.current_pwm
     }
 
-    /// Read all tachometers in RPM.
+    /// Reads all tachometers in RPM.
     pub fn rpm(&self) -> [u32; FAN_RPS_COUNT] {
         std::array::from_fn(|i| rps_to_rpm(self.regs.read(FAN_RPS_BASE + 4 * i)))
     }

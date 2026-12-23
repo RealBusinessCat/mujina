@@ -47,13 +47,13 @@ impl I2cBus {
         Ok(())
     }
 
-    /// Write one byte in its own transaction.
+    /// Writes one byte in its own transaction.
     pub fn write_byte(&mut self, address: u8, byte: u8) -> std::io::Result<()> {
         self.select(address)?;
         self.file.write_all(&[byte])
     }
 
-    /// Read one byte in its own transaction.
+    /// Reads one byte in its own transaction.
     pub fn read_byte(&mut self, address: u8) -> std::io::Result<u8> {
         self.select(address)?;
         let mut b = [0u8; 1];

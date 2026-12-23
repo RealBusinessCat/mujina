@@ -21,7 +21,7 @@
 //!
 //! 1. checks the s9io core, the PIC firmware and the fans,
 //! 2. powers the board at a conservative 8.60 V and enumerates and
-//!    addresses its 63 BM1387 chips (Week 2 probe),
+//!    addresses its 63 BM1387 chips,
 //! 3. sets the chip PLLs (250 MHz by default), switches the chips and the
 //!    FPGA from 115,740 to 1,562,500 baud and checks every chip still
 //!    answers,
@@ -30,8 +30,8 @@
 //! 5. finds the temperature sensor and refuses to hash without one,
 //!
 //! and then hands the chain to a [`thread::S9HashThread`], which the
-//! scheduler feeds with jobs (from a pool, or the dummy job source).
-//! Setting `MUJINA_S9_PROBE_ONLY=1` stops after step 2, as in Week 2.
+//! scheduler feeds with jobs from the configured pool.
+//! Setting `MUJINA_S9_PROBE_ONLY=1` stops after step 2 (probe mode).
 //!
 //! # Safety
 //!
@@ -130,7 +130,7 @@ pub mod env {
     pub const CHAINS: &str = "MUJINA_S9_CHAINS";
     /// Fixed fan duty in percent; disables closed-loop fan control.
     pub const FAN_SPEED: &str = "MUJINA_S9_FAN_SPEED";
-    /// Closed-loop fan target temperature in °C (default 65).
+    /// Closed-loop fan target temperature in °C (default 70).
     pub const TARGET_TEMP_C: &str = "MUJINA_S9_TARGET_TEMP_C";
     /// Hashboard voltage in volts (legacy spelling of [`VOLTAGE_MV`]).
     pub const VOLTAGE: &str = "MUJINA_S9_VOLTAGE";
@@ -145,10 +145,11 @@ pub mod env {
     /// Per-chip frequency overrides in MHz, e.g. `6:0=425,7:5-10=400`.
     pub const CHIP_FREQS: &str = "MUJINA_S9_CHIP_FREQS";
     /// Midstates per work frame: 1, 2 or 4 (AsicBoost; default 4).
+    /// AsicBoost midstates per work item: 1, 2 or 4.
     pub const MIDSTATES: &str = "MUJINA_S9_MIDSTATES";
     /// Chip ticket difficulty, a power of two (default 64).
     pub const CHIP_DIFFICULTY: &str = "MUJINA_S9_CHIP_DIFFICULTY";
-    /// Enumerate and hold only, without hashing (Week 2 behavior).
+    /// Enumerates and holds the chains without hashing (probe mode).
     pub const PROBE_ONLY: &str = "MUJINA_S9_PROBE_ONLY";
     /// How long probe mode keeps the chains powered.
     pub const PROBE_HOLD_SECS: &str = "MUJINA_S9_PROBE_HOLD_SECS";
@@ -160,7 +161,7 @@ pub mod env {
     pub const I2C_BUS: &str = "MUJINA_S9_I2C_BUS";
     /// Allow hashing chains with fewer than 63 BM1387 chips (repair boards).
     pub const ALLOW_PARTIAL_CHAIN: &str = "MUJINA_S9_ALLOW_PARTIAL_CHAIN";
-    /// Read and log factory calibration from PIC flash at startup (read-only).
+    /// Reads and logs factory calibration from PIC flash at startup (read-only).
     pub const DUMP_PIC_CAL: &str = "MUJINA_S9_DUMP_PIC_CAL";
     /// Two-stage autotuner policy: `off` (default), `auto`, or `force`.
     pub const AUTOTUNE: &str = "MUJINA_S9_AUTOTUNE";
@@ -229,7 +230,7 @@ pub struct S9Config {
     pub i2c_bus: PathBuf,
     /// Allow hashing chains with fewer than 63 chips (repair boards).
     pub allow_partial_chain: bool,
-    /// Read and log factory calibration from PIC flash at startup (read-only).
+    /// Reads and logs factory calibration from PIC flash at startup (read-only).
     pub dump_pic_cal: bool,
     /// Two-stage autotuner policy (`off`, `auto`, or `force`).
     pub autotune_policy: AutotunePolicy,
@@ -251,7 +252,7 @@ fn truthy(value: &str) -> bool {
     )
 }
 
-/// Parse a strict boolean env var (`0`/`1`/`true`/`false`/`yes`/`no`/`on`/`off`).
+/// Parses a strict boolean env var (`0`/`1`/`true`/`false`/`yes`/`no`/`on`/`off`).
 fn parse_bool(name: &str, value: &str) -> Result<bool> {
     match value.trim().to_ascii_lowercase().as_str() {
         "1" | "true" | "yes" | "on" => Ok(true),
@@ -260,7 +261,7 @@ fn parse_bool(name: &str, value: &str) -> Result<bool> {
     }
 }
 
-/// Parse `MemTotal:` in MiB from `/proc/meminfo` text.
+/// Parses `MemTotal:` in MiB from `/proc/meminfo` text.
 fn parse_meminfo_mib(contents: &str) -> Option<u64> {
     for line in contents.lines().take(32) {
         if let Some(rest) = line.strip_prefix("MemTotal:") {
@@ -284,7 +285,7 @@ fn parse_num<T: std::str::FromStr>(name: &str, value: &str) -> Result<T> {
         .map_err(|_| anyhow!("{name}: cannot parse {value:?}"))
 }
 
-/// Parse a comma-separated list of `chain:value` pairs (connector 1-8).
+/// Parses a comma-separated list of `chain:value` pairs (connector 1-8).
 fn parse_chain_map<T>(
     name: &str,
     raw: &str,
@@ -321,7 +322,7 @@ const MAX_CHIP_FREQS_LEN: usize = 4096;
 /// Maximum total chip overrides accepted (3 S9 chains x 63 chips).
 const MAX_CHIP_FREQ_ENTRIES: usize = S9_CONNECTORS.len() * EXPECTED_CHIPS_ON_CHAIN;
 
-/// Parse a comma-separated list of `<chain>:<chip-or-range>=<mhz>` overrides.
+/// Parses a comma-separated list of `<chain>:<chip-or-range>=<mhz>` overrides.
 ///
 /// Accepts connector numbers `6`, `7`, or `8`, linear chip indices `0..=62`
 /// (or inclusive ranges `start-end`), and frequencies in [`FREQ_RANGE_MHZ`].
@@ -409,7 +410,7 @@ impl S9Config {
         Self::from_lookup(|k| std::env::var(k).ok())
     }
 
-    /// Parse settings from `get`. Unsafe or malformed values are errors
+    /// Parses settings from `get`. Unsafe or malformed values are errors
     /// rather than being silently clamped, so a typo never runs hotter
     /// than intended.
     fn from_lookup(get: impl Fn(&str) -> Option<String>) -> Result<Self> {
@@ -650,7 +651,7 @@ impl S9Config {
             .collect()
     }
 
-    /// Build the autotuner configuration derived from this board config.
+    /// Builds the autotuner configuration derived from this board config.
     pub fn autotuner_config(&self) -> AutotunerConfig {
         let target_c = match self.fan {
             FanMode::Auto { target_c } => target_c,
@@ -770,7 +771,7 @@ struct ChainState {
 }
 
 impl ChainState {
-    /// Hold the chips in reset, power-cycle them, and release reset.
+    /// Holds the chips in reset, power-cycles them, and releases reset.
     fn reset_and_power_cycle(&mut self, abort: &AtomicBool) -> Result<()> {
         info!(chain = self.chain, "Resetting hashboard.");
         self.io.disable();
@@ -812,7 +813,7 @@ fn is_work_tx_drain_error(err: &anyhow::Error) -> bool {
         .any(|cause| cause.to_string().contains(WORK_TX_OPEN_CORES_DRAIN_ERR))
 }
 
-/// Run a chain bring-up closure, retrying at most once if the s9io work-tx
+/// Runs a chain bring-up closure, retrying at most once if the s9io work-tx
 /// FIFO fails to drain after opening cores (seen occasionally on rapid
 /// restarts). The failed attempt drops its `ChainState` first, power-cycling
 /// the board before the retry.
@@ -1104,7 +1105,7 @@ fn hashboard_present(chain: u8) -> Result<bool> {
     plug.get()
 }
 
-/// Take an enumerated chain from 115,740 baud idle to ready-to-hash.
+/// Takes an enumerated chain from 115,740 baud idle to ready-to-hash.
 ///
 /// Follows the order of Braiins' `bosminer-am1-s9` init: PLL, UART speed,
 /// ticket mask, FPGA work timer and midstate mode, "open core" work, and
@@ -1884,7 +1885,7 @@ impl S9Board {
         Ok((board, threads))
     }
 
-    /// Handle a fresh autotune request from the web UI: delete the saved
+    /// Handles a fresh autotune request from the web UI: delete the saved
     /// profile and restart the autotuner from Stage 1. Does nothing when
     /// autotuning is off or no chains are hashing.
     fn handle_autotune_reset(&mut self) {
@@ -2255,7 +2256,7 @@ impl Drop for S9Board {
     }
 }
 
-/// Set `abort` when SIGINT or SIGTERM arrives.
+/// Sets `abort` when SIGINT or SIGTERM arrives.
 fn spawn_abort_on_signal(abort: Arc<AtomicBool>) -> Result<tokio::task::JoinHandle<()>> {
     use tokio::signal::unix::{SignalKind, signal};
     let mut sigint = signal(SignalKind::interrupt())?;
@@ -2354,7 +2355,7 @@ async fn create_board() -> Result<BackplaneConnector> {
     })
 }
 
-/// Run the fan loop and fan check, publish telemetry, and end the probe
+/// Runs the fan loop and fan check, publish telemetry, and end the probe
 /// hold (probe mode only).
 async fn monitor(
     board: Arc<Mutex<Option<S9Board>>>,

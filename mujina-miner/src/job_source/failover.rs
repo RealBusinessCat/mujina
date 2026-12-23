@@ -1,6 +1,6 @@
 //! Primary/fallback pool failover.
 //!
-//! [`FailoverSource`] sits between two job sources (normally two Stratum v1
+//! [`FailoverSource`] sits between two job sources (Stratum V1 or V2
 //! sources) and the scheduler. Both pools stay connected so the standby
 //! pool always has fresh work, but only the *active* pool's jobs reach the
 //! scheduler:
@@ -87,7 +87,7 @@ pub struct FailoverState {
 }
 
 impl FailoverState {
-    /// Start on the primary, which has no work yet.
+    /// Starts on the primary, which has no work yet.
     pub fn new(policy: FailoverPolicy, now: Instant) -> Self {
         Self {
             policy,

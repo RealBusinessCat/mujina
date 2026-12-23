@@ -91,7 +91,7 @@ pub fn scan(root: &Path) -> Result<Vec<UioDeviceInfo>> {
     Ok(devices)
 }
 
-/// Find a device by its device tree name.
+/// Finds a device by its device tree name.
 pub fn find<'a>(devices: &'a [UioDeviceInfo], name: &str) -> Option<&'a UioDeviceInfo> {
     devices.iter().find(|d| d.name == name)
 }
@@ -184,14 +184,14 @@ impl Mmio {
         );
     }
 
-    /// Read a 32-bit register.
+    /// Reads a 32-bit register.
     pub fn read(&self, offset: usize) -> u32 {
         self.check(offset);
         // SAFETY: offset is aligned and inside the mapping (checked above).
         unsafe { self.ptr.as_ptr().add(offset / 4).read_volatile() }
     }
 
-    /// Write a 32-bit register.
+    /// Writes a 32-bit register.
     pub fn write(&self, offset: usize, value: u32) {
         self.check(offset);
         // SAFETY: offset is aligned and inside the mapping (checked above).

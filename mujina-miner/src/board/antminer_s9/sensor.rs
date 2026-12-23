@@ -179,7 +179,7 @@ impl ChipI2c {
         bail!("chip {}: I2C controller stayed busy", self.chip())
     }
 
-    /// Read one byte from register `register` of device `addr`.
+    /// Reads one byte from register `register` of device `addr`.
     pub fn read(&self, regs: &mut impl ChipRegisters, addr: u8, register: u8) -> Result<u8> {
         let request = I2cControl::read_request(addr, register);
         for _ in 0..MISMATCH_TRIES {
@@ -197,7 +197,7 @@ impl ChipI2c {
         )
     }
 
-    /// Write one byte to register `register` of device `addr`.
+    /// Writes one byte to register `register` of device `addr`.
     pub fn write(
         &self,
         regs: &mut impl ChipRegisters,
@@ -281,7 +281,7 @@ impl Temperature {
     }
 }
 
-/// Convert an extended-range register pair to Celsius.
+/// Converts an extended-range register pair to Celsius.
 fn extended_c(whole: u8, fraction: f32) -> f32 {
     f32::from(whole) - 64.0 + fraction
 }
@@ -297,7 +297,7 @@ pub enum SensorModel {
 }
 
 impl SensorModel {
-    /// Pick the driver from the SMBus IDs, like Braiins' `probe_i2c_device`.
+    /// Picks the driver from the SMBus IDs, like Braiins' `probe_i2c_device`.
     pub fn identify(manufacturer: u8, device: u8) -> Option<Self> {
         match (manufacturer, device) {
             (0x55, 0x21..=0x23) => Some(Self::Tmp42x),
@@ -334,7 +334,7 @@ pub struct TempSensor {
 }
 
 impl TempSensor {
-    /// Find the sensor: try each candidate chip that exists on the chain
+    /// Finds the sensor: try each candidate chip that exists on the chain
     /// and each known I2C address. Returns `None` if nothing answered.
     pub fn probe(regs: &mut impl ChipRegisters, chips_on_chain: usize) -> Result<Option<Self>> {
         for &chip in SENSOR_CHIPS
@@ -435,7 +435,7 @@ impl TempSensor {
         Ok(())
     }
 
-    /// Read both channels.
+    /// Reads both channels.
     pub fn read(&mut self, regs: &mut impl ChipRegisters) -> Result<Temperature> {
         let (i2c, addr) = (&self.i2c, self.addr);
         match self.model {
@@ -493,7 +493,7 @@ impl TempSensor {
     }
 }
 
-/// Decode an LM90-family (TMP451/ADT7461) reading in extended range.
+/// Decodes an LM90-family (TMP451/ADT7461) reading in extended range.
 fn decode_lm90(status: u8, local: u8, local_frac: u8, remote: u8, remote_frac: u8) -> Temperature {
     let remote = if status & lm90::STATUS_OPEN != 0 {
         Measurement::OpenCircuit
@@ -509,7 +509,7 @@ fn decode_lm90(status: u8, local: u8, local_frac: u8, remote: u8, remote_frac: u
     }
 }
 
-/// Decode one TMP42x channel in extended range.
+/// Decodes one TMP42x channel in extended range.
 fn decode_tmp42x(high: u8, low: u8) -> Measurement {
     if low & tmp42x::LOW_INVALID != 0 {
         Measurement::Invalid
@@ -557,7 +557,7 @@ pub struct TempPoller {
 }
 
 impl TempPoller {
-    /// Start polling `sensor` over `regs` every `interval`, seeded with the
+    /// Starts polling `sensor` over `regs` every `interval`, seeded with the
     /// already-verified `initial` reading from bring-up.
     pub fn spawn<R>(
         chain: u8,
@@ -646,7 +646,7 @@ impl TempPoller {
         self.i2c_address
     }
 
-    /// Return the most recent temperature reading without blocking on I2C.
+    /// Returns the most recent temperature reading without blocking on I2C.
     pub fn latest(&self) -> Result<Temperature> {
         let guard = self.latest.lock();
         let age = guard.at.elapsed();
@@ -659,7 +659,7 @@ impl TempPoller {
         guard.result.clone().map_err(|msg| anyhow!("{msg}"))
     }
 
-    /// Write a BM1387 register serialized with temperature polling.
+    /// Writes a BM1387 register serialized with temperature polling.
     pub fn write_register(&self, address: ChipAddress, register: u8, value: u32) -> Result<()> {
         let (tx, rx) = mpsc::sync_channel(1);
         self.reg_writes
@@ -675,7 +675,7 @@ impl TempPoller {
             .map_err(|msg| anyhow!("{msg}"))
     }
 
-    /// Stop and join the background thread before disabling the chain or core.
+    /// Stops and joins the background thread before disabling the chain or core.
     pub fn stop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(join) = self.join.take() {

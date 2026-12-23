@@ -23,7 +23,7 @@ use crate::tracing::prelude::*;
 /// Maximum length accepted for single-resource path identifiers.
 const MAX_RESOURCE_NAME_LEN: usize = 128;
 
-/// Reject malformed or traversal-like path identifiers before lookup.
+/// Rejects malformed or traversal-like path identifiers before lookup.
 fn validate_resource_name(name: &str) -> Result<(), StatusCode> {
     if name.is_empty() || name.len() > MAX_RESOURCE_NAME_LEN {
         return Err(StatusCode::BAD_REQUEST);
@@ -178,7 +178,7 @@ async fn get_board(
         .ok_or(StatusCode::NOT_FOUND)
 }
 
-/// Return per-chip telemetry for a board, or 404 if not found.
+/// Returns per-chip telemetry for a board, or 404 if not found.
 #[utoipa::path(
     get,
     path = "/boards/{name}/chips",

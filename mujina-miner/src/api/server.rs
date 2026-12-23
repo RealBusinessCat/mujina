@@ -185,7 +185,7 @@ pub async fn serve(
     Ok(())
 }
 
-/// Build the application router with default control state (used by tests).
+/// Builds the application router with default control state (used by tests).
 #[cfg(test)]
 pub(crate) fn build_router(
     miner_telemetry_rx: watch::Receiver<MinerTelemetry>,

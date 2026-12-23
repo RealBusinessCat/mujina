@@ -158,11 +158,11 @@ impl ChipAddress {
 pub enum Command {
     /// Give the first not-yet-addressed chip on the chain this address.
     SetAddress { chip: ChipAddress },
-    /// Read a register from one chip or from all chips.
+    /// Reads a register from one chip or from all chips.
     GetStatus { address: ChipAddress, register: u8 },
-    /// Mark every chip as unaddressed so addresses can be reassigned.
+    /// Marks every chip as unaddressed so addresses can be reassigned.
     ChainInactive,
-    /// Write a register on one chip or on all chips.
+    /// Writes a register on one chip or on all chips.
     SetConfig {
         address: ChipAddress,
         register: u8,
@@ -182,7 +182,7 @@ impl Command {
         [CMD_TYPE_CONTROL | broadcast | code, len, address.hw_addr()]
     }
 
-    /// Encode the command without CRC, as written to the s9io command FIFO.
+    /// Encodes the command without CRC, as written to the s9io command FIFO.
     ///
     /// The result is always a multiple of four bytes long, which the IP
     /// core requires.
@@ -221,14 +221,14 @@ impl Command {
         Ok(bytes)
     }
 
-    /// Encode the command as it appears on the wire: body plus CRC5.
+    /// Encodes the command as it appears on the wire: body plus CRC5.
     pub fn encode_with_crc(&self) -> Result<Vec<u8>, ProtocolError> {
         let mut bytes = self.encode()?;
         bytes.push(crc5(&bytes));
         Ok(bytes)
     }
 
-    /// Encode the command as 32-bit words for the s9io command TX FIFO.
+    /// Encodes the command as 32-bit words for the s9io command TX FIFO.
     ///
     /// The IP core transmits the least significant byte of each word first.
     pub fn to_fifo_words(&self) -> Result<Vec<u32>, ProtocolError> {
@@ -254,7 +254,7 @@ pub struct RegisterResponse {
 }
 
 impl RegisterResponse {
-    /// Parse the two words the s9io core pushes into the command RX FIFO.
+    /// Parses the two words the s9io core pushes into the command RX FIFO.
     ///
     /// The first word holds received bytes 3..0 (first byte in the least
     /// significant position); the second holds `[crc, 0x00, byte5, byte4]`
@@ -269,7 +269,7 @@ impl RegisterResponse {
         }
     }
 
-    /// Parse a seven byte response as received on the wire.
+    /// Parses a seven byte response as received on the wire.
     pub fn from_wire(bytes: &[u8; RESPONSE_LEN]) -> Self {
         Self {
             value: u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
@@ -291,7 +291,7 @@ pub struct ChipAddressReg {
 }
 
 impl ChipAddressReg {
-    /// Decode the register from its 32-bit value.
+    /// Decodes the register from its 32-bit value.
     pub fn from_value(value: u32) -> Self {
         let b = value.to_be_bytes();
         Self {
@@ -375,7 +375,7 @@ impl MiscControl {
         }
     }
 
-    /// Encode as a register value.
+    /// Encodes as a register value.
     pub fn to_value(&self) -> Result<u32, ProtocolError> {
         if u32::from(self.baud_div) > MAX_CHIP_BAUD_DIV {
             return Err(ProtocolError::ChipBaudDivisor(self.baud_div.into()));
@@ -396,7 +396,7 @@ impl MiscControl {
             | i2c_bits)
     }
 
-    /// Decode a register value read back from a chip.
+    /// Decodes a register value read back from a chip.
     pub fn from_value(value: u32) -> Self {
         let tfs = (value >> MISC_TFS_SHIFT) & 0b11;
         let i2c = if tfs == MISC_TFS_SCL && value & MISC_RFS_SDA != 0 {
@@ -575,7 +575,7 @@ impl PllConfig {
             && (readback & !Self::LOCKED_BIT) == (expected & !Self::LOCKED_BIT)
     }
 
-    /// Encode as a register value.
+    /// Encodes as a register value.
     pub fn to_value(&self) -> u32 {
         (u32::from(self.fbdiv) << 16)
             | (u32::from(self.refdiv & 0xf) << 8)
@@ -604,7 +604,7 @@ impl CoreAddress {
     }
 }
 
-/// Encode a ticket mask register value for a power-of-two difficulty.
+/// Encodes a ticket mask register value for a power-of-two difficulty.
 pub fn ticket_mask(difficulty: u32) -> Result<u32, ProtocolError> {
     if difficulty == 0 || !difficulty.is_power_of_two() {
         return Err(ProtocolError::Difficulty(difficulty));
@@ -612,7 +612,7 @@ pub fn ticket_mask(difficulty: u32) -> Result<u32, ProtocolError> {
     Ok((difficulty - 1).reverse_bits().swap_bytes())
 }
 
-/// Compute a UART divisor so that `base_hz / (base_div * (divisor + 1))`
+/// Computes a UART divisor so that `base_hz / (base_div * (divisor + 1))`
 /// is as close as possible to `baud`.
 ///
 /// Returns the divisor and the resulting baud rate, or an error if the
@@ -635,7 +635,7 @@ pub fn uart_divisor(baud: u32, base_hz: u32, base_div: u32) -> Result<(u32, u32)
     Ok((divisor as u32, actual))
 }
 
-/// Compute the chip-side baud divisor for [`MiscControl::baud_div`].
+/// Computes the chip-side baud divisor for [`MiscControl::baud_div`].
 pub fn chip_baud_divisor(baud: u32) -> Result<(u8, u32), ProtocolError> {
     let (divisor, actual) = uart_divisor(baud, CHIP_OSC_CLK_HZ, CHIP_OSC_CLK_BASE_BAUD_DIV)?;
     if divisor > MAX_CHIP_BAUD_DIV {

@@ -1,5 +1,7 @@
-//! Hardened configuration update (`POST /api/v1/config`) and graceful reboot
-//! (`POST /api/v1/reboot`) endpoints.
+//! Hardened control endpoints for the web UI: configuration update
+//! (`POST /api/v1/config`), graceful reboot (`POST /api/v1/reboot`), live
+//! fan control (`POST /api/v1/fan`) and autotune reset
+//! (`POST /api/v1/autotune/reset`).
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -91,7 +93,7 @@ struct ApiErrorBody {
     error: String,
 }
 
-/// Resolve the active env config path from `MUJINA_CONFIG_PATH` or default.
+/// Resolves the active env config path from `MUJINA_CONFIG_PATH` or default.
 pub fn config_path_from_env() -> PathBuf {
     match std::env::var("MUJINA_CONFIG_PATH") {
         Ok(v) if !v.trim().is_empty() => PathBuf::from(v.trim()),
@@ -113,7 +115,7 @@ pub fn system_reboot_hook() -> RebootHook {
     })
 }
 
-/// `POST /api/v1/config` — validate and atomically save pool & autotune settings.
+/// `POST /api/v1/config` — validates and atomically saves pool and autotune settings.
 pub(crate) async fn post_config(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -158,7 +160,7 @@ pub(crate) async fn post_config(
         .into_response()
 }
 
-/// `POST /api/v1/reboot` — confirm, shut down hashboards cleanly, and reboot.
+/// `POST /api/v1/reboot` — confirms, shuts down hashboards cleanly, and reboots.
 pub(crate) async fn post_reboot(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -266,9 +268,9 @@ pub enum KeyUpdate {
 pub enum FallbackUpdate {
     /// Leave any saved fallback pool as it is.
     Unchanged,
-    /// Remove the fallback pool (URL, worker and password).
+    /// Removes the fallback pool (URL, worker and password).
     Clear,
-    /// Save this fallback pool; a None password keeps the saved one.
+    /// Saves this fallback pool; a None password keeps the saved one.
     Set {
         url: String,
         user: String,
@@ -276,7 +278,7 @@ pub enum FallbackUpdate {
     },
 }
 
-/// Validate all config fields against strict OWASP allowlists.
+/// Validates all config fields against strict OWASP allowlists.
 pub fn validate_config_update(req: &ConfigUpdateRequest) -> Result<ValidatedConfig, &'static str> {
     let pool_url = req.pool_url.trim();
     validate_pool_url(pool_url)?;
@@ -358,7 +360,7 @@ pub fn validate_config_update(req: &ConfigUpdateRequest) -> Result<ValidatedConf
     })
 }
 
-/// Validate an optional authority public key field.
+/// Validates an optional authority public key field.
 fn validate_key_update(value: Option<&str>) -> Result<KeyUpdate, ()> {
     match value.map(str::trim) {
         None => Ok(KeyUpdate::Unchanged),
@@ -483,7 +485,7 @@ fn validate_pool_pass(pass: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Read non-sensitive config summary from the env file (falling back to process env).
+/// Reads non-sensitive config summary from the env file (falling back to process env).
 /// Never returns the pool password value.
 pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
     let mut pool_url = String::new();
@@ -796,7 +798,7 @@ pub struct FanModeUpdateResponse {
 /// Lowest manual duty the UI may request, in percent.
 pub const MIN_REQUESTED_MANUAL_PERCENT: u8 = 10;
 
-/// Validate a fan mode request.
+/// Validates a fan mode request.
 ///
 /// Manual duties from MIN_REQUESTED_MANUAL_PERCENT to 100 are accepted;
 /// values below the firmware floor are raised to that floor (safely

@@ -91,7 +91,8 @@ impl Daemon {
             transport_rxs.push(cpu_rx);
         }
 
-        // Inject the Antminer S9 platform device if enabled
+        // Without a primary pool URL and worker the daemon idles in
+        // "Awaiting pool setup" and serves only the API and web UI.
         let pool_ready = pool_configured();
         if !pool_ready {
             info!("Awaiting pool setup: no pool URL or worker configured; hashboards stay off.");
@@ -122,10 +123,10 @@ impl Daemon {
         let backplane = Backplane::new(transport_rxs, thread_tx, board_reg_tx);
         self.tracker.spawn(backplane.run(self.shutdown.clone()));
 
-        // Create job source (Stratum v1 or Dummy)
+        // Create the job source (Stratum V1 or V2, chosen by URL scheme)
         // Controlled by environment variables:
         // - MUJINA_POOL_URL: Pool address (e.g., stratum+tcp://localhost:3333)
-        // - MUJINA_POOL_USER: Worker username (optional, defaults to "mujina-testing")
+        // - MUJINA_POOL_USER: Worker username (required with MUJINA_POOL_URL)
         // - MUJINA_POOL_PASS: Worker password (optional, defaults to "x")
         // - MUJINA_FALLBACK_POOL_URL / _USER / _PASS: optional fallback pool,
         //   used while the primary is down (see job_source::failover)
@@ -387,7 +388,7 @@ struct PoolSpec {
     authority_key: Option<String>,
 }
 
-/// Resolve an SV2 authority key: the URL's inline key wins, then the
+/// Resolves an SV2 authority key: the URL's inline key wins, then the
 /// configured key. An invalid configured key is an error, so the miner never
 /// silently connects without the authentication the operator asked for.
 fn resolve_authority_key(
@@ -406,7 +407,7 @@ fn resolve_authority_key(
 }
 
 impl Daemon {
-    /// Start a pool source for `spec`, choosing Stratum V1 or V2 by the URL
+    /// Starts a pool source for `spec`, choosing Stratum V1 or V2 by the URL
     /// scheme. Returns the source name for registration.
     fn spawn_pool(
         &self,
@@ -472,7 +473,7 @@ impl FallbackPool {
         Self::from_vars(|k| env::var(k).ok())
     }
 
-    /// Build from a variable lookup; None when no fallback URL is set.
+    /// Builds from a variable lookup; None when no fallback URL is set.
     fn from_vars(get: impl Fn(&str) -> Option<String>) -> Option<Self> {
         let url = get("MUJINA_FALLBACK_POOL_URL")
             .map(|v| v.trim().to_string())

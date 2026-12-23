@@ -105,14 +105,15 @@ pub enum AutotunePolicy {
     /// Disabled (default): manual environment settings apply unchanged.
     #[default]
     Off,
-    /// Load saved profile if valid for active chains; otherwise tune and save.
+    /// Loads the saved profile if it is valid for the active chains; otherwise
+    /// tunes and saves a new one.
     Auto,
     /// Ignore any saved profile, run a fresh two-stage tune, and overwrite.
     Force,
 }
 
 impl AutotunePolicy {
-    /// Parse from `MUJINA_S9_AUTOTUNE`.
+    /// Parses from `MUJINA_S9_AUTOTUNE`.
     pub fn parse(raw: &str) -> Result<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "off" | "0" | "false" | "disabled" => Ok(Self::Off),
@@ -142,7 +143,7 @@ pub enum AutotuneMode {
 }
 
 impl AutotuneMode {
-    /// Parse from `MUJINA_S9_AUTOTUNE_MODE`.
+    /// Parses from `MUJINA_S9_AUTOTUNE_MODE`.
     pub fn parse(raw: &str) -> Result<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "efficiency" | "eff" => Ok(Self::Efficiency),
@@ -182,11 +183,11 @@ impl AutotunerStage {
 /// Hardware action emitted by the autotuner for the board monitor to apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TuneAction {
-    /// Update a chain's PIC DC-DC voltage in millivolts.
+    /// Updates a chain's PIC DC-DC voltage in millivolts.
     SetChainVoltage { chain: u8, voltage_mv: u32 },
     /// Broadcast a new base PLL frequency (MHz) to all chips on a chain.
     SetChainFreq { chain: u8, freq_mhz: u32 },
-    /// Set a single chip's PLL frequency (MHz) via unicast write.
+    /// Sets a single chip's PLL frequency (MHz) via unicast write.
     SetChipFreq { chain: u8, chip: u8, freq_mhz: u32 },
     /// Reprogram a chain's chip ticket difficulty (a power of two).
     SetChipDifficulty { chain: u8, difficulty: u32 },
@@ -270,7 +271,7 @@ pub struct AutotunerConfig {
 }
 
 impl AutotunerConfig {
-    /// Build a safe default configuration for the given policy and mode.
+    /// Builds a safe default configuration for the given policy and mode.
     pub fn for_mode(
         policy: AutotunePolicy,
         mode: AutotuneMode,
@@ -374,7 +375,7 @@ impl AutotunerConfig {
         }
     }
 
-    /// Validate that all configured bounds stay inside hardware safety limits.
+    /// Validates that all configured bounds stay inside hardware safety limits.
     pub fn validate(&self) -> Result<()> {
         validate_profile_path(&self.profile_path)?;
         if self.min_voltage_mv < MIN_VOLTAGE_MV
@@ -676,7 +677,7 @@ impl TuneProfile {
         })
     }
 
-    /// Load and validate a profile from disk with a bounded read.
+    /// Loads and validates a profile from disk with a bounded read.
     pub fn load(path: &Path) -> Result<Self> {
         validate_profile_path(path)?;
         let mut file = File::open(path)
@@ -767,7 +768,7 @@ impl TuneProfile {
     }
 }
 
-/// Validate a profile path against empty paths, NUL bytes, and `..` traversal.
+/// Validates a profile path against empty paths, NUL bytes, and `..` traversal.
 pub fn validate_profile_path(path: &Path) -> Result<()> {
     let raw = path.as_os_str().to_string_lossy();
     if raw.trim().is_empty() {
@@ -802,7 +803,7 @@ pub struct Autotuner {
 }
 
 impl Autotuner {
-    /// Create a disabled autotuner (`MUJINA_S9_AUTOTUNE=off`).
+    /// Creates a disabled autotuner (`MUJINA_S9_AUTOTUNE=off`).
     pub fn disabled(config: AutotunerConfig) -> Self {
         Self {
             config,
@@ -815,7 +816,7 @@ impl Autotuner {
         }
     }
 
-    /// Create an autotuner already locked to a loaded profile.
+    /// Creates an autotuner already locked to a loaded profile.
     pub fn from_loaded_profile(
         config: AutotunerConfig,
         active_chains: &[(u8, usize)],
@@ -856,7 +857,7 @@ impl Autotuner {
         }
     }
 
-    /// Create a fresh autotuner starting at Stage 1 (chain sweep).
+    /// Creates a fresh autotuner starting at Stage 1 (chain sweep).
     ///
     /// Each entry is `(chain, chip_count, voltage_mv, base_freq_mhz)`, where
     /// the voltage and frequency are the chain's starting operating point.
@@ -935,7 +936,7 @@ impl Autotuner {
         self.profile_saved
     }
 
-    /// Build the current [`TuneProfile`] from the chains' operating points.
+    /// Builds the current [`TuneProfile`] from the chains' operating points.
     pub fn current_profile(&self) -> TuneProfile {
         let mut chains = BTreeMap::new();
         for (&chain, st) in &self.chains {
@@ -963,13 +964,13 @@ impl Autotuner {
         }
     }
 
-    /// Record the creation time of the loaded profile.
+    /// Records the creation time of the loaded profile.
     pub fn with_profile_created(mut self, created_unix: Option<u64>) -> Self {
         self.profile_created_unix = created_unix;
         self
     }
 
-    /// Build API-facing status DTO.
+    /// Builds API-facing status DTO.
     pub fn status(&self) -> AutotunerStatus {
         let chains = self
             .chains
@@ -1025,7 +1026,7 @@ impl Autotuner {
         );
     }
 
-    /// Count chains that the caller stopped reporting toward the inactivity
+    /// Counts chains that the caller stopped reporting toward the inactivity
     /// timeout, and lock any that exceed it at their baseline.
     fn lock_unreported_chains(
         &mut self,
@@ -1547,7 +1548,7 @@ struct WindowSample {
     nonces: u64,
 }
 
-/// Record a window for `point`; `None` marks the point rejected.
+/// Records a window for `point`; `None` marks the point rejected.
 fn record_window(
     results: &mut Vec<PointStats>,
     point: (u32, u32),
@@ -1858,7 +1859,7 @@ fn advance_stage1(
     }
 }
 
-/// Pick the Stage 1 winner with the baseline guard and apply it.
+/// Picks the Stage 1 winner with the baseline guard and applies it.
 fn finish_stage1(
     config: &AutotunerConfig,
     ctx: &RigContext,
@@ -1948,7 +1949,7 @@ fn finish_stage1(
 /// gives up on it and locks it at its baseline operating point.
 const CHAIN_INACTIVE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// Track how long `snap`'s chain has been stopped or not hashing. Returns
+/// Tracks how long `snap`'s chain has been stopped or not hashing. Returns
 /// true once it has been inactive for [`CHAIN_INACTIVE_TIMEOUT`].
 fn inactive_too_long(snap: &ChainSnapshot, st: &mut ChainState, elapsed: Duration) -> bool {
     if snap.running && snap.hashing {
@@ -2218,7 +2219,7 @@ const STAGE2_MIN_EXPECTED_NONCES: f64 = 40.0;
 /// Chain duplicate rate above which no chip is nudged up.
 const STAGE2_NUDGE_MAX_CHAIN_DUPE_RATE: f64 = 0.001;
 
-/// Clamp the configured probe point into the tuning bounds.
+/// Clamps the configured probe point into the tuning bounds.
 fn probe_point(config: &AutotunerConfig) -> (u32, u32) {
     (
         config

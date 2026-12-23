@@ -190,14 +190,14 @@ impl fmt::Display for IpCoreVersion {
     }
 }
 
-/// Compute the CTRL register value with a new midstate count (log2).
+/// Computes the CTRL register value with a new midstate count (log2).
 pub fn ctrl_with_midstates(ctrl: u32, midstate_log2: u8) -> u32 {
     (ctrl & !common::CTRL_MIDSTATE_CNT_MASK)
         | ((u32::from(midstate_log2) << common::CTRL_MIDSTATE_CNT_SHIFT)
             & common::CTRL_MIDSTATE_CNT_MASK)
 }
 
-/// Build IDs are Unix timestamps; anything outside 2019..2038 means no
+/// Builds IDs are Unix timestamps; anything outside 2019..2038 means no
 /// bitstream answered.
 pub fn build_id_is_plausible(build_id: u32) -> bool {
     build_id > 1_546_300_800 && build_id < 0x8000_0000
@@ -286,7 +286,7 @@ impl S9ioCmd {
         Ok(Some(RegisterResponse::from_fifo_words(word1, word2)))
     }
 
-    /// Send a register read and collect every response until the line has
+    /// Sends a register read and collect every response until the line has
     /// been quiet for `timeout`.
     pub fn query(&self, command: &Command, timeout: Duration) -> Result<Vec<RegisterResponse>> {
         self.send_command(command, false)?;
@@ -300,7 +300,7 @@ impl S9ioCmd {
         Ok(responses)
     }
 
-    /// Read `register` from one chip: a unicast `GET_STATUS` answered by
+    /// Reads `register` from one chip: a unicast `GET_STATUS` answered by
     /// exactly that chip, so the first reply is the answer. Much faster
     /// than [`Self::query`], which waits for the line to go quiet.
     pub fn read_register(&self, chip: ChipAddress, register: u8, timeout: Duration) -> Result<u32> {
@@ -324,7 +324,7 @@ impl S9ioCmd {
         }
     }
 
-    /// Write `value` to `register` on one chip or all chips and wait until
+    /// Writes `value` to `register` on one chip or all chips and waits until
     /// the command has left the FPGA.
     pub fn write_register(&self, address: ChipAddress, register: u8, value: u32) -> Result<()> {
         self.send_command(
@@ -357,7 +357,7 @@ pub struct S9ioChain {
 }
 
 impl S9ioChain {
-    /// Map the four windows of the core behind connector `chain`.
+    /// Maps the four windows of the core behind connector `chain`.
     pub fn open(devices: &[UioDeviceInfo], chain: u8) -> Result<Self> {
         let open = |w: ChainWindow| -> Result<Mmio> {
             let name = w.uio_name(chain);
@@ -422,7 +422,7 @@ impl S9ioChain {
         });
     }
 
-    /// Disable the core, which also hard-resets its FIFOs.
+    /// Disables the core, which also hard-resets its FIFOs.
     pub fn disable(&self) {
         self.common
             .modify(common::CTRL, |v| v & !common::CTRL_ENABLE);
@@ -476,26 +476,26 @@ impl S9ioChain {
         self.cmd_port()?.recv_response(timeout)
     }
 
-    /// Send a register read and collect every response until the line has
+    /// Sends a register read and collect every response until the line has
     /// been quiet for `timeout`.
     pub fn query(&self, command: &Command, timeout: Duration) -> Result<Vec<RegisterResponse>> {
         self.cmd_port()?.query(command, timeout)
     }
 
-    /// Read `register` from one chip: a unicast `GET_STATUS` answered by
+    /// Reads `register` from one chip: a unicast `GET_STATUS` answered by
     /// exactly that chip, so the first reply is the answer. Much faster
     /// than [`Self::query`], which waits for the line to go quiet.
     pub fn read_register(&self, chip: ChipAddress, register: u8, timeout: Duration) -> Result<u32> {
         self.cmd_port()?.read_register(chip, register, timeout)
     }
 
-    /// Write `value` to `register` on one chip or all chips and wait until
+    /// Writes `value` to `register` on one chip or all chips and waits until
     /// the command has left the FPGA.
     pub fn write_register(&self, address: ChipAddress, register: u8, value: u32) -> Result<()> {
         self.cmd_port()?.write_register(address, register, value)
     }
 
-    /// Clear the CRC error counter (`CTRL.ERR_CNT_CLEAR` is write-one).
+    /// Clears the CRC error counter (`CTRL.ERR_CNT_CLEAR` is write-one).
     pub fn clear_crc_errors(&self) {
         self.common
             .modify(common::CTRL, |v| v | common::CTRL_ERR_CNT_CLEAR);
@@ -526,7 +526,7 @@ impl S9ioChain {
         });
     }
 
-    /// Set `WORK_TX_IRQ_THR`: `WORK_TX_STAT.IRQ_PEND` is raised while the
+    /// Sets `WORK_TX_IRQ_THR`: `WORK_TX_STAT.IRQ_PEND` is raised while the
     /// work FIFO holds fewer than `words` words. This driver polls that
     /// flag (interrupts stay off) as "room for more work".
     pub fn set_work_tx_threshold(&self, words: u32) {
@@ -562,7 +562,7 @@ impl S9ioChain {
         Ok(())
     }
 
-    /// Pop one nonce frame (two words) from the work RX FIFO, if any.
+    /// Pops one nonce frame (two words) from the work RX FIFO, if any.
     pub fn pop_nonce(&self) -> Result<Option<(u32, u32)>> {
         let empty = |s: &Self| s.work_rx.read(work_rx::STAT) & work_rx::STAT_RX_EMPTY != 0;
         if empty(self) {

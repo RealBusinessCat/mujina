@@ -60,7 +60,7 @@ pub struct PowerGuard<B: PicBus + 'static> {
 }
 
 impl<B: PicBus + 'static> PowerGuard<B> {
-    /// Program `voltage`, enable the converter and start heartbeats.
+    /// Programs `voltage`, enables the converter and starts heartbeats.
     ///
     /// The guard counts as live before the first command is sent, so a
     /// failure part way through still ends with a disable command.

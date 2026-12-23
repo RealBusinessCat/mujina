@@ -79,7 +79,7 @@ impl Sv2PoolConfig {
     }
 }
 
-/// Convert an SV2 U256 (32 bytes, little-endian) to a Bitcoin target.
+/// Converts an SV2 U256 (32 bytes, little-endian) to a Bitcoin target.
 pub fn u256_to_target(value: &U256<'_>) -> Result<Target> {
     let bytes: [u8; 32] = value
         .as_bytes()
@@ -148,7 +148,7 @@ impl Session {
             .unwrap_or_default()
     }
 
-    /// Build a job template for an extended job on the current chain tip.
+    /// Builds a job template for an extended job on the current chain tip.
     fn template(&self, job: &ExtendedJob) -> Result<JobTemplate> {
         let tip = self.tip.ok_or_else(|| anyhow!("no SetNewPrevHash yet"))?;
         let target = self.target.ok_or_else(|| anyhow!("no share target yet"))?;
@@ -279,7 +279,7 @@ impl StratumV2Source {
         }
     }
 
-    /// Wait for the delay, remembering hashrate updates. True on shutdown.
+    /// Waits for the delay, remembering hashrate updates. True on shutdown.
     async fn backoff_wait(&mut self, delay: Duration) -> bool {
         let sleep = tokio::time::sleep(delay);
         tokio::pin!(sleep);
@@ -422,7 +422,7 @@ impl StratumV2Source {
         }
     }
 
-    /// Handle a mining message. Returns true when the connection must close.
+    /// Handles a mining message. Returns true when the connection must close.
     async fn handle_mining(
         &mut self,
         session: &mut Session,

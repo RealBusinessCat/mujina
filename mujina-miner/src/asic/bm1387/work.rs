@@ -218,7 +218,7 @@ pub struct WorkSolution {
 }
 
 impl WorkSolution {
-    /// Parse the two FIFO words. The CRC byte has already been checked by
+    /// Parses the two FIFO words. The CRC byte has already been checked by
     /// the FPGA.
     pub fn from_fifo_words(midstates: MidstateCount, word1: u32, word2: u32) -> Self {
         let ext = ExtWorkId::from_hw(midstates, (word2 >> 8) & 0xffff);
