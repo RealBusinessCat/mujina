@@ -3,7 +3,7 @@
 | File | Purpose |
 |------|---------|
 | `mujina-minerd.init` | OpenWrt/BusyBox init script, installed as `/etc/init.d/mujina-minerd`. |
-| `mujina-minerd.env.example` | Example configuration, installed as `/etc/mujina-minerd.env`. |
+| `mujina-minerd.env.example` | Example configuration with every setting commented out, installed as `/etc/mujina-minerd.env`. |
 | `pin-mac.sh` | Deployer tool (run on your computer) that keeps an SD card's Ethernet MAC address when the card is re-flashed. |
 | `pin-mac.test.sh` | Tests for `pin-mac.sh`: `sh contrib/antminer-s9/pin-mac.test.sh`. |
 | `install-nand.sh` | Permanent microSD-to-NAND installer (run on the miner while booted from microSD). |
@@ -14,5 +14,6 @@
 | `tools/zynq-spl-nand-emu.py` | Off-rig emulator that runs `boot.bin` + `u-boot.img` through a NAND boot to the kernel entry. |
 
 See [docs/antminer-s9.md](../../docs/antminer-s9.md) for installation,
+[the configuration reference](../../docs/antminer-s9.md#configuration-reference),
 [keeping a MAC address across re-flashes](../../docs/antminer-s9.md#sd-card-mac-address),
 and [permanent NAND installation](../../docs/antminer-s9.md#permanent-nand-installation).

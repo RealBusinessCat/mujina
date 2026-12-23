@@ -23,21 +23,24 @@ make O=out ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- -j8 spl/boot.bin u-boot.i
 ## What the NAND boot changes do
 
 - `zynq_nand.c` gains `nand_spl_load_image()`, so SPL can load
-  `u-boot.img` from NAND `0x100000` when the boot-mode jumper selects NAND.
-  SPL needs `CONFIG_SPL_OF_TRANSLATE` to map the controller to `0xe1000000`.
+  `u-boot.img` from NAND `0x100000` when the boot-mode jumper selects
+  NAND. SPL needs `CONFIG_SPL_OF_TRANSLATE` to map the controller to
+  `0xe1000000`.
 - SPL sets `NAND_SKIP_BBTSCAN`. `nand_bbt.c` is not built into SPL, so
-  `chip->scan_bbt` stays NULL there. Without this flag, the first bad-block
-  check jumps to address 0 and SPL restarts forever: the board sits at idle
-  power with no network. SPL uses the per-block bad block markers instead.
-- The on-die-ECC `read_page` hook returns the OOB when the caller asks for it.
-  Before this, U-Boot never found the on-flash BBT that Linux writes (its
-  pattern and version live in the OOB), so it erased and rewrote the last two
-  NAND blocks on every boot.
+  `chip->scan_bbt` stays NULL there. Without this flag, the first
+  bad-block check jumps to address 0 and SPL restarts forever: the board
+  sits at idle power with no network. SPL uses the per-block bad block
+  markers instead.
+- The on-die-ECC `read_page` hook returns the OOB when the caller asks
+  for it. Before this, U-Boot never found the on-flash BBT that Linux
+  writes (its pattern and version live in the OOB), so it erased and
+  rewrote the last two NAND blocks on every boot.
 - `CONFIG_NAND_ZYNQ_USE_BOOTLOADER1_TIMINGS` is off, so U-Boot programs
-  `set_cycles = 0x245A55`. That is the value Bitmain/Braiins NAND SPL uses on
-  this board with the SMC clock at 100 MHz.
-- The default environment's `nandboot` loads the s9io bitstream from `mtd3`
-  and `fit.itb` from `mtd4`, then boots `root=ubi0:rootfs` on `mtd5`.
+  `set_cycles = 0x245A55`. That is the value Bitmain/Braiins NAND SPL
+  uses on this board with the SMC clock at 100 MHz.
+- The default environment's `nandboot` loads the s9io bitstream from
+  `mtd3` and `fit.itb` from `mtd4`, then boots `root=ubi0:rootfs` on
+  `mtd5`.
 
 ## Off-rig check
 
