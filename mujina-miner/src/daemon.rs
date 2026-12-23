@@ -19,7 +19,6 @@ use crate::{
     cpu_miner::CpuMinerConfig,
     job_source::{
         SourceCommand, SourceEvent,
-        dummy::DummySource,
         failover::{FailoverPolicy, FailoverSource, PoolLink},
         forced_rate::{ForcedRateConfig, ForcedRateSource},
         stratum_v1::StratumV1Source,
@@ -93,8 +92,14 @@ impl Daemon {
         }
 
         // Inject the Antminer S9 platform device if enabled
+        let pool_ready = pool_configured();
+        if !pool_ready {
+            info!("Awaiting pool setup: no pool URL or worker configured; hashboards stay off.");
+        }
+
+        // Inject the Antminer S9 platform device if enabled and a pool is configured
         #[cfg(target_os = "linux")]
-        if crate::board::antminer_s9::S9Config::enabled_in_env() {
+        if pool_ready && crate::board::antminer_s9::S9Config::enabled_in_env() {
             info!("Antminer S9 support enabled");
             let (s9_tx, s9_rx) = mpsc::channel::<TransportEvent>(4);
             let device =
@@ -127,17 +132,17 @@ impl Daemon {
         let (source_event_tx, source_event_rx) = mpsc::channel::<SourceEvent>(100);
         let (source_cmd_tx, source_cmd_rx) = mpsc::channel(10);
 
-        if let Ok(pool_url) = env::var("MUJINA_POOL_URL") {
+        if pool_ready && let Ok(pool_url) = env::var("MUJINA_POOL_URL") {
             // Use Stratum v1 source
             let pool_user =
                 env::var("MUJINA_POOL_USER").unwrap_or_else(|_| "mujina-testing".to_string());
             let pool_pass = env::var("MUJINA_POOL_PASS").unwrap_or_else(|_| "x".to_string());
 
-            let stratum_config = StratumPoolConfig {
+            let primary_spec = PoolSpec {
                 url: pool_url.clone(),
-                username: pool_user,
-                password: pool_pass,
-                user_agent: "mujina-miner/0.1.0-alpha".to_string(),
+                user: pool_user,
+                pass: pool_pass,
+                authority_key: env::var("MUJINA_POOL_AUTHORITY_PUBKEY").ok(),
             };
 
             // Optionally wrap with ForcedRateSource for testing
@@ -151,21 +156,7 @@ impl Daemon {
                 let (inner_event_tx, inner_event_rx) = mpsc::channel::<SourceEvent>(100);
                 let (inner_cmd_tx, inner_cmd_rx) = mpsc::channel::<SourceCommand>(10);
 
-                let stratum_source = StratumV1Source::new(
-                    stratum_config,
-                    inner_cmd_rx,
-                    inner_event_tx,
-                    self.shutdown.clone(),
-                    Box::new(TcpConnector::new(pool_url.clone())),
-                );
-                let stratum_name = stratum_source.name();
-
-                // Spawn stratum source
-                self.tracker.spawn(async move {
-                    if let Err(e) = stratum_source.run().await {
-                        error!("Stratum v1 source error: {}", e);
-                    }
-                });
+                let stratum_name = self.spawn_pool(&primary_spec, inner_cmd_rx, inner_event_tx)?;
 
                 // Create and spawn wrapper (uses outer channels from above)
                 let forced_rate = ForcedRateSource::new(
@@ -199,26 +190,14 @@ impl Daemon {
                 let (f_event_tx, f_event_rx) = mpsc::channel::<SourceEvent>(100);
                 let (f_cmd_tx, f_cmd_rx) = mpsc::channel::<SourceCommand>(10);
 
-                let primary = StratumV1Source::new(
-                    stratum_config,
-                    p_cmd_rx,
-                    p_event_tx,
-                    self.shutdown.clone(),
-                    Box::new(TcpConnector::new(pool_url.clone())),
-                );
-                let fallback_source = StratumV1Source::new(
-                    StratumPoolConfig {
-                        url: fallback.url.clone(),
-                        username: fallback.user.clone(),
-                        password: fallback.pass,
-                        user_agent: "mujina-miner/0.1.0-alpha".to_string(),
-                    },
-                    f_cmd_rx,
-                    f_event_tx,
-                    self.shutdown.clone(),
-                    Box::new(TcpConnector::new(fallback.url.clone())),
-                );
-                let name = primary.name();
+                let fallback_spec = PoolSpec {
+                    url: fallback.url.clone(),
+                    user: fallback.user.clone(),
+                    pass: fallback.pass,
+                    authority_key: env::var("MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY").ok(),
+                };
+                let name = self.spawn_pool(&primary_spec, p_cmd_rx, p_event_tx)?;
+                self.spawn_pool(&fallback_spec, f_cmd_rx, f_event_tx)?;
                 let failover_source = FailoverSource::new(
                     PoolLink {
                         event_rx: p_event_rx,
@@ -247,72 +226,30 @@ impl Daemon {
                     .await?;
 
                 self.tracker.spawn(async move {
-                    if let Err(e) = primary.run().await {
-                        error!("Primary pool source error: {}", e);
-                    }
-                });
-                self.tracker.spawn(async move {
-                    if let Err(e) = fallback_source.run().await {
-                        error!("Fallback pool source error: {}", e);
-                    }
-                });
-                self.tracker.spawn(async move {
                     if let Err(e) = failover_source.run().await {
                         error!("Pool failover error: {}", e);
                     }
                 });
             } else {
                 // Direct stratum source (no wrapper)
-                let stratum_source = StratumV1Source::new(
-                    stratum_config,
-                    source_cmd_rx,
-                    source_event_tx,
-                    self.shutdown.clone(),
-                    Box::new(TcpConnector::new(pool_url.clone())),
-                );
+                let name = self.spawn_pool(&primary_spec, source_cmd_rx, source_event_tx)?;
 
                 source_reg_tx
                     .send(SourceRegistration {
-                        name: stratum_source.name(),
+                        name,
                         url: Some(pool_url),
                         event_rx: source_event_rx,
                         command_tx: source_cmd_tx,
                     })
                     .await?;
-
-                self.tracker.spawn(async move {
-                    if let Err(e) = stratum_source.run().await {
-                        error!("Stratum v1 source error: {}", e);
-                    }
-                });
             }
         } else {
-            // Use DummySource
-            info!("Using dummy job source (set MUJINA_POOL_URL to use Stratum v1)");
-
-            let dummy_source = DummySource::new(
-                source_cmd_rx,
-                source_event_tx,
-                self.shutdown.clone(),
-                tokio::time::Duration::from_secs(30),
-            )?;
-
-            source_reg_tx
-                .send(SourceRegistration {
-                    name: "dummy".into(),
-                    url: None,
-                    event_rx: source_event_rx,
-                    command_tx: source_cmd_tx,
-                })
-                .await?;
-
-            self.tracker.spawn(async move {
-                if let Err(e) = dummy_source.run().await {
-                    error!("DummySource error: {}", e);
-                }
-            });
+            // No pool configured: stay idle with no job source, so nothing is
+            // hashed. The web UI stays available for pool setup.
+            info!("Awaiting pool setup: set the pool URL and worker in the web UI, then reboot.");
+            drop(source_event_tx);
+            drop(source_cmd_rx);
         }
-
         // Miner state channel: scheduler publishes snapshots, API serves them.
         let (miner_telemetry_tx, miner_telemetry_rx) = watch::channel(MinerTelemetry::default());
 
@@ -416,6 +353,113 @@ impl Default for Daemon {
     }
 }
 
+/// True when the primary pool URL and worker are both configured.
+///
+/// A fresh install leaves both empty: the daemon then stays idle in the
+/// "Awaiting pool setup" state, starts no hashboards, and serves the web UI
+/// so the user can enter a pool. It never connects to a placeholder pool.
+pub fn pool_configured_from(get: impl Fn(&str) -> Option<String>) -> bool {
+    let set = |k: &str| {
+        get(k)
+            .map(|v| {
+                v.trim()
+                    .trim_matches(|c| c == '"' || c == '\'')
+                    .trim()
+                    .to_string()
+            })
+            .is_some_and(|v| !v.is_empty())
+    };
+    set("MUJINA_POOL_URL") && set("MUJINA_POOL_USER")
+}
+
+/// True when the running process has a primary pool URL and worker.
+pub fn pool_configured() -> bool {
+    pool_configured_from(|k| env::var(k).ok())
+}
+
+/// Settings for one pool, Stratum V1 or V2.
+#[derive(Clone, Debug)]
+struct PoolSpec {
+    url: String,
+    user: String,
+    pass: String,
+    /// Authority public key from MUJINA_(FALLBACK_)POOL_AUTHORITY_PUBKEY.
+    authority_key: Option<String>,
+}
+
+/// Resolve an SV2 authority key: the URL's inline key wins, then the
+/// configured key. An invalid configured key is an error, so the miner never
+/// silently connects without the authentication the operator asked for.
+fn resolve_authority_key(
+    parsed: &crate::stratum_v2::url::Sv2Url,
+    configured: Option<&str>,
+) -> anyhow::Result<Option<crate::stratum_v2::url::AuthorityKey>> {
+    if parsed.authority_key.is_some() {
+        return Ok(parsed.authority_key);
+    }
+    match configured.map(str::trim).filter(|k| !k.is_empty()) {
+        None => Ok(None),
+        Some(k) => crate::stratum_v2::url::decode_authority_key(k)
+            .map(Some)
+            .map_err(|e| anyhow::anyhow!("authority public key: {e}")),
+    }
+}
+
+impl Daemon {
+    /// Start a pool source for `spec`, choosing Stratum V1 or V2 by the URL
+    /// scheme. Returns the source name for registration.
+    fn spawn_pool(
+        &self,
+        spec: &PoolSpec,
+        cmd_rx: mpsc::Receiver<SourceCommand>,
+        event_tx: mpsc::Sender<SourceEvent>,
+    ) -> anyhow::Result<String> {
+        if crate::stratum_v2::url::is_sv2_url(&spec.url) {
+            let parsed = crate::stratum_v2::url::parse_sv2_url(&spec.url)
+                .map_err(|e| anyhow::anyhow!("invalid Stratum V2 pool URL: {e}"))?;
+            let authority_key = resolve_authority_key(&parsed, spec.authority_key.as_deref())?;
+            let source = crate::job_source::stratum_v2::StratumV2Source::new(
+                crate::job_source::stratum_v2::Sv2PoolConfig {
+                    url: spec.url.clone(),
+                    parsed,
+                    user_identity: spec.user.clone(),
+                    authority_key,
+                },
+                cmd_rx,
+                event_tx,
+                self.shutdown.clone(),
+            );
+            let name = source.name();
+            self.tracker.spawn(async move {
+                if let Err(e) = source.run().await {
+                    error!("Stratum V2 source error: {}", e);
+                }
+            });
+            return Ok(name);
+        }
+
+        let source = StratumV1Source::new(
+            StratumPoolConfig {
+                url: spec.url.clone(),
+                username: spec.user.clone(),
+                password: spec.pass.clone(),
+                user_agent: "mujina-miner/0.1.0-alpha".to_string(),
+            },
+            cmd_rx,
+            event_tx,
+            self.shutdown.clone(),
+            Box::new(TcpConnector::new(spec.url.clone())),
+        );
+        let name = source.name();
+        self.tracker.spawn(async move {
+            if let Err(e) = source.run().await {
+                error!("Stratum v1 source error: {}", e);
+            }
+        });
+        Ok(name)
+    }
+}
+
 /// Optional fallback pool from `MUJINA_FALLBACK_POOL_*`.
 struct FallbackPool {
     url: String,
@@ -465,5 +509,30 @@ mod fallback_pool_tests {
         assert_eq!(f.url, "stratum+tcp://backup.example:3333");
         assert_eq!(f.user, "primary.worker", "falls back to the primary worker");
         assert_eq!(f.pass, "x");
+    }
+}
+
+#[cfg(test)]
+mod pool_setup_tests {
+    use super::pool_configured_from;
+
+    #[test]
+    fn fresh_install_without_pool_or_worker_is_unconfigured() {
+        assert!(!pool_configured_from(|_| None));
+        assert!(!pool_configured_from(
+            |k| (k == "MUJINA_POOL_URL").then(|| "  ".into())
+        ));
+        // URL without worker, or worker without URL, is still unconfigured.
+        assert!(!pool_configured_from(|k| {
+            (k == "MUJINA_POOL_URL").then(|| "stratum+tcp://pool.example:3333".into())
+        }));
+        assert!(!pool_configured_from(|k| {
+            (k == "MUJINA_POOL_USER").then(|| "worker.1".into())
+        }));
+        assert!(pool_configured_from(|k| match k {
+            "MUJINA_POOL_URL" => Some("stratum+tcp://pool.example:3333".into()),
+            "MUJINA_POOL_USER" => Some("worker.1".into()),
+            _ => None,
+        }));
     }
 }

@@ -1536,6 +1536,10 @@ struct S9Board {
     active_fan_channels: [bool; fan::FAN_RPS_COUNT],
     /// Two-stage chain-then-chip autotuner state machine.
     autotuner: Autotuner,
+    /// Board configuration, kept for fresh autotune restarts.
+    autotune_config: S9Config,
+    /// Sequence number of the last fresh autotune request handled.
+    autotune_reset_seq: u64,
     /// Closed-loop target used when switching back to automatic fan control.
     auto_target_c: f32,
     /// Sequence number of the last live fan mode request applied.
@@ -1649,6 +1653,9 @@ impl S9Board {
             low_fan_ticks: 0,
             active_fan_channels: initial_fan_rpm.map(|r| r > 0),
             autotuner: Autotuner::disabled(config.autotuner_config()),
+            autotune_config: config.clone(),
+            // Ignore reset requests made before this board came up.
+            autotune_reset_seq: crate::api::autotune_reset::latest_seq(),
         };
 
         let i2c = Arc::new(Mutex::new(I2cBus::open(&config.i2c_bus).with_context(
@@ -1842,6 +1849,7 @@ impl S9Board {
                             "Autotuner locked to saved profile."
                         );
                         Autotuner::from_loaded_profile(at_cfg, &active_chains, profile)
+                            .with_profile_created(profile.created_unix)
                     }
                     _ => {
                         info!(
@@ -1864,6 +1872,44 @@ impl S9Board {
         }
 
         Ok((board, threads))
+    }
+
+    /// Handle a fresh autotune request from the web UI: delete the saved
+    /// profile and restart the autotuner from Stage 1. Does nothing when
+    /// autotuning is off or no chains are hashing.
+    fn handle_autotune_reset(&mut self) {
+        let seq = crate::api::autotune_reset::latest_seq();
+        if seq == self.autotune_reset_seq {
+            return;
+        }
+        self.autotune_reset_seq = seq;
+        let config = &self.autotune_config;
+        if config.autotune_policy == AutotunePolicy::Off || self.loops.is_empty() {
+            info!("Fresh autotune requested, but autotuning is off; ignoring.");
+            return;
+        }
+        match std::fs::remove_file(&config.tune_profile_path) {
+            Ok(()) => {
+                info!(path = %config.tune_profile_path.display(), "Deleted saved autotune profile.")
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => warn!(error = %e, "Could not delete saved autotune profile."),
+        }
+        let starts: Vec<(u8, usize, u32, u32)> = self
+            .loops
+            .iter()
+            .map(|l| {
+                let mv = (config.voltage_for(l.chain).volts() * 1000.0).round() as u32;
+                (l.chain, l.chips, mv, config.pll_hz_for(l.chain) / 1_000_000)
+            })
+            .collect();
+        match Autotuner::start_tuning(config.autotuner_config(), &starts) {
+            Ok(fresh) => {
+                self.autotuner = fresh;
+                info!("Fresh autotune started from Stage 1.");
+            }
+            Err(e) => warn!(error = %e, "Could not restart the autotuner."),
+        }
     }
 
     /// One monitor step: fan loop, fan health, telemetry.
@@ -2006,6 +2052,7 @@ impl S9Board {
                     chips: c.chips,
                 })
                 .collect();
+            self.handle_autotune_reset();
             let actions = self
                 .autotuner
                 .tick(Duration::from_secs_f32(dt_secs.max(0.0)), &snapshots);

@@ -4,20 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mujina S9 — Miner Status</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=3">
+  <link rel="alternate icon" href="/favicon.ico?v=3">
   <link rel="stylesheet" href="/ui/style.css">
 </head>
 <body>
   <div class="container">
     <header class="topbar">
-      <div class="brand">
-        <span class="brand-title">MUJINA S9</span>
-        <span id="state-badge" class="badge badge-booting">Booting</span>
-        <span id="state-reason" class="state-reason">Connecting to miner telemetry...</span>
+      <!-- Live Current State replaces the static title in the top-left. -->
+      <div class="brand current-state" aria-live="polite">
+        <span id="state-dot" class="state-dot dot-booting" aria-hidden="true"></span>
+        <div class="current-state-text">
+          <div class="current-state-line">
+            <span class="current-state-caption">Current State</span>
+            <span id="state-badge" class="badge badge-booting">Booting</span>
+          </div>
+          <div id="state-reason" class="state-reason">Connecting to miner telemetry...</div>
+          <div id="state-autotune" class="state-detail muted" hidden></div>
+        </div>
       </div>
       <div class="refresh-controls">
         <span id="last-updated" class="muted">Updated: —</span>
-        <button id="toggle-refresh" type="button" class="btn btn-secondary">Pause</button>
+        <button id="reboot-btn" type="button" class="btn btn-danger">Reboot Miner</button>
       </div>
     </header>
 
@@ -61,6 +69,11 @@
       <div class="stat-card">
         <div class="stat-label">Autotuner</div>
         <div id="stat-autotuner" class="stat-value">—</div>
+        <div id="stat-autotune-profile" class="stat-sub muted"></div>
+        <div class="stat-actions">
+          <button id="retune-btn" type="button" class="btn btn-secondary btn-small">Force Autotune</button>
+          <button id="retune-confirm-btn" type="button" class="btn btn-danger btn-small" hidden>For real?</button>
+        </div>
       </div>
     </section>
 
@@ -75,6 +88,10 @@
         <div class="kv"><span class="k">Worker</span><span id="pool-worker" class="v mono">—</span></div>
         <div class="kv"><span class="k">Difficulty</span><span id="pool-diff" class="v mono">—</span></div>
         <div class="kv"><span class="k">Shares (Sub / Acc / Rej / Stale)</span><span id="pool-shares" class="v mono">—</span></div>
+        <!-- Shown only while the running daemon has a fallback pool. -->
+        <div class="kv fallback-kv" id="fallback-url-kv" hidden><span class="k">Fallback Pool URL</span><span id="fallback-pool-url" class="v mono">—</span></div>
+        <div class="kv fallback-kv" id="fallback-worker-kv" hidden><span class="k">Fallback Worker</span><span id="fallback-pool-worker" class="v mono">—</span></div>
+        <div class="kv fallback-kv" id="fallback-status-kv" hidden><span class="k">Fallback Status</span><span id="fallback-pool-status" class="v mono">—</span></div>
       </div>
     </section>
 
@@ -184,43 +201,51 @@
         <span id="config-path" class="muted small mono"></span>
       </div>
       <form id="config-form" class="config-form" autocomplete="off">
-        <div class="form-grid">
-          <label class="field">
-            <span>Pool URL</span>
-            <input id="cfg-pool-url" name="pool_url" type="text" placeholder="stratum+tcp://pool.example.com:3333" required>
-          </label>
-          <label class="field">
-            <span>Worker</span>
-            <input id="cfg-pool-user" name="pool_user" type="text" placeholder="worker.1" required>
-          </label>
-          <label class="field">
-            <span>Pool Password</span>
-            <input id="cfg-pool-pass" name="pool_pass" type="password" placeholder="Leave blank to keep existing">
-          </label>
-          <label class="field">
-            <span>Fallback Pool URL (optional)</span>
-            <input id="cfg-fallback-url" name="fallback_pool_url" type="text" placeholder="Leave blank for no fallback">
-          </label>
-          <label class="field">
-            <span>Fallback Worker</span>
-            <input id="cfg-fallback-user" name="fallback_pool_user" type="text" placeholder="Same as primary worker">
-          </label>
-          <label class="field">
-            <span>Fallback Password</span>
-            <input id="cfg-fallback-pass" name="fallback_pool_pass" type="password" placeholder="Leave blank to keep existing">
-          </label>
-          <label class="field">
-            <span>Autotune Mode</span>
-            <select id="cfg-autotune" name="autotune">
-              <option value="off">off</option>
-              <option value="auto">auto</option>
-              <option value="force">force</option>
-            </select>
-          </label>
-        </div>
+        <!-- Primary and fallback pools are stacked vertically, each with its own fields. -->
+        <fieldset class="pool-group">
+          <legend>Primary Pool</legend>
+          <div class="form-grid">
+            <label class="field">
+              <span>Pool URL</span>
+              <input id="cfg-pool-url" name="pool_url" type="text" placeholder="stratum+tcp://pool.example.com:3333" required>
+            </label>
+            <label class="field">
+              <span>Worker</span>
+              <input id="cfg-pool-user" name="pool_user" type="text" placeholder="worker.1" required>
+            </label>
+            <label class="field">
+              <span>Pool Password</span>
+              <input id="cfg-pool-pass" name="pool_pass" type="password" placeholder="x">
+            </label>
+            <label class="field">
+              <span>SV2 Authority Public Key (optional)</span>
+              <input id="cfg-pool-authority" name="pool_authority_pubkey" type="text" placeholder="Base58Check key for stratum2+tcp:// or sv2://" spellcheck="false" autocomplete="off">
+            </label>
+          </div>
+        </fieldset>
+        <fieldset class="pool-group">
+          <legend>Fallback Pool</legend>
+          <div class="form-grid">
+            <label class="field">
+              <span>Fallback Pool URL (optional)</span>
+              <input id="cfg-fallback-url" name="fallback_pool_url" type="text" placeholder="Leave blank for no fallback">
+            </label>
+            <label class="field">
+              <span>Fallback Worker</span>
+              <input id="cfg-fallback-user" name="fallback_pool_user" type="text" placeholder="Same as primary worker">
+            </label>
+            <label class="field">
+              <span>Fallback Password</span>
+              <input id="cfg-fallback-pass" name="fallback_pool_pass" type="password" placeholder="x">
+            </label>
+            <label class="field">
+              <span>Fallback SV2 Authority Public Key (optional)</span>
+              <input id="cfg-fallback-authority" name="fallback_pool_authority_pubkey" type="text" placeholder="Base58Check key for stratum2+tcp:// or sv2://" spellcheck="false" autocomplete="off">
+            </label>
+          </div>
+        </fieldset>
         <div class="form-actions">
           <button id="save-config-btn" type="submit" class="btn btn-primary">Save Settings</button>
-          <button id="reboot-btn" type="button" class="btn btn-danger">Reboot Miner</button>
           <span id="action-status" class="action-status" role="status" aria-live="polite"></span>
         </div>
       </form>
@@ -233,6 +258,9 @@
       <a href="/metrics">/metrics (Prometheus)</a>
       <span class="sep">|</span>
       <a href="/swagger-ui">/swagger-ui (API)</a>
+      <a class="footer-repo" href="https://github.com/RealBusinessCat/mujina" target="_blank" rel="noopener noreferrer">github.com/RealBusinessCat/mujina</a>
+      <span class="sep footer-repo-sep">|</span>
+      <a class="footer-foundation" href="https://256foundation.org/" target="_blank" rel="noopener noreferrer">256 Foundation</a>
     </footer>
   </div>
   <script src="/ui/app.js"></script>

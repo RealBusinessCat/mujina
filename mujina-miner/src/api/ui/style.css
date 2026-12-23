@@ -74,10 +74,55 @@ body {
   gap: 10px;
 }
 
-.brand-title {
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  font-size: 15px;
+/* Top-left Current State: status dot, label, reason, autotune detail. */
+.current-state {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  min-width: 0;
+}
+
+.current-state-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.current-state-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.current-state-caption {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.state-dot {
+  width: 10px;
+  height: 10px;
+  margin-top: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--muted);
+}
+
+.dot-running { background: #56d364; }
+.dot-booting { background: #79c0ff; }
+.dot-tuning_chains,
+.dot-tuning_chips { background: #d2a8ff; }
+.dot-degraded,
+.dot-awaiting_pool_setup { background: #e3b341; }
+.dot-fault,
+.dot-rebooting { background: #ff7b72; }
+
+.state-detail {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .state-reason {
@@ -186,8 +231,12 @@ body {
   word-break: break-all;
 }
 
+/* overflow-x: auto makes overflow-y compute to auto too, so the number
+   bulge could pop a transient vertical scrollbar. Clip vertically instead;
+   the rows never need to scroll down inside this wrapper. */
 .table-wrap {
   overflow-x: auto;
+  overflow-y: clip;
 }
 
 table {
@@ -647,4 +696,51 @@ tbody tr:last-child td {
 /* Energy since boot under the power reading. */
 #stat-energy {
   font-variant-numeric: tabular-nums;
+}
+
+/* Pool settings: Primary Pool above Fallback Pool, separated by a hairline. */
+.pool-group {
+  margin: 0 0 16px;
+  padding: 0 0 16px;
+  border: 0;
+  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  min-width: 0;
+}
+
+.pool-group legend {
+  padding: 0;
+  margin-bottom: 12px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.stat-sub {
+  margin-top: 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Source repo link, pushed to the bottom right of the footer. */
+.footer .footer-repo {
+  margin-left: auto;
+}
+
+/* The hidden attribute must win over display rules such as .kv. */
+[hidden] {
+  display: none !important;
+}
+
+.badge-awaiting_pool_setup { color: #e3b341; background: var(--panel-alt); border-color: #e3b341; }
+
+.stat-actions {
+  margin-top: 8px;
+  display: flex;
+  gap: 8px;
+}
+
+.btn-small {
+  padding: 4px 10px;
+  font-size: 12px;
 }

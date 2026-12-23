@@ -159,6 +159,10 @@ pub struct FailoverStatus {
     pub fallback_user: String,
     /// Number of switches since the daemon started.
     pub switches: u64,
+    /// True while the primary pool is delivering work.
+    pub primary_has_work: bool,
+    /// True while the fallback pool is delivering work.
+    pub fallback_has_work: bool,
 }
 
 static STATUS: Mutex<Option<FailoverStatus>> = Mutex::new(None);
@@ -238,6 +242,8 @@ impl FailoverSource {
                 fallback_url,
                 fallback_user,
                 switches: 0,
+                primary_has_work: false,
+                fallback_has_work: false,
             })
         });
         Self {
@@ -300,6 +306,22 @@ impl FailoverSource {
     async fn on_event(&mut self, pool: PoolRole, ev: SourceEvent) -> anyhow::Result<()> {
         let now = Instant::now();
         let active = self.state.active() == pool;
+        // Track whether each pool currently has work, for the status feed.
+        let has_work = match &ev {
+            SourceEvent::UpdateJob(_) | SourceEvent::ReplaceJob(_) => Some(true),
+            SourceEvent::ClearJobs => Some(false),
+            SourceEvent::ShareResult(_) => None,
+        };
+        if let Some(has_work) = has_work {
+            set_status(|s| {
+                if let Some(s) = s.as_mut() {
+                    match pool {
+                        PoolRole::Primary => s.primary_has_work = has_work,
+                        PoolRole::Fallback => s.fallback_has_work = has_work,
+                    }
+                }
+            });
+        }
         match ev {
             SourceEvent::UpdateJob(job) => {
                 self.state.job_received(pool, now);

@@ -360,10 +360,12 @@ values stop startup with an error instead of being clamped.
 | `MUJINA_S9_AUTOTUNE` | `off` | `off`, `auto`, `force` | Two-stage chain-then-chip autotuner. `off` preserves manual tuning; `auto` loads a valid saved profile or tunes and saves; `force` always re-tunes and overwrites the saved profile. |
 | `MUJINA_S9_AUTOTUNE_MODE` | `efficiency` | `efficiency`, `balanced` | Optimization objective when autotuning: `efficiency` minimizes J/TH proxy within conservative voltage/thermal bounds; `balanced` favors higher clean throughput. |
 | `MUJINA_S9_TUNE_PROFILE` | `/boot/mujina-tune.conf` | file path (no `..`) | Path where the converged autotuner profile is saved atomically and reloaded in `auto` mode. |
-| `MUJINA_POOL_URL` | unset (dummy jobs) | Stratum v1 URL | Pool to mine for. |
-| `MUJINA_POOL_USER`, `MUJINA_POOL_PASS` | `mujina-testing`, `x` | strings | Pool credentials. |
-| `MUJINA_FALLBACK_POOL_URL` | unset | Stratum v1 URL | Optional fallback pool. Both pools stay connected; mining moves to the fallback after the primary has had no work for 30 s and returns once the primary has been stable for 2 min. Editable in the web UI. |
+| `MUJINA_POOL_URL` | unset (idle, awaiting pool setup) | Stratum v1 or v2 URL | Pool to mine for. `stratum+tcp://host:port` uses Stratum V1; `stratum2+tcp://host:port` or `sv2://host:port` uses native Stratum V2 over an encrypted Noise connection, optionally with `/<authority_pubkey>` appended. |
+| `MUJINA_POOL_USER`, `MUJINA_POOL_PASS` | unset (idle until set), `x` | strings | Pool credentials. Both the pool URL and the worker must be set, or the miner stays idle with hashboards off. |
+| `MUJINA_FALLBACK_POOL_URL` | unset | Stratum v1 or v2 URL | Optional fallback pool. Both pools stay connected; mining moves to the fallback after the primary has had no work for 30 s and returns once the primary has been stable for 2 min. Editable in the web UI. |
 | `MUJINA_FALLBACK_POOL_USER`, `MUJINA_FALLBACK_POOL_PASS` | primary worker, `x` | strings | Fallback pool credentials. |
+| `MUJINA_POOL_AUTHORITY_PUBKEY` | unset | Base58Check key | Stratum V2 authority public key of the primary pool. When set, the pool must prove it holds the matching private key. A key in the URL path takes precedence. Editable in the web UI. |
+| `MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY` | unset | Base58Check key | Same, for a Stratum V2 fallback pool. |
 | `MUJINA_USB_DISABLE` | unset | any value | Skip USB board discovery; set it on the S9. |
 | `MUJINA_API_LISTEN` | `127.0.0.1:7785` | address | REST API listen address. |
 | `RUST_LOG` | `info` | log filter | `debug` adds per-nonce and register details. |
@@ -646,3 +648,19 @@ count, and fan PWM (clearly flagged `estimated: true` in JSON and `Est.` in the 
 | `duplicates` rising | Nonces the chips reported again for the same work. They are dropped and are not hardware errors. |
 | `Chain responses dropped for bad CRC.` | Signal integrity problem on the chain. |
 | Hashrate reads 0 right after start | Normal until the first nonces are verified. |
+
+## Stratum V2
+
+A pool URL starting with `stratum2+tcp://` or `sv2://` makes the daemon speak
+native Stratum V2. The connection is encrypted with the Noise NX handshake.
+Without an authority public key the pool is not authenticated, and the daemon
+logs a warning.
+
+The daemon opens an extended mining channel, so it can roll the extranonce.
+It handles future jobs (NewExtendedMiningJob without a start time) that are
+activated by SetNewPrevHash, share target changes, extranonce prefix
+changes, and batched share acknowledgements.
+
+If the pool sends Reconnect naming another host, the daemon ignores that
+host and reconnects to the configured pool. The primary and fallback pools
+can each be V1 or V2, in any combination.

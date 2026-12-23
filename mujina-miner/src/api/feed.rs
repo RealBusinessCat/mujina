@@ -52,6 +52,8 @@ pub enum MinerState {
     Degraded,
     Fault,
     Rebooting,
+    /// No pool URL or worker configured yet; hashboards stay off.
+    AwaitingPoolSetup,
 }
 
 impl MinerState {
@@ -65,6 +67,7 @@ impl MinerState {
             Self::Degraded => "degraded",
             Self::Fault => "fault",
             Self::Rebooting => "rebooting",
+            Self::AwaitingPoolSetup => "awaiting_pool_setup",
         }
     }
 
@@ -78,11 +81,12 @@ impl MinerState {
             Self::Degraded => "Degraded",
             Self::Fault => "Fault",
             Self::Rebooting => "Rebooting",
+            Self::AwaitingPoolSetup => "Awaiting pool setup",
         }
     }
 
     /// All possible states in canonical order (for Prometheus gauge export).
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Booting,
         Self::TuningChains,
         Self::TuningChips,
@@ -90,6 +94,7 @@ impl MinerState {
         Self::Degraded,
         Self::Fault,
         Self::Rebooting,
+        Self::AwaitingPoolSetup,
     ];
 }
 
@@ -158,6 +163,12 @@ pub struct PoolSummary {
     pub active: String,
     /// Fallback pool URL when one is configured in the running daemon.
     pub fallback_url: Option<String>,
+    /// Fallback worker name (the primary worker when none was set).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_worker: Option<String>,
+    /// Fallback pool state: "active", "standby", or "disconnected".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_status: Option<String>,
 }
 
 /// Share counters for the active pool.
@@ -213,6 +224,9 @@ pub struct ConfigSummary {
     pub fallback_pool_url: String,
     pub fallback_pool_user: String,
     pub fallback_pool_password_set: bool,
+    /// Stratum V2 authority public keys (public, not secret; empty if unset).
+    pub pool_authority_pubkey: String,
+    pub fallback_pool_authority_pubkey: String,
     pub config_path: String,
 }
 
@@ -334,7 +348,18 @@ pub fn build_live_feed(
             } else {
                 "primary".to_string()
             },
-            fallback_url: failover.map(|f| f.fallback_url),
+            fallback_url: failover.as_ref().map(|f| f.fallback_url.clone()),
+            fallback_worker: failover.as_ref().map(|f| f.fallback_user.clone()),
+            fallback_status: failover.as_ref().map(|f| {
+                if !f.fallback_has_work {
+                    "disconnected"
+                } else if fallback_active {
+                    "active"
+                } else {
+                    "standby"
+                }
+                .to_string()
+            }),
         },
         autotuner,
         fans,
@@ -392,6 +417,15 @@ pub fn derive_miner_state(telemetry: &MinerTelemetry, rebooting: bool) -> (Miner
                 high_err_chains.push(chain.chain);
             }
         }
+    }
+
+    // 0. No pool configured: the daemon starts no hashboards and no job
+    // source, so report the idle setup state instead of booting or fault.
+    if telemetry.sources.is_empty() && !rebooting {
+        return (
+            MinerState::AwaitingPoolSetup,
+            "No pool configured — enter a pool below to start mining".to_string(),
+        );
     }
 
     // 1. Fault states (thermal trip, all chains stopped, persistent no-boards).
@@ -504,7 +538,10 @@ pub fn derive_miner_state(telemetry: &MinerTelemetry, rebooting: bool) -> (Miner
 
     match telemetry.sources.first() {
         None => {
-            return (MinerState::Degraded, "No job source configured".to_string());
+            return (
+                MinerState::AwaitingPoolSetup,
+                "No pool configured — enter a pool below to start mining".to_string(),
+            );
         }
         Some(src) if src.url.is_none() => {
             return (

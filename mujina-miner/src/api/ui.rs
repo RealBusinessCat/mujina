@@ -11,7 +11,8 @@ use axum::{
 const INDEX_HTML: &str = include_str!("ui/index.html");
 const STYLE_CSS: &str = include_str!("ui/style.css");
 const APP_JS: &str = include_str!("ui/app.js");
-const FAVICON_SVG: &str = include_str!("ui/favicon.svg");
+const FAVICON_PNG: &[u8] = include_bytes!("ui/favicon.png");
+const FAVICON_ICO: &[u8] = include_bytes!("ui/favicon.ico");
 
 /// `GET /` — main status dashboard HTML.
 pub async fn get_index() -> Response {
@@ -46,18 +47,25 @@ pub async fn get_script() -> Response {
         .into_response()
 }
 
-/// GET /favicon.svg and GET /favicon.ico: built-in SVG favicon.
-///
-/// Browsers request /favicon.ico on their own, so both paths serve the
-/// same embedded SVG and neither returns 404.
-pub async fn get_favicon() -> Response {
+/// GET /favicon.png: 64x64 PNG favicon.
+pub async fn get_favicon_png() -> Response {
+    favicon_response("image/png", FAVICON_PNG)
+}
+
+/// GET /favicon.ico, and GET /favicon.svg for browsers or bookmarks that
+/// still request the old SVG path: multi-size ICO favicon.
+pub async fn get_favicon_ico() -> Response {
+    favicon_response("image/x-icon", FAVICON_ICO)
+}
+
+fn favicon_response(content_type: &'static str, bytes: &'static [u8]) -> Response {
     (
         StatusCode::OK,
         [
-            (header::CONTENT_TYPE, "image/svg+xml"),
+            (header::CONTENT_TYPE, content_type),
             (header::CACHE_CONTROL, "public, max-age=86400"),
         ],
-        FAVICON_SVG,
+        bytes,
     )
         .into_response()
 }

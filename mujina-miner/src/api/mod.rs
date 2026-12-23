@@ -5,6 +5,7 @@
 //! and hardened configuration/reboot endpoints. Built on Axum, binds to
 //! localhost only by default.
 
+pub mod autotune_reset;
 pub mod commands;
 pub mod control;
 pub mod fan_control;

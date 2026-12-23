@@ -25,6 +25,9 @@ is_allowed_key() {
 		MUJINA_S9_ENUM_RETRIES|MUJINA_S9_I2C_BUS|MUJINA_S9_ALLOW_PARTIAL_CHAIN|MUJINA_S9_DUMP_PIC_CAL|\
 		MUJINA_S9_AUTOTUNE|MUJINA_S9_AUTOTUNE_MODE|MUJINA_S9_TUNE_PROFILE|\
 		MUJINA_POOL_URL|MUJINA_POOL_USER|MUJINA_POOL_PASS|\
+		MUJINA_POOL_AUTHORITY_PUBKEY|\
+		MUJINA_FALLBACK_POOL_URL|MUJINA_FALLBACK_POOL_USER|MUJINA_FALLBACK_POOL_PASS|\
+		MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY|\
 		MUJINA_API_LISTEN|MUJINA_CONFIG_PATH)
 			return 0 ;;
 		*)
@@ -51,11 +54,14 @@ validate_kv() {
 			printf '%s' "$val" | grep -qE '^[1-8]:[0-9]+(,[1-8]:[0-9]+)*$' ;;
 		MUJINA_S9_CHIP_FREQS)
 			[ "${#val}" -le 4096 ] && printf '%s' "$val" | grep -qE '^[6-8]:[0-9]{1,2}(-[0-9]{1,2})?=[0-9]{3}(,[6-8]:[0-9]{1,2}(-[0-9]{1,2})?=[0-9]{3})*$' ;;
-		MUJINA_POOL_URL)
+		MUJINA_POOL_URL|MUJINA_FALLBACK_POOL_URL)
 			case "$val" in
-				stratum+tcp://*|stratum2+tcp://*|stratum+ssl://*|stratum+tls://*) return 0 ;;
+				stratum+tcp://*|stratum2+tcp://*|sv2://*|stratum+ssl://*|stratum+tls://*) return 0 ;;
 				*) return 1 ;;
 			esac ;;
+		MUJINA_POOL_AUTHORITY_PUBKEY|MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY)
+			# Base58 characters only (no 0, O, I, l), at most 64 chars; empty clears.
+			[ -z "$val" ] || { [ ${#val} -le 64 ] && printf '%s' "$val" | grep -qE '^[1-9A-HJ-NP-Za-km-z]+$'; } ;;
 		MUJINA_S9_AUTOTUNE)
 			case "$val" in off|auto|force) return 0 ;; *) return 1 ;; esac ;;
 		MUJINA_S9_AUTOTUNE_MODE)

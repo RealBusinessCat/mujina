@@ -207,12 +207,17 @@ pub(crate) fn build_router_with_state(state: SharedState) -> Router {
         .route("/", routing::get(ui::get_index))
         .route("/ui/style.css", routing::get(ui::get_style))
         .route("/ui/app.js", routing::get(ui::get_script))
-        .route("/favicon.svg", routing::get(ui::get_favicon))
-        .route("/favicon.ico", routing::get(ui::get_favicon))
+        .route("/favicon.png", routing::get(ui::get_favicon_png))
+        .route("/favicon.svg", routing::get(ui::get_favicon_ico))
+        .route("/favicon.ico", routing::get(ui::get_favicon_ico))
         .route("/api/v1/fan", routing::post(control::post_fan))
         .route("/api/v1/feed", routing::get(feed::get_feed))
         .route("/api/v1/config", routing::post(control::post_config))
         .route("/api/v1/reboot", routing::post(control::post_reboot))
+        .route(
+            "/api/v1/autotune/reset",
+            routing::post(control::post_autotune_reset),
+        )
         .route("/metrics", routing::get(feed::get_metrics))
         .with_state(state);
 
@@ -967,6 +972,7 @@ mod tests {
                 profile_path: Some("/boot/mujina-tune.conf".into()),
                 profile_loaded: true,
                 profile_saved: false,
+                profile_created_unix: None,
                 chains: vec![
                     AutotunerChainStatus {
                         chain: 6,
@@ -1056,6 +1062,24 @@ mod tests {
     }
 
     #[test]
+    fn unconfigured_miner_reports_awaiting_pool_setup() {
+        use crate::api::feed::{MinerState, derive_miner_state};
+        // Fresh install: no boards (kept off) and no job source, even long after start.
+        let idle = MinerTelemetry {
+            uptime_secs: 600,
+            ..Default::default()
+        };
+        let (st, reason) = derive_miner_state(&idle, false);
+        assert_eq!(st, MinerState::AwaitingPoolSetup);
+        assert_eq!(st.label(), "Awaiting pool setup");
+        assert!(reason.contains("No pool configured — enter a pool below to start mining"));
+
+        // Reboot still takes precedence.
+        let (st, _) = derive_miner_state(&idle, true);
+        assert_eq!(st, MinerState::Rebooting);
+    }
+
+    #[test]
     fn miner_state_derivation_covers_all_states() {
         use crate::api::feed::{MinerState, derive_miner_state};
         use crate::types::Temperature;
@@ -1072,13 +1096,24 @@ mod tests {
         let (st, _) = derive_miner_state(&miner, true);
         assert_eq!(st, MinerState::Rebooting);
 
-        // Booting (no boards yet, low uptime)
-        let booting = MinerTelemetry {
+        // Booting (pool configured, no boards yet, low uptime)
+        let mut booting = MinerTelemetry {
             uptime_secs: 15,
             ..Default::default()
         };
+        booting.sources = miner.sources.clone();
         let (st, _) = derive_miner_state(&booting, false);
         assert_eq!(st, MinerState::Booting);
+
+        // No job source at all: awaiting pool setup.
+        let (st, _) = derive_miner_state(
+            &MinerTelemetry {
+                uptime_secs: 15,
+                ..Default::default()
+            },
+            false,
+        );
+        assert_eq!(st, MinerState::AwaitingPoolSetup);
 
         // Tuning chains (stage1)
         boards[0].autotuner.as_mut().unwrap().stage = "stage1_chain_sweep".into();
@@ -1159,11 +1194,19 @@ mod tests {
                 .to_vec(),
         )
         .unwrap();
-        assert!(html.contains("MUJINA S9"));
+        assert!(html.contains("Current State"));
         assert!(html.contains("/api/v1/feed"));
         assert!(html.contains("/metrics"));
         assert!(!html.contains("http://"));
-        assert!(!html.contains("https://"));
+        // The only external URL allowed is the footer link to the source
+        // repository, which loads no resources.
+        let repo_link = r#"href="https://github.com/RealBusinessCat/mujina" target="_blank" rel="noopener noreferrer""#;
+        assert!(html.contains(repo_link));
+        assert!(html.contains(
+            r#"href="https://256foundation.org/" target="_blank" rel="noopener noreferrer""#
+        ));
+        // Only the two footer links may be external URLs.
+        assert_eq!(html.matches("https://").count(), 2);
 
         let (js_status, js_body) = get(fixtures.router.clone(), "/ui/app.js").await;
         assert_eq!(js_status, StatusCode::OK);
@@ -1545,14 +1588,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn favicon_routes_serve_svg_without_404() {
+    async fn favicon_routes_serve_icons_without_404() {
         let fixtures = build_test_router(MinerTelemetry::default(), vec![]);
-        for path in ["/favicon.svg", "/favicon.ico"] {
+        for (path, content_type, magic) in [
+            ("/favicon.png", "image/png", &b"\x89PNG"[..]),
+            ("/favicon.ico", "image/x-icon", &b"\x00\x00\x01\x00"[..]),
+            ("/favicon.svg", "image/x-icon", &b"\x00\x00\x01\x00"[..]),
+        ] {
             let resp = get_response(fixtures.router.clone(), path).await;
             assert_eq!(resp.status(), StatusCode::OK, "{path}");
             assert_eq!(
                 resp.headers().get(header::CONTENT_TYPE).unwrap(),
-                "image/svg+xml"
+                content_type
             );
             assert_eq!(
                 resp.headers().get(header::CACHE_CONTROL).unwrap(),
@@ -1561,15 +1608,15 @@ mod tests {
             let bytes = axum::body::to_bytes(resp.into_body(), 1 << 16)
                 .await
                 .unwrap();
-            assert!(bytes.starts_with(b"<svg"));
-            let svg = String::from_utf8(bytes.to_vec()).unwrap();
-            assert!(svg.contains(r##"fill="#F7931A""##), "{path}");
-            assert!(svg.contains(r##"viewBox="0 0 64 64""##), "{path}");
-            assert!(!svg.contains("<text"), "{path} must use path geometry");
+            assert!(bytes.starts_with(magic), "{path}");
+            // Compact embedded assets keep the binary small.
+            assert!(bytes.len() < 16 * 1024, "{path} is {} bytes", bytes.len());
         }
         let (status, body) = get(fixtures.router.clone(), "/").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(body.contains(r#"<link rel="icon" type="image/svg+xml" href="/favicon.svg">"#));
+        assert!(body.contains(
+            r#"<link rel="icon" type="image/png" sizes="64x64" href="/favicon.png?v=3">"#
+        ));
     }
 
     #[test]
@@ -1635,5 +1682,80 @@ mod tests {
             let resp = fixtures.router.clone().oneshot(req).await.unwrap();
             assert_eq!(resp.status(), expected, "Host: {host}");
         }
+    }
+
+    #[tokio::test]
+    async fn autotune_reset_enforces_csrf_and_signals_reset() {
+        let (router, _b, _m) = build_control_router(
+            MinerTelemetry::default(),
+            vec![],
+            PathBuf::from("/tmp/nonexistent-mujina-retune-test.env"),
+            Arc::new(AtomicBool::new(false)),
+            CancellationToken::new(),
+            Arc::new(|| {}),
+        );
+        let before = crate::api::autotune_reset::latest_seq();
+
+        // Missing X-Mujina-Action -> 403, no reset.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/autotune/reset")
+            .header(header::HOST, "127.0.0.1:7785")
+            .header(header::ORIGIN, "http://127.0.0.1:7785")
+            .body(Body::empty())
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Cross-site fetch -> 403.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/autotune/reset")
+            .header(CSRF_ACTION_HEADER, "1")
+            .header("sec-fetch-site", "cross-site")
+            .header(header::HOST, "127.0.0.1:7785")
+            .header(header::ORIGIN, "http://127.0.0.1:7785")
+            .body(Body::empty())
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Foreign Origin -> 403.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/autotune/reset")
+            .header(CSRF_ACTION_HEADER, "1")
+            .header(header::HOST, "127.0.0.1:7785")
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::empty())
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Missing Origin and Referer -> 403.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/autotune/reset")
+            .header(CSRF_ACTION_HEADER, "1")
+            .header(header::HOST, "127.0.0.1:7785")
+            .body(Body::empty())
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(crate::api::autotune_reset::latest_seq(), before);
+
+        // Valid same-origin request -> 202 and the reset sequence advances.
+        let req = Request::builder()
+            .method(Method::POST)
+            .uri("/api/v1/autotune/reset")
+            .header(CSRF_ACTION_HEADER, "1")
+            .header("sec-fetch-site", "same-origin")
+            .header(header::HOST, "127.0.0.1:7785")
+            .header(header::ORIGIN, "http://127.0.0.1:7785")
+            .body(Body::empty())
+            .unwrap();
+        let resp = router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::ACCEPTED);
+        assert!(crate::api::autotune_reset::latest_seq() > before);
     }
 }

@@ -47,6 +47,10 @@ pub struct Records {
     session_best_share: Option<f64>,
     path: Option<PathBuf>,
     loaded: bool,
+    /// True when the state file exists but could not be read or parsed.
+    /// Saves are skipped then, so a damaged file is never replaced by a
+    /// lower in-memory count.
+    load_failed: bool,
 }
 
 impl Records {
@@ -55,9 +59,15 @@ impl Records {
         if self.loaded && self.path.as_ref() == Some(&path) {
             return;
         }
+        let exists = path.exists();
         self.path = Some(path);
         self.loaded = true;
-        if let Some(saved) = self.path.as_deref().and_then(load) {
+        let saved = self.path.as_deref().and_then(load);
+        self.load_failed = exists && saved.is_none();
+        if self.load_failed {
+            tracing::warn!("Records file exists but could not be read; keeping it unchanged.");
+        }
+        if let Some(saved) = saved {
             // Merge rather than overwrite so values collected before the
             // path was known are not lost.
             let p = &mut self.persisted;
@@ -140,10 +150,28 @@ impl Records {
         }
     }
 
-    fn save(&self) {
-        let Some(path) = self.path.as_deref() else {
+    fn save(&mut self) {
+        let Some(path) = self.path.clone() else {
             return;
         };
+        let path = path.as_path();
+        if self.load_failed {
+            if path.exists() {
+                // Retry the read; merge if the file is readable again.
+                let Some(saved) = load(path) else {
+                    return;
+                };
+                self.persisted.blocks_found = self.persisted.blocks_found.max(saved.blocks_found);
+            }
+            self.load_failed = false;
+        }
+        // Never write a lower block count than the file already holds, for
+        // example if another process or an earlier run saved a higher one.
+        if let Some(saved) = load(path)
+            && saved.blocks_found > self.persisted.blocks_found
+        {
+            self.persisted.blocks_found = saved.blocks_found;
+        }
         if let Err(e) = save_atomic(path, &self.persisted) {
             tracing::debug!(path = %path.display(), error = %e, "records not persisted (kept in memory)");
         }
@@ -226,6 +254,7 @@ static RECORDS: Mutex<Records> = Mutex::new(Records {
     session_best_share: None,
     path: None,
     loaded: false,
+    load_failed: false,
 });
 
 fn with_records<R>(f: impl FnOnce(&mut Records) -> R) -> R {
@@ -352,5 +381,52 @@ mod tests {
 
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn blocks_found_is_monotonic_across_restarts_and_never_overwrites_unreadable_file() {
+        let dir = std::env::temp_dir().join(format!("mujina-blocks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(RECORDS_FILE_NAME);
+        let _ = std::fs::remove_file(&path);
+
+        // First run finds two blocks.
+        let mut run1 = Records::default();
+        run1.set_path(path.clone());
+        run1.record_share(1.0e12, true);
+        run1.record_share(1.0e12, true);
+        assert_eq!(run1.snapshot().blocks_found, 2);
+
+        // Restart (or pool change): the saved count is restored and keeps growing.
+        let mut run2 = Records::default();
+        run2.set_path(path.clone());
+        assert_eq!(run2.snapshot().blocks_found, 2);
+        run2.record_share(1.0, false);
+        run2.observe_efficiency(Some(70.0));
+        assert_eq!(run2.snapshot().blocks_found, 2);
+        run2.record_share(1.0e12, true);
+
+        let mut run3 = Records::default();
+        run3.set_path(path.clone());
+        assert_eq!(run3.snapshot().blocks_found, 3);
+
+        // A stale in-memory instance cannot lower the saved count.
+        let mut stale = Records::default();
+        stale.persisted.blocks_found = 1;
+        stale.path = Some(path.clone());
+        stale.loaded = true;
+        stale.observe_efficiency(Some(60.0));
+        let mut check = Records::default();
+        check.set_path(path.clone());
+        assert_eq!(check.snapshot().blocks_found, 3);
+
+        // An unreadable file is left alone instead of being replaced.
+        std::fs::write(&path, "{not json").unwrap();
+        let mut broken = Records::default();
+        broken.set_path(path.clone());
+        broken.record_share(1.0e12, true);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "{not json");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

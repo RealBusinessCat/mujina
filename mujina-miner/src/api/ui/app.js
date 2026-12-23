@@ -2,7 +2,6 @@
   "use strict";
 
   const REFRESH_MS = 5000;
-  let paused = false;
   let formInitialized = false;
   let timerId = null;
   let fanFormDirty = false;
@@ -86,6 +85,45 @@
       default:
         return at.stage || "—";
     }
+  }
+
+  // Saved profile creation time, in 24-hour local browser time.
+  function formatProfileTime(at) {
+    if (!at || !at.profile_created_unix) return "";
+    const d = new Date(at.profile_created_unix * 1000);
+    if (Number.isNaN(d.getTime())) return "";
+    const when = d.toLocaleString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    return "Profile saved " + when;
+  }
+
+  // Autotuning details for the top-left Current State section.
+  function autotuneDetail(at) {
+    if (!at) return "";
+    const chains = at.chains || [];
+    const done = chains.filter((c) => c.locked).length;
+    const progress = chains.length ? " (" + done + "/" + chains.length + " chains locked)" : "";
+    if (at.stage === "stage1_chain_sweep") {
+      const sweeping = chains
+        .filter((c) => !c.locked)
+        .map((c) => "J" + c.chain + " " + Number(c.voltage_v).toFixed(2) + " V / " + c.base_freq_mhz + " MHz");
+      return "Stage 1: chain voltage/clock sweep" + progress + (sweeping.length ? ": " + sweeping.join(", ") : "");
+    }
+    if (at.stage === "stage2_chip_trim") {
+      const trimmed = chains.reduce((n, c) => n + (c.trimmed_down_chips || 0), 0);
+      const nudged = chains.reduce((n, c) => n + (c.nudged_up_chips || 0), 0);
+      return "Stage 2: per-chip trim" + progress + ", " + trimmed + " trimmed down, " + nudged + " nudged up";
+    }
+    if (at.stage === "locked" && (at.profile_loaded || at.profile_saved)) {
+      return formatProfileTime(at);
+    }
+    return "";
   }
 
   function makeCell(text, className) {
@@ -320,10 +358,15 @@
       "degraded",
       "fault",
       "rebooting",
+      "awaiting_pool_setup",
     ]);
     const st = allowedStates.has(feed.state) ? feed.state : "booting";
     setBadge(el("state-badge"), feed.state_label || st, "badge-" + st);
     el("state-reason").textContent = feed.state_reason || "";
+    el("state-dot").className = "state-dot dot-" + st;
+    const detail = autotuneDetail(feed.autotuner);
+    el("state-autotune").textContent = detail;
+    el("state-autotune").hidden = !detail;
 
     setMetricText(el("stat-hashrate"), Number(feed.hashrate_ths || 0).toFixed(2) + " TH/s");
 
@@ -380,9 +423,10 @@
     setMetricText(el("stat-uptime"), formatUptime(feed.uptime_secs));
     setMetricText(el("stat-booted"), formatBootTime(feed.uptime_secs));
     el("stat-autotuner").textContent = formatAutotunerStage(feed.autotuner);
+    el("stat-autotune-profile").textContent = formatProfileTime(feed.autotuner);
 
     const pool = feed.pool || {};
-    el("pool-url").textContent = pool.url || "(dummy / not configured)";
+    el("pool-url").textContent = pool.url || "(not configured)";
     el("pool-active").textContent =
       pool.active === "fallback"
         ? "Fallback (primary down)"
@@ -390,6 +434,16 @@
           ? "Primary (fallback standing by)"
           : "Primary";
     el("pool-worker").textContent = pool.worker || "—";
+    const hasFallback = Boolean(pool.fallback_url);
+    document.querySelectorAll(".fallback-kv").forEach((node) => {
+      node.hidden = !hasFallback;
+    });
+    if (hasFallback) {
+      el("fallback-pool-url").textContent = pool.fallback_url;
+      el("fallback-pool-worker").textContent = pool.fallback_worker || "—";
+      const st = pool.fallback_status || "—";
+      el("fallback-pool-status").textContent = st.charAt(0).toUpperCase() + st.slice(1);
+    }
     setMetricText(el("pool-diff"), pool.difficulty == null ? "—" : String(pool.difficulty));
 
     const shares = pool.shares || {};
@@ -402,7 +456,7 @@
     if (pool.connected) {
       setBadge(el("pool-status-badge"), "Connected", "badge-running");
     } else if (!pool.url) {
-      setBadge(el("pool-status-badge"), "Dummy", "badge-degraded");
+      setBadge(el("pool-status-badge"), "Not configured", "badge-muted");
     } else {
       setBadge(el("pool-status-badge"), "Disconnected", "badge-fault");
     }
@@ -426,9 +480,10 @@
       if (!formInitialized) {
         el("cfg-pool-url").value = feed.config.pool_url || "";
         el("cfg-pool-user").value = feed.config.pool_user || "";
-        el("cfg-autotune").value = feed.config.autotune || "off";
         el("cfg-fallback-url").value = feed.config.fallback_pool_url || "";
         el("cfg-fallback-user").value = feed.config.fallback_pool_user || "";
+        el("cfg-pool-authority").value = feed.config.pool_authority_pubkey || "";
+        el("cfg-fallback-authority").value = feed.config.fallback_pool_authority_pubkey || "";
         el("cfg-fallback-pass").placeholder = feed.config.fallback_pool_password_set
           ? "Password saved (leave blank to keep)"
           : "x";
@@ -449,7 +504,6 @@
   }
 
   async function refresh() {
-    if (paused) return;
     try {
       const resp = await fetch("/api/v1/feed", { cache: "no-store" });
       if (!resp.ok) {
@@ -459,6 +513,7 @@
       renderFeed(data);
     } catch (_err) {
       setBadge(el("state-badge"), "Offline", "badge-fault");
+      el("state-dot").className = "state-dot dot-fault";
       el("state-reason").textContent = "Unable to reach miner API";
     }
   }
@@ -585,14 +640,6 @@
     node.className = "action-status " + (ok ? "status-ok" : "status-err");
   }
 
-  el("toggle-refresh").addEventListener("click", () => {
-    paused = !paused;
-    el("toggle-refresh").textContent = paused ? "Resume" : "Pause";
-    if (!paused) {
-      refresh();
-    }
-  });
-
   el("config-form").addEventListener("submit", async (ev) => {
     ev.preventDefault();
     const saveBtn = el("save-config-btn");
@@ -603,11 +650,12 @@
       pool_url: el("cfg-pool-url").value.trim(),
       pool_user: el("cfg-pool-user").value.trim(),
       pool_pass: el("cfg-pool-pass").value,
-      autotune: el("cfg-autotune").value,
       // Empty URL clears the fallback pool; empty worker reuses the primary's.
       fallback_pool_url: el("cfg-fallback-url").value.trim(),
       fallback_pool_user: el("cfg-fallback-user").value.trim(),
       fallback_pool_pass: el("cfg-fallback-pass").value,
+      pool_authority_pubkey: el("cfg-pool-authority").value.trim(),
+      fallback_pool_authority_pubkey: el("cfg-fallback-authority").value.trim(),
     };
 
     try {
@@ -674,3 +722,42 @@
     if (timerId !== null) window.clearInterval(timerId);
   });
 })();
+
+  // Fresh Autotune: first click arms a "For real?" confirmation that hides
+  // itself after 6 seconds; only the confirmation sends the request.
+  (function setupRetune() {
+    const btn = el("retune-btn");
+    const confirmBtn = el("retune-confirm-btn");
+    let armTimer = null;
+    function disarm() {
+      if (armTimer) clearTimeout(armTimer);
+      armTimer = null;
+      confirmBtn.hidden = true;
+      btn.hidden = false;
+    }
+    btn.addEventListener("click", () => {
+      btn.hidden = true;
+      confirmBtn.hidden = false;
+      armTimer = setTimeout(disarm, 6000);
+    });
+    confirmBtn.addEventListener("click", async () => {
+      disarm();
+      btn.disabled = true;
+      try {
+        const resp = await fetch("/api/v1/autotune/reset", {
+          method: "POST",
+          headers: { "X-Mujina-Action": "1" },
+        });
+        const body = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+          setActionStatus(body.error || "Fresh autotune failed (HTTP " + resp.status + ")", false);
+        } else {
+          setActionStatus(body.message || "Fresh autotune started.", true);
+        }
+      } catch (_err) {
+        setActionStatus("Network error while requesting fresh autotune.", false);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  })();

@@ -39,7 +39,10 @@ pub struct ConfigUpdateRequest {
     pub pool_user: String,
     #[serde(default)]
     pub pool_pass: Option<String>,
-    pub autotune: String,
+    /// Autotune setting: omitted keeps the saved value (the UI no longer
+    /// sends it).
+    #[serde(default)]
+    pub autotune: Option<String>,
     /// Fallback pool URL: omitted keeps the saved fallback, empty clears it.
     #[serde(default)]
     pub fallback_pool_url: Option<String>,
@@ -49,6 +52,14 @@ pub struct ConfigUpdateRequest {
     /// Fallback password; omitted or empty keeps the saved one.
     #[serde(default)]
     pub fallback_pool_pass: Option<String>,
+    /// Stratum V2 authority public key for the primary pool: omitted keeps
+    /// the saved key, empty clears it.
+    #[serde(default)]
+    pub pool_authority_pubkey: Option<String>,
+    /// Stratum V2 authority public key for the fallback pool: omitted keeps
+    /// the saved key, empty clears it.
+    #[serde(default)]
+    pub fallback_pool_authority_pubkey: Option<String>,
 }
 
 /// Response body for `POST /api/v1/config`.
@@ -131,7 +142,7 @@ pub(crate) async fn post_config(
     info!(
         path = %state.config_path.display(),
         pool_url = %validated.pool_url,
-        autotune = %validated.autotune,
+        autotune = ?validated.autotune,
         "Saved miner configuration via web UI."
     );
 
@@ -235,8 +246,19 @@ pub struct ValidatedConfig {
     pub pool_url: String,
     pub pool_user: String,
     pub pool_pass: Option<String>,
-    pub autotune: String,
+    /// None keeps the saved autotune setting.
+    pub autotune: Option<String>,
     pub fallback: FallbackUpdate,
+    pub authority_pubkey: KeyUpdate,
+    pub fallback_authority_pubkey: KeyUpdate,
+}
+
+/// Requested change to an optional authority public key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum KeyUpdate {
+    Unchanged,
+    Clear,
+    Set(String),
 }
 
 /// Requested change to the fallback pool settings.
@@ -270,10 +292,16 @@ pub fn validate_config_update(req: &ConfigUpdateRequest) -> Result<ValidatedConf
         }
     };
 
-    let autotune = req.autotune.trim().to_ascii_lowercase();
-    if !matches!(autotune.as_str(), "off" | "auto" | "force") {
-        return Err("autotune must be one of: off, auto, force");
-    }
+    let autotune = match req.autotune.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(v) => {
+            let v = v.to_ascii_lowercase();
+            if !matches!(v.as_str(), "off" | "auto" | "force") {
+                return Err("autotune must be one of: off, auto, force");
+            }
+            Some(v)
+        }
+    };
 
     let fallback = match req.fallback_pool_url.as_deref().map(str::trim) {
         None => FallbackUpdate::Unchanged,
@@ -306,13 +334,40 @@ pub fn validate_config_update(req: &ConfigUpdateRequest) -> Result<ValidatedConf
         }
     };
 
+    let authority_pubkey = validate_key_update(req.pool_authority_pubkey.as_deref())
+        .map_err(|_| "pool_authority_pubkey is not a valid Base58Check authority key")?;
+    let fallback_authority_pubkey = validate_key_update(
+        req.fallback_pool_authority_pubkey.as_deref(),
+    )
+    .map_err(|_| "fallback_pool_authority_pubkey is not a valid Base58Check authority key")?;
+    // A V2 key only makes sense for a V2 pool URL.
+    if matches!(authority_pubkey, KeyUpdate::Set(_))
+        && !crate::stratum_v2::url::is_sv2_url(pool_url)
+    {
+        return Err("pool_authority_pubkey requires a stratum2+tcp:// or sv2:// pool_url");
+    }
+
     Ok(ValidatedConfig {
         pool_url: pool_url.to_string(),
         pool_user: pool_user.to_string(),
         pool_pass,
         autotune,
         fallback,
+        authority_pubkey,
+        fallback_authority_pubkey,
     })
+}
+
+/// Validate an optional authority public key field.
+fn validate_key_update(value: Option<&str>) -> Result<KeyUpdate, ()> {
+    match value.map(str::trim) {
+        None => Ok(KeyUpdate::Unchanged),
+        Some("") => Ok(KeyUpdate::Clear),
+        Some(k) => {
+            crate::stratum_v2::url::decode_authority_key(k).map_err(|_| ())?;
+            Ok(KeyUpdate::Set(k.to_string()))
+        }
+    }
 }
 
 fn has_forbidden_chars(s: &str) -> bool {
@@ -344,10 +399,18 @@ fn validate_pool_url(url: &str) -> Result<(), &'static str> {
     if has_forbidden_chars(url) || url.chars().any(char::is_whitespace) {
         return Err("pool_url contains forbidden characters");
     }
-    let rest = url
-        .strip_prefix("stratum+tcp://")
-        .or_else(|| url.strip_prefix("stratum2+tcp://"))
-        .ok_or("pool_url must start with stratum+tcp:// or stratum2+tcp://")?;
+    let sv2 = crate::stratum_v2::url::is_sv2_url(url);
+    let rest = if let Some(r) = url.strip_prefix("stratum+tcp://") {
+        r
+    } else if sv2 {
+        // Stratum V2 URLs also carry an optional /<authority_pubkey> path;
+        // the SV2 parser checks the host, port, Base58 and checksum.
+        return crate::stratum_v2::url::parse_sv2_url(url)
+            .map(|_| ())
+            .map_err(|_| "pool_url is not a valid Stratum V2 URL (scheme://host:port[/authority_pubkey])");
+    } else {
+        return Err("pool_url must start with stratum+tcp://, stratum2+tcp:// or sv2://");
+    };
 
     if rest.contains('/') || rest.contains('?') || rest.contains('#') || rest.contains('@') {
         return Err("pool_url must be scheme://host:port with no path or credentials");
@@ -430,6 +493,8 @@ pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
     let mut fallback_pool_url = String::new();
     let mut fallback_pool_user = String::new();
     let mut fallback_pool_password_set = false;
+    let mut pool_authority_pubkey = String::new();
+    let mut fallback_pool_authority_pubkey = String::new();
 
     if let Ok(contents) = fs::read_to_string(path) {
         for raw_line in contents.lines() {
@@ -450,6 +515,10 @@ pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
                 "MUJINA_FALLBACK_POOL_URL" => fallback_pool_url = val.to_string(),
                 "MUJINA_FALLBACK_POOL_USER" => fallback_pool_user = val.to_string(),
                 "MUJINA_FALLBACK_POOL_PASS" => fallback_pool_password_set = !val.is_empty(),
+                "MUJINA_POOL_AUTHORITY_PUBKEY" => pool_authority_pubkey = val.to_string(),
+                "MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY" => {
+                    fallback_pool_authority_pubkey = val.to_string()
+                }
                 _ => {}
             }
         }
@@ -480,6 +549,8 @@ pub fn read_env_config_summary(path: &Path) -> ConfigSummary {
         fallback_pool_url,
         fallback_pool_user,
         fallback_pool_password_set,
+        pool_authority_pubkey,
+        fallback_pool_authority_pubkey,
         config_path: path.display().to_string(),
     }
 }
@@ -512,6 +583,8 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
     let mut seen_fb_url = false;
     let mut seen_fb_user = false;
     let mut seen_fb_pass = false;
+    let mut seen_key = false;
+    let mut seen_fb_key = false;
 
     for raw_line in existing.lines() {
         let trimmed = raw_line.trim();
@@ -547,7 +620,10 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
                 }
                 "MUJINA_S9_AUTOTUNE" => {
                     if !seen_autotune {
-                        out_lines.push(format!("MUJINA_S9_AUTOTUNE={}", cfg.autotune));
+                        match &cfg.autotune {
+                            Some(a) => out_lines.push(format!("MUJINA_S9_AUTOTUNE={a}")),
+                            None => out_lines.push(raw_line.to_string()),
+                        }
                         seen_autotune = true;
                     }
                     continue;
@@ -582,6 +658,33 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
                     }
                     continue;
                 }
+                "MUJINA_POOL_AUTHORITY_PUBKEY" => {
+                    if !seen_key {
+                        seen_key = true;
+                        match &cfg.authority_pubkey {
+                            KeyUpdate::Unchanged => out_lines.push(raw_line.to_string()),
+                            KeyUpdate::Clear => {}
+                            KeyUpdate::Set(k) => {
+                                out_lines.push(format!("MUJINA_POOL_AUTHORITY_PUBKEY={k}"))
+                            }
+                        }
+                    }
+                    continue;
+                }
+                "MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY" => {
+                    if !seen_fb_key {
+                        seen_fb_key = true;
+                        // Clearing the fallback pool clears its key too.
+                        match (&cfg.fallback, &cfg.fallback_authority_pubkey) {
+                            (FallbackUpdate::Clear, _) | (_, KeyUpdate::Clear) => {}
+                            (_, KeyUpdate::Set(k)) => {
+                                out_lines.push(format!("MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY={k}"))
+                            }
+                            _ => out_lines.push(raw_line.to_string()),
+                        }
+                    }
+                    continue;
+                }
                 _ => {}
             }
         }
@@ -597,8 +700,17 @@ pub fn update_env_file_atomic(path: &Path, cfg: &ValidatedConfig) -> std::io::Re
     if !seen_pass && let Some(ref p) = cfg.pool_pass {
         out_lines.push(format!("MUJINA_POOL_PASS={p}"));
     }
-    if !seen_autotune {
-        out_lines.push(format!("MUJINA_S9_AUTOTUNE={}", cfg.autotune));
+    if !seen_autotune && let Some(a) = &cfg.autotune {
+        out_lines.push(format!("MUJINA_S9_AUTOTUNE={a}"));
+    }
+    if !seen_key && let KeyUpdate::Set(k) = &cfg.authority_pubkey {
+        out_lines.push(format!("MUJINA_POOL_AUTHORITY_PUBKEY={k}"));
+    }
+    if !seen_fb_key
+        && cfg.fallback != FallbackUpdate::Clear
+        && let KeyUpdate::Set(k) = &cfg.fallback_authority_pubkey
+    {
+        out_lines.push(format!("MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY={k}"));
     }
     if let FallbackUpdate::Set { url, user, pass } = &cfg.fallback {
         if !seen_fb_url {
@@ -822,9 +934,11 @@ mod fallback_config_tests {
             pool_url: "stratum+tcp://main.example.com:3333".into(),
             pool_user: "main.worker".into(),
             pool_pass: None,
-            autotune: "auto".into(),
+            autotune: Some("auto".into()),
             fallback_pool_url: url.map(Into::into),
             fallback_pool_user: user.map(Into::into),
+            pool_authority_pubkey: None,
+            fallback_pool_authority_pubkey: None,
             fallback_pool_pass: pass.map(Into::into),
         }
     }
@@ -945,5 +1059,153 @@ mod fallback_config_tests {
         assert!(!saved.contains("MUJINA_FALLBACK_POOL"));
         assert!(saved.contains("OTHER=1"));
         let _ = fs::remove_file(&path);
+    }
+}
+
+/// Response body for POST /api/v1/autotune/reset.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct AutotuneResetResponse {
+    pub requested: bool,
+    pub message: String,
+}
+
+/// POST /api/v1/autotune/reset: delete the saved autotune profile and restart
+/// the autotuner from Stage 1. CSRF checks run in the router middleware; this
+/// also requires a same-origin Origin or Referer, like reboot.
+pub(crate) async fn post_autotune_reset(headers: HeaderMap) -> Response {
+    if !has_same_origin_header(&headers) {
+        return error_response(
+            StatusCode::FORBIDDEN,
+            "Same-origin Origin or Referer header required",
+        );
+    }
+    super::autotune_reset::request_reset();
+    info!("Fresh autotune requested via API.");
+    (
+        StatusCode::ACCEPTED,
+        Json(AutotuneResetResponse {
+            requested: true,
+            message: "Saved autotune profile cleared; autotuning restarts from Stage 1."
+                .to_string(),
+        }),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod sv2_config_tests {
+    use super::*;
+    use crate::stratum_v2::url::encode_authority_key;
+
+    fn key() -> String {
+        let secp = secp256k1::Secp256k1::new();
+        let sk = secp256k1::SecretKey::from_slice(&[7u8; 32]).unwrap();
+        let (xonly, _) = sk.x_only_public_key(&secp);
+        encode_authority_key(&xonly)
+    }
+
+    fn base(url: &str) -> ConfigUpdateRequest {
+        ConfigUpdateRequest {
+            pool_url: url.into(),
+            pool_user: "main.worker".into(),
+            pool_pass: None,
+            autotune: None,
+            fallback_pool_url: None,
+            fallback_pool_user: None,
+            fallback_pool_pass: None,
+            pool_authority_pubkey: None,
+            fallback_pool_authority_pubkey: None,
+        }
+    }
+
+    #[test]
+    fn accepts_sv2_urls_with_and_without_authority_key() {
+        let k = key();
+        for url in [
+            "sv2://pool.example.com:3336".to_string(),
+            "stratum2+tcp://pool.example.com:3336".to_string(),
+            format!("sv2://pool.example.com:3336/{k}"),
+            format!("stratum2+tcp://[2001:db8::1]:3336/{k}"),
+            "stratum+tcp://pool.example.com:3333".to_string(),
+        ] {
+            assert!(validate_config_update(&base(&url)).is_ok(), "{url}");
+        }
+    }
+
+    #[test]
+    fn rejects_bad_sv2_urls_and_keys() {
+        let k = key();
+        let mut bad_key: Vec<char> = k.chars().collect();
+        bad_key[5] = if bad_key[5] == 'a' { 'b' } else { 'a' };
+        let bad_key: String = bad_key.into_iter().collect();
+        for url in [
+            format!("sv2://pool.example.com:3336/{bad_key}"),
+            "sv2://pool.example.com".to_string(),
+            "sv2://pool.example.com:3336/notakey".to_string(),
+            "sv2://pool.example.com:3336?x=1".to_string(),
+            "http://pool.example.com:3336".to_string(),
+        ] {
+            assert!(validate_config_update(&base(&url)).is_err(), "{url}");
+        }
+
+        // Separate key field: valid key accepted, bad checksum rejected.
+        let mut r = base("sv2://pool.example.com:3336");
+        r.pool_authority_pubkey = Some(k.clone());
+        assert_eq!(
+            validate_config_update(&r).unwrap().authority_pubkey,
+            KeyUpdate::Set(k.clone())
+        );
+        r.pool_authority_pubkey = Some(bad_key);
+        assert!(validate_config_update(&r).is_err());
+
+        // A key on a V1 URL is rejected.
+        let mut r = base("stratum+tcp://pool.example.com:3333");
+        r.pool_authority_pubkey = Some(k);
+        assert!(validate_config_update(&r).is_err());
+    }
+
+    #[test]
+    fn omitted_autotune_keeps_saved_value() {
+        let dir = std::env::temp_dir().join(format!("mujina-autotune-keep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mujina.env");
+        std::fs::write(&path, "MUJINA_S9_AUTOTUNE=auto\n").unwrap();
+        let v = validate_config_update(&base("stratum+tcp://pool.example.com:3333")).unwrap();
+        assert_eq!(v.autotune, None);
+        update_env_file_atomic(&path, &v).unwrap();
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("MUJINA_S9_AUTOTUNE=auto")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn authority_keys_are_saved_to_env_file() {
+        let k = key();
+        let dir = std::env::temp_dir().join(format!("mujina-sv2-key-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("mujina.env");
+        let mut r = base("sv2://pool.example.com:3336");
+        r.pool_authority_pubkey = Some(k.clone());
+        let v = validate_config_update(&r).unwrap();
+        update_env_file_atomic(&path, &v).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains(&format!("MUJINA_POOL_AUTHORITY_PUBKEY={k}")));
+        let summary = read_env_config_summary(&path);
+        assert_eq!(summary.pool_authority_pubkey, k);
+
+        // Empty clears it.
+        let mut r = base("sv2://pool.example.com:3336");
+        r.pool_authority_pubkey = Some(String::new());
+        let v = validate_config_update(&r).unwrap();
+        update_env_file_atomic(&path, &v).unwrap();
+        assert!(
+            !std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("MUJINA_POOL_AUTHORITY_PUBKEY")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -87,8 +87,11 @@ const GROUPS: &[EnvGroup] = &[
         vars: &[
             EnvVar {
                 name: "MUJINA_POOL_URL",
-                summary: "Stratum v1 pool URL. When unset, the daemon runs a \
-                          built-in dummy job source instead.",
+                summary: "Pool URL. stratum+tcp:// selects Stratum V1; \
+                          stratum2+tcp:// or sv2:// selects Stratum V2, \
+                          optionally followed by /<authority_pubkey>. When \
+                          unset, the daemon stays idle (awaiting pool setup) \
+                          with hashboards off until a pool is configured.",
                 default: None,
                 example: Some("stratum+tcp://pool.example.com:3333"),
             },
@@ -123,6 +126,20 @@ const GROUPS: &[EnvGroup] = &[
                 name: "MUJINA_FALLBACK_POOL_PASS",
                 summary: "Worker password for the fallback pool.",
                 default: Some("x"),
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_POOL_AUTHORITY_PUBKEY",
+                summary: "Stratum V2 pool authority public key (Base58Check). \
+                          The encrypted connection fails unless the pool \
+                          proves it holds this key. A key in the URL path wins.",
+                default: None,
+                example: None,
+            },
+            EnvVar {
+                name: "MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY",
+                summary: "Stratum V2 authority public key for the fallback pool.",
+                default: None,
                 example: None,
             },
             EnvVar {

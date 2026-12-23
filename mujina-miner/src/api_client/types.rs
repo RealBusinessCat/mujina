@@ -88,6 +88,9 @@ pub struct AutotunerStatus {
     pub profile_loaded: bool,
     /// True if the autotuner converged and saved a profile during this run.
     pub profile_saved: bool,
+    /// Unix epoch seconds when the saved profile in use was created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_created_unix: Option<u64>,
     /// Per-chain autotuner state.
     pub chains: Vec<AutotunerChainStatus>,
 }

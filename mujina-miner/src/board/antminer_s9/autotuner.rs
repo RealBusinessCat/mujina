@@ -430,6 +430,9 @@ pub struct TuneProfile {
     pub version: u32,
     pub mode: AutotuneMode,
     pub chains: BTreeMap<u8, ChainProfile>,
+    /// Unix epoch seconds when the profile was saved. None for older
+    /// profiles that predate this field (load falls back to the file mtime).
+    pub created_unix: Option<u64>,
 }
 
 impl TuneProfile {
@@ -444,6 +447,9 @@ impl TuneProfile {
         out.push_str("# Mujina Antminer S9 Autotuner Profile\n");
         out.push_str(&format!("version={}\n", self.version));
         out.push_str(&format!("mode={}\n", self.mode.as_str()));
+        if let Some(created) = self.created_unix {
+            out.push_str(&format!("created_unix={created}\n"));
+        }
         for (&chain, cp) in &self.chains {
             out.push_str(&format!("chain.{chain}.voltage_mv={}\n", cp.voltage_mv));
             out.push_str(&format!("chain.{chain}.freq_mhz={}\n", cp.base_freq_mhz));
@@ -477,6 +483,7 @@ impl TuneProfile {
 
         let mut version: Option<u32> = None;
         let mut mode: Option<AutotuneMode> = None;
+        let mut created_unix: Option<u64> = None;
         let mut voltages: BTreeMap<u8, u32> = BTreeMap::new();
         let mut freqs: BTreeMap<u8, u32> = BTreeMap::new();
         let mut chips: BTreeMap<(u8, u8), u32> = BTreeMap::new();
@@ -522,6 +529,17 @@ impl TuneProfile {
                 mode = Some(
                     AutotuneMode::parse(val)
                         .map_err(|e| anyhow!("line {}: invalid mode: {e}", idx + 1))?,
+                );
+                continue;
+            }
+
+            if key == "created_unix" {
+                if created_unix.is_some() {
+                    bail!("line {}: duplicate created_unix key", idx + 1);
+                }
+                created_unix = Some(
+                    val.parse::<u64>()
+                        .map_err(|_| anyhow!("line {}: invalid created_unix {val:?}", idx + 1))?,
                 );
                 continue;
             }
@@ -617,16 +635,18 @@ impl TuneProfile {
             version,
             mode,
             chains,
+            created_unix,
         })
     }
 
     /// Load and validate a profile from disk with a bounded read.
     pub fn load(path: &Path) -> Result<Self> {
         validate_profile_path(path)?;
-        let file = File::open(path)
+        let mut file = File::open(path)
             .with_context(|| format!("failed to open autotuner profile {}", path.display()))?;
         let mut buf = Vec::new();
-        file.take((MAX_PROFILE_BYTES + 1) as u64)
+        (&mut file)
+            .take((MAX_PROFILE_BYTES + 1) as u64)
             .read_to_end(&mut buf)
             .with_context(|| format!("failed to read autotuner profile {}", path.display()))?;
         if buf.len() > MAX_PROFILE_BYTES {
@@ -637,7 +657,17 @@ impl TuneProfile {
         }
         let text = String::from_utf8(buf)
             .with_context(|| format!("profile {} is not valid UTF-8", path.display()))?;
-        Self::parse(&text)
+        let mut profile = Self::parse(&text)?;
+        if profile.created_unix.is_none() {
+            // Older profiles carry no timestamp: use the file modification time.
+            profile.created_unix = file
+                .metadata()
+                .ok()
+                .and_then(|m| m.modified().ok())
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs());
+        }
+        Ok(profile)
     }
 
     /// Atomically write the profile to `path` (temp file in same directory +
@@ -657,7 +687,15 @@ impl TuneProfile {
         let tmp_name = format!(".{file_name}.tmp.{}.{seq}", std::process::id());
         let tmp_path = parent.join(tmp_name);
 
-        let serialized = self.serialize();
+        // Stamp the save time unless the profile already carries one.
+        let mut stamped = self.clone();
+        if stamped.created_unix.is_none() {
+            stamped.created_unix = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()
+                .map(|d| d.as_secs());
+        }
+        let serialized = stamped.serialize();
         let write_result = (|| -> Result<()> {
             let mut file = OpenOptions::new()
                 .write(true)
@@ -719,6 +757,8 @@ pub struct Autotuner {
     stage: AutotunerStage,
     profile_loaded: bool,
     profile_saved: bool,
+    /// Creation time of the saved profile in use or saved this run.
+    profile_created_unix: Option<u64>,
     chains: BTreeMap<u8, ChainState>,
 }
 
@@ -730,6 +770,7 @@ impl Autotuner {
             stage: AutotunerStage::Disabled,
             profile_loaded: false,
             profile_saved: false,
+            profile_created_unix: None,
             chains: BTreeMap::new(),
         }
     }
@@ -769,6 +810,7 @@ impl Autotuner {
             stage: AutotunerStage::Locked,
             profile_loaded: true,
             profile_saved: false,
+            profile_created_unix: None,
             chains,
         }
     }
@@ -803,6 +845,7 @@ impl Autotuner {
             stage,
             profile_loaded: false,
             profile_saved: false,
+            profile_created_unix: None,
             chains,
         })
     }
@@ -846,7 +889,14 @@ impl Autotuner {
             version: PROFILE_VERSION,
             mode: self.config.mode,
             chains,
+            created_unix: None,
         }
+    }
+
+    /// Record the creation time of the loaded profile.
+    pub fn with_profile_created(mut self, created_unix: Option<u64>) -> Self {
+        self.profile_created_unix = created_unix;
+        self
     }
 
     /// Build API-facing status DTO.
@@ -879,6 +929,11 @@ impl Autotuner {
                 .then(|| self.config.profile_path.display().to_string()),
             profile_loaded: self.profile_loaded,
             profile_saved: self.profile_saved,
+            profile_created_unix: if self.stage == AutotunerStage::Locked {
+                self.profile_created_unix
+            } else {
+                None
+            },
             chains,
         }
     }
@@ -955,6 +1010,10 @@ impl Autotuner {
                     match profile.save_atomic(&self.config.profile_path) {
                         Ok(()) => {
                             self.profile_saved = true;
+                            self.profile_created_unix =
+                                TuneProfile::load(&self.config.profile_path)
+                                    .ok()
+                                    .and_then(|p| p.created_unix);
                             info!(
                                 path = %self.config.profile_path.display(),
                                 chains = profile.chains.len(),
@@ -2969,6 +3028,7 @@ mod tests {
             version: PROFILE_VERSION,
             mode: AutotuneMode::Efficiency,
             chains,
+            created_unix: None,
         };
 
         let tmp_dir =
@@ -2977,7 +3037,15 @@ mod tests {
         let path = tmp_dir.join("mujina-tune.conf");
         profile.save_atomic(&path).unwrap();
         let loaded = TuneProfile::load(&path).unwrap();
-        assert_eq!(loaded, profile);
+        // Saving stamps a creation time, so compare the tuning content.
+        assert!(loaded.created_unix.is_some());
+        assert_eq!(
+            TuneProfile {
+                created_unix: None,
+                ..loaded
+            },
+            profile
+        );
 
         // Path traversal rejected.
         assert!(validate_profile_path(Path::new("/boot/../etc/passwd")).is_err());
@@ -3038,6 +3106,7 @@ mod tests {
             version: PROFILE_VERSION,
             mode: AutotuneMode::Efficiency,
             chains,
+            created_unix: None,
         };
         let cfg = test_config(
             AutotuneMode::Efficiency,
@@ -3060,5 +3129,66 @@ mod tests {
                 .tick(Duration::from_secs(30), &[make_snap(6, chips)])
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn profile_timestamp_is_saved_loaded_and_optional() {
+        let mut chains = BTreeMap::new();
+        chains.insert(
+            6,
+            ChainProfile {
+                voltage_mv: 8700,
+                base_freq_mhz: 450,
+                chip_freqs: BTreeMap::new(),
+            },
+        );
+        let profile = TuneProfile {
+            version: PROFILE_VERSION,
+            mode: AutotuneMode::Efficiency,
+            chains,
+            created_unix: None,
+        };
+        let dir = std::env::temp_dir().join(format!(
+            "mujina-profile-time-{}-{}",
+            std::process::id(),
+            TMP_COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("tune.conf");
+
+        // Saving stamps the current time, and loading returns it.
+        let before = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        profile.save_atomic(&path).unwrap();
+        let loaded = TuneProfile::load(&path).unwrap();
+        let created = loaded.created_unix.expect("timestamp saved");
+        assert!(created >= before && created <= before + 60);
+        assert!(fs::read_to_string(&path).unwrap().contains("created_unix="));
+
+        // An explicit timestamp round-trips unchanged.
+        let explicit = TuneProfile {
+            created_unix: Some(1_700_000_000),
+            ..profile.clone()
+        };
+        assert_eq!(
+            TuneProfile::parse(&explicit.serialize())
+                .unwrap()
+                .created_unix,
+            Some(1_700_000_000)
+        );
+
+        // An older profile without the field loads, falling back to file mtime.
+        fs::write(&path, profile.serialize()).unwrap();
+        assert!(!profile.serialize().contains("created_unix="));
+        let old = TuneProfile::load(&path).unwrap();
+        assert!(old.created_unix.is_some());
+        assert_eq!(old.chains, profile.chains);
+
+        // A malformed timestamp is rejected.
+        let bad = format!("{}created_unix=yesterday\n", profile.serialize());
+        assert!(TuneProfile::parse(&bad).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }
