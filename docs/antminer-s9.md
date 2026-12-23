@@ -413,8 +413,10 @@ so the miner boots Mujina without a microSD card inserted.
      fi
      bad=""; bbt=""
      if counts=$(ssh -n root@<miner> "cat /sys/class/mtd/$dev/bad_blocks /sys/class/mtd/$dev/bbt_blocks"); then
-       set -- $counts
-       if [ "$#" -eq 2 ]; then bad=$1; bbt=$2; fi
+       if [ "$(printf '%s\n' "$counts" | grep -c .)" -eq 2 ]; then
+         bad=$(printf '%s\n' "$counts" | sed -n 1p)
+         bbt=$(printf '%s\n' "$counts" | sed -n 2p)
+       fi
      fi
      case "$bad" in ''|*[!0-9]*) bad="" ;; esac
      case "$bbt" in ''|*[!0-9]*) bbt="" ;; esac
