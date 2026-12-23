@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 RealBusinessCat and Mujina contributors
 
 //! Two-stage chain-then-chip autotuner for the Antminer S9.
 //!
@@ -1856,8 +1857,9 @@ fn advance_stage1(
                     return;
                 }
             } else {
-                // A lower voltage often needs a slightly lower clock; give
-                // each voltage below the starting point one fallback.
+                // A lower voltage often needs a lower clock; give each
+                // voltage below the starting point one fallback, two
+                // frequency steps down.
                 let next_f = f.saturating_sub(config.stage1_freq_step_mhz.saturating_mul(2));
                 if v < st.stage1.baseline_voltage_mv
                     && next_f >= config.min_freq_mhz

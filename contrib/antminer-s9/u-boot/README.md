@@ -5,7 +5,7 @@ that `install-nand.sh` writes to NAND `mtd0` and `mtd1`.
 
 | File | Purpose |
 |------|---------|
-| `antminer-s9-nand-boot.patch` | Full delta against U-Boot v2026.04 (OpenWrt's S9 SD-boot patch plus the NAND boot changes below). Apply with `patch -p1`. |
+| `antminer-s9-nand-boot.patch` | Full delta against U-Boot v2026.04 (OpenWrt's `120-antminer-s9-restore-sdboot-capability.patch` plus the NAND boot changes below). Apply with `patch -p1`. The patched U-Boot files are GPL-2.0 or GPL-2.0-or-later; see the note at the top of the patch. |
 | `nand-boot.config` | Kconfig fragment to apply on top of `bitmain_antminer_s9_defconfig`. |
 | `../tools/zynq-spl-nand-emu.py` | Off-rig emulator that runs `boot.bin` + `u-boot.img` through a NAND boot without hardware. |
 

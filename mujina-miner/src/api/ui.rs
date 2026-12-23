@@ -49,7 +49,7 @@ pub async fn get_script() -> Response {
         .into_response()
 }
 
-/// `GET /ui/mujina-logo.svg` — official Mujina wordmark shown in the header.
+/// `GET /ui/mujina-logo.svg` — Mujina wordmark shown in the header.
 pub async fn get_logo() -> Response {
     (
         StatusCode::OK,
@@ -177,7 +177,7 @@ mod tests {
         assert!(STYLE_CSS.contains("grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);"));
     }
 
-    /// The page points at the official Mujina favicon with cache-buster v=4.
+    /// The page points at the Mujina favicon with cache-buster v=4.
     #[test]
     fn favicon_links_use_cache_buster_v4() {
         assert!(INDEX_HTML.contains("href=\"/favicon.png?v=4\""));

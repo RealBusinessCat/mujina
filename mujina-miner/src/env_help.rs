@@ -362,6 +362,28 @@ const GROUPS: &[EnvGroup] = &[
                 default: Some("0"),
                 example: Some("1"),
             },
+            EnvVar {
+                name: "MUJINA_S9_AUTOTUNE",
+                summary: "Two-stage chain-then-chip autotuner: off keeps the \
+                          manual settings, auto loads a valid saved profile \
+                          or tunes and saves one, and force always re-tunes.",
+                default: Some("off"),
+                example: Some("auto"),
+            },
+            EnvVar {
+                name: "MUJINA_S9_AUTOTUNE_MODE",
+                summary: "Autotuner objective: efficiency searches for the \
+                          lowest modeled wall J/TH; balanced favors hashrate.",
+                default: Some("efficiency"),
+                example: Some("balanced"),
+            },
+            EnvVar {
+                name: "MUJINA_S9_TUNE_PROFILE",
+                summary: "File where the autotuner saves its profile and \
+                          reloads it in auto mode (no '..' components).",
+                default: Some("/boot/mujina-tune.conf"),
+                example: None,
+            },
         ],
     },
     EnvGroup {

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 RealBusinessCat and Mujina contributors
 
 //! Thermal safety rail and temperature-driven fan control.
 //!

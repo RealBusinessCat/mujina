@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 RealBusinessCat and Mujina contributors
 
 //! The Mujina [`HashThread`] for one Antminer S9 hashboard.
 //!

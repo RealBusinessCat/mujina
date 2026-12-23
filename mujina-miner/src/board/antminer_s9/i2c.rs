@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 RealBusinessCat and Mujina contributors
 
 //! Minimal blocking Linux i2c-dev access for single-byte transactions.
 //!

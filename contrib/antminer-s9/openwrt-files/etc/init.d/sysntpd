@@ -1,5 +1,9 @@
 #!/bin/sh /etc/rc.common
 # Copyright (C) 2011 OpenWrt.org
+# SPDX-License-Identifier: GPL-2.0-only
+# From OpenWrt package/utils/busybox/files/sysntpd. Modified 2026-12 for the
+# Mujina S9 rootfs overlay: jail ntpd only when the kernel has PID namespaces,
+# and always drop privileges.
 
 START=98
 

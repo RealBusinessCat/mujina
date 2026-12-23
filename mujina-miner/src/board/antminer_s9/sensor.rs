@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2019 Braiins Systems s.r.o. (portions adapted from
+//   bosminer-am1-s9 and the zynq-io-am1-s9 s9io documentation)
+// Copyright (C) 2026 RealBusinessCat and Mujina contributors
 
 //! Hashboard temperature sensor, read through a BM1387's I2C master.
 //!

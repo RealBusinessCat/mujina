@@ -1217,7 +1217,7 @@ mod tests {
         assert!(html.contains(
             r#"href="https://256foundation.org/" target="_blank" rel="noopener noreferrer""#
         ));
-        // The header logo links to the official Mujina site in a new tab.
+        // The header logo links to the Mujina site in a new tab.
         assert!(
             html.contains(
                 r#"href="https://mujina.org/" target="_blank" rel="noopener noreferrer""#

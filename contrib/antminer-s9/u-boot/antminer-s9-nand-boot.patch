@@ -1,3 +1,10 @@
+Mujina Antminer S9 microSD + NAND boot for U-Boot v2026.04.
+Includes OpenWrt package/boot/uboot-zynq/patches/
+120-antminer-s9-restore-sdboot-capability.patch, with NAND boot changes
+added 2026-12. Licensed under the terms of each patched U-Boot file
+(GPL-2.0 or GPL-2.0-or-later, see their SPDX lines), not under the
+repository's GPL-3.0-or-later.
+
 diff -ruN a/arch/arm/dts/bitmain-antminer-s9.dts b/arch/arm/dts/bitmain-antminer-s9.dts
 --- a/arch/arm/dts/bitmain-antminer-s9.dts
 +++ b/arch/arm/dts/bitmain-antminer-s9.dts
