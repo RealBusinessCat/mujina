@@ -1089,7 +1089,8 @@ pub(crate) async fn post_autotune_reset(headers: HeaderMap) -> Response {
         StatusCode::ACCEPTED,
         Json(AutotuneResetResponse {
             requested: true,
-            message: "Saved autotune profile cleared; autotuning restarts from Stage 1."
+            message: "Fresh autotune requested. Within a few seconds the saved profile is \
+                      deleted and tuning restarts from Stage 1 at the configured settings."
                 .to_string(),
         }),
     )
