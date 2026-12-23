@@ -621,13 +621,20 @@ restarted: its supply is turned off, then it is reset, enumerated and
 brought up again at the configured voltage. At most two restarts per
 board per run:
 
-1. The first keeps the supply off for 10 s and comes back at the
+1. The first keeps the supply off for 60 s and comes back at the
    configured clocks.
-2. The second keeps it off for 30 s, comes back at 300 MHz and steps the
-   clock up 50 MHz at a time to the configured clock, checking each step.
+2. The second keeps it off for 60 s too, comes back at 300 MHz and steps
+   the clock up 50 MHz at a time to the configured clock, checking each
+   step.
 
 These are precautions, not a proven cure; the values are named constants
-at the top of the restart code. A board that is not clean at the
+at the top of the restart code. On the test miner, one stuck board stayed
+slow after its supply was off for 6 to 16 s, while about a minute off at
+the wall brought all three boards back (one try of each). Turning one
+board off in software has not been shown to equal a wall power cut. A
+board that is not hashing within 120 s of its supply coming back on
+counts as a failed restart. A stop or reboot during the off time ends
+the restart at once and leaves the supply off. A board that is not clean at the
 configured settings is restarted before it walks down. After a failed
 walk and a restart, it walks to 8.00 V instead, when 8.00 V lies between
 the saved and the configured voltage. After the second restart it stays
@@ -649,7 +656,7 @@ The saved profile file is never changed. Each chain's
 | `held` | Running the saved settings. |
 | `fallback` | Running 8.00 V because the saved voltage didn't hold. |
 | `baseline` | Back on the configured settings because the tuned settings didn't hold. |
-| `below_expected` | Still below its expected speed after the last restart. |
+| `below_expected` | Still below its expected speed after the last restart. `resume_reason` ends with "Turn the miner off at the wall for about a minute, then turn it back on." |
 
 The log says "Tuned settings didn't hold after restart" with the voltage.
 
@@ -998,6 +1005,7 @@ in `mujina-records.json` next to `MUJINA_CONFIG_PATH` (normally
 | `version-rolling bits` | The pool does not allow enough version rolling for 4 midstates. Set `MUJINA_S9_MIDSTATES=1`. |
 | `CHAIN SHUT DOWN` / `Chain fault` | A thermal, sensor or work FIFO fault. Check airflow and temperatures; boards stay off until restart. |
 | `Fan failure: stopping all chains.` | Fans stopped reporting RPM. Check fans. |
+| `J… is still below its expected speed after the last restart` | A hashboard stayed slow after both software restarts (60 s with its supply off each). Turn the miner off at the wall for about a minute, then turn it back on. This helped once on the test miner; it is not a proven cure. |
 | `hw_errors` rising | Nonces that fail software verification: unstable chips, often frequency too high for the voltage, or heat. Lower `MUJINA_S9_FREQ_MHZ`. |
 | `duplicates` rising | Nonces the chips reported again for the same work. They are dropped and are not hardware errors. |
 | `Chain responses dropped for bad CRC.` | Signal integrity problem on the chain. |

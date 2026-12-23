@@ -2213,22 +2213,26 @@ impl ResumeOutcome {
 }
 
 // Hashboard restart settings, kept together so they are easy to change once
-// more is known. They are precautions, not a proven cure: in one test a
-// restart at the configured settings brought two stuck boards back to full
-// rate and left the third slow.
-/// Supply-off time of the first restart, which brings the board back at its
-/// configured voltage and clocks.
-const RESTART_OFF: Duration = Duration::from_secs(10);
-/// Supply-off time of the second and last restart.
-const SLOW_RESTART_OFF: Duration = Duration::from_secs(30);
+// more is known. They are precautions, not a proven cure. On the test
+// miner, a restart with the supply off for 6 to 16 s left one stuck board
+// slow, while about 62 s off at the wall brought all three back to full
+// rate (one try of each). Turning one board's supply off in software has
+// not been shown to equal a wall power cut.
+/// Supply-off time of both restarts. The first brings the board back at
+/// its configured voltage and clocks, the second at a low clock.
+const RESTART_OFF: Duration = Duration::from_secs(60);
 /// Clock the second restart starts at (never above the configured clock).
 const SLOW_RESTART_START_MHZ: u32 = 300;
 /// Clock step back up to the configured clock after the second restart,
 /// each step checked before the next.
 const SLOW_RESTART_STEP_MHZ: u32 = 50;
-/// A restarted board that is not hashing again within this long is given up
-/// on (its restart failed and it stays off).
-const RESTART_TIMEOUT: Duration = Duration::from_secs(120);
+/// A restarted board that is not hashing again within this long after its
+/// supply comes back on is given up on (the restart failed). The full
+/// bring-up takes about 10 s; the rest is margin.
+const RESTART_BRINGUP_TIMEOUT: Duration = Duration::from_secs(120);
+/// What to do when a board is still slow after the last restart.
+const WALL_POWER_ADVICE: &str =
+    "Turn the miner off at the wall for about a minute, then turn it back on.";
 /// Fallback voltage tried after the saved one didn't hold, when it lies
 /// between the saved and the configured voltage.
 const FALLBACK_VOLTAGE_MV: u32 = 8_000;
@@ -2532,6 +2536,12 @@ fn finish_resume(
     actions: &mut Vec<TuneAction>,
 ) {
     restore_resume_difficulty(config, chain, st, actions);
+    // Software restarts are used up: say plainly what still may help.
+    let reason = if outcome == ResumeOutcome::BelowExpected {
+        format!("{reason}. Still below expected speed after the last restart. {WALL_POWER_ADVICE}")
+    } else {
+        reason
+    };
     r.set_outcome(outcome, reason);
     r.step = ResumeStep::Done;
     log_outcome(chain, st, r);
@@ -2548,7 +2558,7 @@ fn log_outcome(chain: u8, st: &ChainState, r: &ResumeState) {
         ResumeOutcome::BelowExpected => warn!(
             chain,
             reason = %r.reason,
-            "J{chain} is still below its expected speed after the last restart; leaving it at {now_v:.2} V and {} MHz.",
+            "J{chain} is still below its expected speed after the last restart; leaving it at {now_v:.2} V and {} MHz. {WALL_POWER_ADVICE}",
             st.base_freq_mhz
         ),
         _ => warn!(
@@ -2578,10 +2588,11 @@ fn restart_board(
     let slow = r.restarts == 1;
     r.restarts += 1;
     let base_f = st.stage1.baseline_freq_mhz;
-    let (off, start) = if slow {
-        (SLOW_RESTART_OFF, SLOW_RESTART_START_MHZ.min(base_f))
+    let off = RESTART_OFF;
+    let start = if slow {
+        SLOW_RESTART_START_MHZ.min(base_f)
     } else {
-        (RESTART_OFF, base_f)
+        base_f
     };
     warn!(
         chain,
@@ -2722,7 +2733,7 @@ fn advance_resume(
                 };
                 let reason = r.reason.clone();
                 r.set_outcome(ResumeOutcome::Walking, reason);
-            } else if *waited >= RESTART_TIMEOUT {
+            } else if *waited >= RESTART_OFF + RESTART_BRINGUP_TIMEOUT {
                 let reason = format!("the restart didn't bring it back ({})", r.reason);
                 finish_resume(
                     config,
@@ -4923,6 +4934,28 @@ mod tests {
     }
 
     #[test]
+    fn the_restart_timeout_counts_from_when_the_supply_comes_back() {
+        let (_dir, _path, mut tuner) = resume_tuner_for("resume-slow-up", &[6]);
+        let mut b = board(6);
+        b.stuck = true;
+        b.lost_mask = true;
+        b.cure_at = 1;
+        let mut boards = [b];
+        let mut t = 0;
+        while boards[0].restarts.is_empty() {
+            drive(&mut tuner, &mut boards, t, 1);
+            t += 1;
+        }
+        // 60 s off, then a bring-up of 110 s: longer than 120 s in total,
+        // but inside the bring-up limit counted after the supply is back.
+        assert_eq!(RESTART_OFF, Duration::from_secs(60));
+        boards[0].down_ticks = (60 + 110) / 2;
+        drive(&mut tuner, &mut boards, t, 600);
+        assert_eq!(boards[0].restarts.len(), 1);
+        assert_eq!(state_of(&tuner, 6), "held");
+    }
+
+    #[test]
     fn a_board_that_needs_the_second_restart_ramps_its_clock_and_stays_at_baseline() {
         let (_dir, _path, mut tuner) = resume_tuner_for("resume-second", &[6]);
         let mut b = board(6);
@@ -4932,10 +4965,7 @@ mod tests {
         let mut boards = [b];
         drive(&mut tuner, &mut boards, 0, 700);
         let b = &boards[0];
-        assert_eq!(
-            b.restarts,
-            vec![(RESTART_OFF, 450), (SLOW_RESTART_OFF, 300)]
-        );
+        assert_eq!(b.restarts, vec![(RESTART_OFF, 450), (RESTART_OFF, 300)]);
         // Clock back up in steps at 8.2 V, never above the configured clock.
         let clocks: Vec<u32> = b
             .log
@@ -4973,10 +5003,14 @@ mod tests {
         assert_eq!((j8.v, j8.freqs[0]), (8_200, 450));
         let st = chain_status(&tuner, 8);
         assert_eq!(st.resume_state.as_deref(), Some("below_expected"));
+        let reason = st.resume_reason.unwrap_or_default();
+        assert!(reason.contains("below the chip ticket target"), "{reason}");
         assert!(
-            st.resume_reason
-                .unwrap_or_default()
-                .contains("below the chip ticket target")
+            reason.ends_with(
+                "Still below expected speed after the last restart. \
+                 Turn the miner off at the wall for about a minute, then turn it back on."
+            ),
+            "{reason}"
         );
         // No restart loop.
         drive(&mut tuner, &mut boards, 700, 600);

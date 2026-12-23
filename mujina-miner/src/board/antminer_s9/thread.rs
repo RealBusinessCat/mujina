@@ -538,6 +538,12 @@ impl<H: ChainHardware> HashLoop<H> {
                 match self.commands.try_recv() {
                     Ok(Command::Tune(TuneCommand::Restart { off, pll_hz })) => {
                         if let Err(e) = self.restart_chain(off, pll_hz) {
+                            // A stop request during the supply-off time or
+                            // the bring-up ends the restart: stop as usual,
+                            // with the supply left off.
+                            if self.stop.load(Ordering::SeqCst) {
+                                return Exit::Stop;
+                            }
                             return Exit::RestartFailed(format!("{e:#}"));
                         }
                     }
@@ -1190,13 +1196,10 @@ mod tests {
         fn power_off(&mut self) {
             self.powered_off.store(true, Ordering::SeqCst);
         }
-        fn restart(
-            &mut self,
-            _abort: &AtomicBool,
-            off: Duration,
-            pll_hz: u32,
-        ) -> Result<Restarted> {
+        fn restart(&mut self, abort: &AtomicBool, off: Duration, pll_hz: u32) -> Result<Restarted> {
             self.restarts.lock().push((off, pll_hz));
+            // The supply-off wait, as the hardware does it.
+            super::super::sleep_or_abort(off, abort)?;
             if self.fail_restart {
                 return Err(anyhow!("chips did not answer"));
             }
@@ -1298,7 +1301,7 @@ mod tests {
         let telemetry = Arc::clone(&rig.telemetry);
         wait_for("difficulty 16", || telemetry.lock().chip_difficulty == 16).await;
         tune.send(TuneCommand::Restart {
-            off: Duration::from_secs(10),
+            off: Duration::from_millis(10),
             pll_hz: 300_000_000,
         })
         .unwrap();
@@ -1306,7 +1309,7 @@ mod tests {
         wait_for("difficulty 64", || telemetry.lock().chip_difficulty == 64).await;
         assert_eq!(
             *rig.sim.restarts.lock(),
-            vec![(Duration::from_secs(10), 300_000_000)]
+            vec![(Duration::from_millis(10), 300_000_000)]
         );
         assert!(!rig.sim.powered_off.load(Ordering::SeqCst));
         assert!(telemetry.lock().running);
@@ -1324,7 +1327,7 @@ mod tests {
         rig.thread
             .tune_handle()
             .send(TuneCommand::Restart {
-                off: Duration::from_secs(10),
+                off: Duration::from_millis(10),
                 pll_hz: 450_000_000,
             })
             .unwrap();
@@ -1342,6 +1345,35 @@ mod tests {
                 .contains("restart failed")
         );
         assert!(!rig.stop.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn a_stop_during_the_restart_off_time_exits_promptly_with_the_supply_off() {
+        let rig = rig(Sim::default());
+        rig.thread
+            .tune_handle()
+            .send(TuneCommand::Restart {
+                off: Duration::from_secs(60),
+                pll_hz: 450_000_000,
+            })
+            .unwrap();
+        // Let the hash loop reach the off time, then ask it to stop.
+        while rig.sim.restarts.lock().is_empty() {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let asked = std::time::Instant::now();
+        rig.stop.store(true, Ordering::SeqCst);
+        rig.join.join().unwrap();
+        assert!(
+            asked.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            asked.elapsed()
+        );
+        assert!(rig.sim.powered_off.load(Ordering::SeqCst));
+        let t = rig.telemetry.lock();
+        assert!(!t.running);
+        assert!(t.fault.is_none(), "a stop is not a failed restart");
+        assert!(rig.faults.lock().is_empty());
     }
 
     #[test]
