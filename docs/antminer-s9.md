@@ -842,8 +842,13 @@ The header, `/api/v1/feed` and `/metrics` report one explicit state
 plus a human-readable `state_reason`:
 
 - `booting`: the daemon is starting up or warming the hashboards.
-- `awaiting_pool_setup`: no pool URL or worker is configured; the
-  hashboards stay off.
+- `awaiting_pool_setup`: no pool URL or worker is configured, or the
+  primary pool's settings are invalid (for example a malformed Stratum
+  V2 address or authority key edited by hand); the hashboards stay off.
+  The reason, and `pool.setup_error` in the feed, say what is wrong
+  without showing the URL, worker or password. An invalid fallback pool
+  is skipped instead: the miner mines on the primary without failover
+  and reports the problem the same way.
 - `tuning_chains`: autotuner Stage 1, sweeping chain voltage and base
   frequency.
 - `tuning_chips`: autotuner Stage 2, trimming per-chip frequencies.

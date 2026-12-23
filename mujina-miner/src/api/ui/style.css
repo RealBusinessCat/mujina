@@ -616,6 +616,11 @@ tbody tr:last-child td {
   opacity: 0;
 }
 
+.pool-setup-error {
+  font-size: 13px;
+  padding: 4px 0;
+}
+
 .status-ok { color: var(--status-green); }
 .status-err { color: var(--status-red); }
 

@@ -91,11 +91,18 @@ impl Daemon {
             transport_rxs.push(cpu_rx);
         }
 
-        // Without a primary pool URL and worker the daemon idles in
-        // "Awaiting pool setup" and serves only the API and web UI.
-        let pool_ready = pool_configured();
+        // Without a valid primary pool URL and worker the daemon idles in
+        // "Awaiting pool setup" and serves only the API and web UI. Pool
+        // settings are checked here, before any hashboard starts, so a bad
+        // hand-edited setting cannot stop the daemon before the web UI is up.
+        let plan = PoolPlan::from_vars(|k| env::var(k).ok());
+        if let Some(problem) = &plan.problem {
+            warn!("Pool settings problem: {problem}");
+            set_pool_setup_error(problem.clone());
+        }
+        let pool_ready = plan.primary.is_some();
         if !pool_ready {
-            info!("Awaiting pool setup: no pool URL or worker configured; hashboards stay off.");
+            info!("Awaiting pool setup: no valid pool URL and worker; hashboards stay off.");
         }
 
         // Inject the Antminer S9 platform device if enabled and a pool is configured
@@ -133,17 +140,8 @@ impl Daemon {
         let (source_event_tx, source_event_rx) = mpsc::channel::<SourceEvent>(100);
         let (source_cmd_tx, source_cmd_rx) = mpsc::channel(10);
 
-        if pool_ready && let Ok(pool_url) = env::var("MUJINA_POOL_URL") {
-            // pool_configured() already checked that the worker is set.
-            let pool_user = env::var("MUJINA_POOL_USER").unwrap_or_default();
-            let pool_pass = env::var("MUJINA_POOL_PASS").unwrap_or_else(|_| "x".to_string());
-
-            let primary_spec = PoolSpec {
-                url: pool_url.clone(),
-                user: pool_user,
-                pass: pool_pass,
-                authority_key: env::var("MUJINA_POOL_AUTHORITY_PUBKEY").ok(),
-            };
+        if let Some(primary) = plan.primary {
+            let pool_url = primary.spec.url.clone();
 
             // Optionally wrap with ForcedRateSource for testing
             if let Some(forced_rate_config) = ForcedRateConfig::from_env() {
@@ -156,7 +154,7 @@ impl Daemon {
                 let (inner_event_tx, inner_event_rx) = mpsc::channel::<SourceEvent>(100);
                 let (inner_cmd_tx, inner_cmd_rx) = mpsc::channel::<SourceCommand>(10);
 
-                let stratum_name = self.spawn_pool(&primary_spec, inner_cmd_rx, inner_event_tx)?;
+                let stratum_name = self.spawn_pool(primary, inner_cmd_rx, inner_event_tx);
 
                 // Create and spawn wrapper (uses outer channels from above)
                 let forced_rate = ForcedRateSource::new(
@@ -182,22 +180,18 @@ impl Daemon {
                         error!("Forced rate wrapper error: {}", e);
                     }
                 });
-            } else if let Some(fallback) = FallbackPool::from_env(&primary_spec.user) {
+            } else if let Some(fallback) = plan.fallback {
                 // Primary + fallback behind a failover switch.
-                info!(fallback_url = %fallback.url, "Fallback pool configured.");
+                let (fallback_url, fallback_user) =
+                    (fallback.spec.url.clone(), fallback.spec.user.clone());
+                info!(fallback_url = %fallback_url, "Fallback pool configured.");
                 let (p_event_tx, p_event_rx) = mpsc::channel::<SourceEvent>(100);
                 let (p_cmd_tx, p_cmd_rx) = mpsc::channel::<SourceCommand>(10);
                 let (f_event_tx, f_event_rx) = mpsc::channel::<SourceEvent>(100);
                 let (f_cmd_tx, f_cmd_rx) = mpsc::channel::<SourceCommand>(10);
 
-                let fallback_spec = PoolSpec {
-                    url: fallback.url.clone(),
-                    user: fallback.user.clone(),
-                    pass: fallback.pass,
-                    authority_key: env::var("MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY").ok(),
-                };
-                let name = self.spawn_pool(&primary_spec, p_cmd_rx, p_event_tx)?;
-                self.spawn_pool(&fallback_spec, f_cmd_rx, f_event_tx)?;
+                let name = self.spawn_pool(primary, p_cmd_rx, p_event_tx);
+                self.spawn_pool(fallback, f_cmd_rx, f_event_tx);
                 let failover_source = FailoverSource::new(
                     PoolLink {
                         event_rx: p_event_rx,
@@ -212,8 +206,8 @@ impl Daemon {
                     self.shutdown.clone(),
                     FailoverPolicy::default(),
                     pool_url.clone(),
-                    fallback.url,
-                    fallback.user,
+                    fallback_url,
+                    fallback_user,
                 );
 
                 source_reg_tx
@@ -232,7 +226,7 @@ impl Daemon {
                 });
             } else {
                 // Direct stratum source (no wrapper)
-                let name = self.spawn_pool(&primary_spec, source_cmd_rx, source_event_tx)?;
+                let name = self.spawn_pool(primary, source_cmd_rx, source_event_tx);
 
                 source_reg_tx
                     .send(SourceRegistration {
@@ -244,8 +238,9 @@ impl Daemon {
                     .await?;
             }
         } else {
-            // No pool configured: stay idle with no job source, so nothing is
-            // hashed. The web UI stays available for pool setup.
+            // No valid pool: stay idle with no job source, so nothing is
+            // hashed. The web UI stays available for pool setup and shows
+            // any settings problem found above.
             info!("Awaiting pool setup: set the pool URL and worker in the web UI, then reboot.");
             drop(source_event_tx);
             drop(source_cmd_rx);
@@ -372,11 +367,6 @@ pub fn pool_configured_from(get: impl Fn(&str) -> Option<String>) -> bool {
     set("MUJINA_POOL_URL") && set("MUJINA_POOL_USER")
 }
 
-/// True when the running process has a primary pool URL and worker.
-pub fn pool_configured() -> bool {
-    pool_configured_from(|k| env::var(k).ok())
-}
-
 /// Settings for one pool, Stratum V1 or V2.
 #[derive(Clone, Debug)]
 struct PoolSpec {
@@ -393,38 +383,140 @@ struct PoolSpec {
 fn resolve_authority_key(
     parsed: &crate::stratum_v2::url::Sv2Url,
     configured: Option<&str>,
-) -> anyhow::Result<Option<crate::stratum_v2::url::AuthorityKey>> {
+) -> Result<Option<crate::stratum_v2::url::AuthorityKey>, String> {
     if parsed.authority_key.is_some() {
         return Ok(parsed.authority_key);
     }
     match configured.map(str::trim).filter(|k| !k.is_empty()) {
         None => Ok(None),
+        // The error text names only what is wrong, never the key itself.
         Some(k) => crate::stratum_v2::url::decode_authority_key(k)
             .map(Some)
-            .map_err(|e| anyhow::anyhow!("authority public key: {e}")),
+            .map_err(|e| e.to_string()),
     }
 }
 
+/// A pool whose settings passed the startup checks.
+struct ReadyPool {
+    spec: PoolSpec,
+    /// Parsed Stratum V2 settings; None for a Stratum V1 pool.
+    sv2: Option<crate::job_source::stratum_v2::Sv2PoolConfig>,
+}
+
+impl ReadyPool {
+    /// Checks a pool's settings. Stratum V2 URLs and authority keys are
+    /// parsed here; a Stratum V1 URL is checked when it connects, and a bad
+    /// one only fails (and retries) that connection. Error messages never
+    /// contain the URL, worker or password.
+    fn check(spec: PoolSpec) -> Result<Self, String> {
+        use crate::stratum_v2::url::{is_sv2_url, parse_sv2_url};
+        if !is_sv2_url(&spec.url) {
+            return Ok(Self { spec, sv2: None });
+        }
+        let parsed =
+            parse_sv2_url(&spec.url).map_err(|e| format!("invalid Stratum V2 pool URL: {e}"))?;
+        let authority_key = resolve_authority_key(&parsed, spec.authority_key.as_deref())?;
+        let sv2 = crate::job_source::stratum_v2::Sv2PoolConfig {
+            url: spec.url.clone(),
+            parsed,
+            user_identity: spec.user.clone(),
+            authority_key,
+        };
+        Ok(Self {
+            spec,
+            sv2: Some(sv2),
+        })
+    }
+}
+
+/// The pools to mine with, decided before any hashboard starts.
+///
+/// - No primary URL or worker: no pools, no problem (fresh install).
+/// - Bad primary: no pools, so the miner idles in "Awaiting pool setup"
+///   and the web UI shows the problem. It does not mine on the fallback
+///   alone, so a typo never sends hashrate somewhere unexpected.
+/// - Bad fallback only: mine on the primary without failover, and show
+///   the problem so the user can fix the fallback.
+#[derive(Default)]
+struct PoolPlan {
+    primary: Option<ReadyPool>,
+    fallback: Option<ReadyPool>,
+    /// What is wrong with the pool settings, for the log and the web UI.
+    problem: Option<String>,
+}
+
+impl PoolPlan {
+    fn from_vars(get: impl Fn(&str) -> Option<String>) -> Self {
+        if !pool_configured_from(&get) {
+            return Self::default();
+        }
+        let primary = PoolSpec {
+            url: get("MUJINA_POOL_URL").unwrap_or_default(),
+            user: get("MUJINA_POOL_USER").unwrap_or_default(),
+            pass: get("MUJINA_POOL_PASS").unwrap_or_else(|| "x".to_string()),
+            authority_key: get("MUJINA_POOL_AUTHORITY_PUBKEY"),
+        };
+        let primary = match ReadyPool::check(primary) {
+            Ok(p) => p,
+            Err(e) => {
+                return Self {
+                    problem: Some(format!(
+                        "Primary pool not started: {e}. Fix the pool settings, then reboot."
+                    )),
+                    ..Self::default()
+                };
+            }
+        };
+        let fallback = FallbackPool::from_vars(&get, &primary.spec.user).map(|f| PoolSpec {
+            url: f.url,
+            user: f.user,
+            pass: f.pass,
+            authority_key: get("MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY"),
+        });
+        match fallback.map(ReadyPool::check) {
+            Some(Err(e)) => Self {
+                primary: Some(primary),
+                fallback: None,
+                problem: Some(format!(
+                    "Fallback pool not started: {e}. Mining on the primary pool \
+                     without failover until the fallback settings are fixed."
+                )),
+            },
+            fallback => Self {
+                primary: Some(primary),
+                fallback: fallback.and_then(Result::ok),
+                problem: None,
+            },
+        }
+    }
+}
+
+/// Pool settings problem found at startup, shown by the web UI.
+static POOL_SETUP_ERROR: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+fn set_pool_setup_error(problem: String) {
+    let _ = POOL_SETUP_ERROR.set(problem);
+}
+
+/// Pool settings problem found at startup, if any. Never contains the pool
+/// URL, worker or password.
+pub fn pool_setup_error() -> Option<&'static str> {
+    POOL_SETUP_ERROR.get().map(String::as_str)
+}
+
 impl Daemon {
-    /// Starts a pool source for `spec`, choosing Stratum V1 or V2 by the URL
-    /// scheme. Returns the source name for registration.
+    /// Starts a checked pool's source, Stratum V1 or V2. Returns the source
+    /// name for registration.
     fn spawn_pool(
         &self,
-        spec: &PoolSpec,
+        pool: ReadyPool,
         cmd_rx: mpsc::Receiver<SourceCommand>,
         event_tx: mpsc::Sender<SourceEvent>,
-    ) -> anyhow::Result<String> {
-        if crate::stratum_v2::url::is_sv2_url(&spec.url) {
-            let parsed = crate::stratum_v2::url::parse_sv2_url(&spec.url)
-                .map_err(|e| anyhow::anyhow!("invalid Stratum V2 pool URL: {e}"))?;
-            let authority_key = resolve_authority_key(&parsed, spec.authority_key.as_deref())?;
+    ) -> String {
+        let spec = pool.spec;
+        if let Some(sv2) = pool.sv2 {
             let source = crate::job_source::stratum_v2::StratumV2Source::new(
-                crate::job_source::stratum_v2::Sv2PoolConfig {
-                    url: spec.url.clone(),
-                    parsed,
-                    user_identity: spec.user.clone(),
-                    authority_key,
-                },
+                sv2,
                 cmd_rx,
                 event_tx,
                 self.shutdown.clone(),
@@ -435,7 +527,7 @@ impl Daemon {
                     error!("Stratum V2 source error: {}", e);
                 }
             });
-            return Ok(name);
+            return name;
         }
 
         let source = StratumV1Source::new(
@@ -456,7 +548,7 @@ impl Daemon {
                 error!("Stratum v1 source error: {}", e);
             }
         });
-        Ok(name)
+        name
     }
 }
 
@@ -468,10 +560,6 @@ struct FallbackPool {
 }
 
 impl FallbackPool {
-    fn from_env(primary_user: &str) -> Option<Self> {
-        Self::from_vars(|k| env::var(k).ok(), primary_user)
-    }
-
     /// Builds from a variable lookup; None when no fallback URL is set.
     /// The worker defaults to the primary pool's worker.
     fn from_vars(get: impl Fn(&str) -> Option<String>, primary_user: &str) -> Option<Self> {
@@ -539,5 +627,89 @@ mod pool_setup_tests {
             "MUJINA_POOL_USER" => Some("worker.1".into()),
             _ => None,
         }));
+    }
+}
+
+#[cfg(test)]
+mod pool_plan_tests {
+    use super::PoolPlan;
+    use std::collections::HashMap;
+
+    fn plan(pairs: &[(&str, &str)]) -> PoolPlan {
+        let map: HashMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        PoolPlan::from_vars(|k| map.get(k).cloned())
+    }
+
+    const PASS: &str = "s3cret-pass";
+
+    #[test]
+    fn fresh_install_has_no_pools_and_no_problem() {
+        let p = plan(&[]);
+        assert!(p.primary.is_none() && p.fallback.is_none() && p.problem.is_none());
+    }
+
+    #[test]
+    fn valid_pools_start_with_failover() {
+        let p = plan(&[
+            ("MUJINA_POOL_URL", "stratum2+tcp://pool.example.com:3336"),
+            ("MUJINA_POOL_USER", "worker.1"),
+            (
+                "MUJINA_FALLBACK_POOL_URL",
+                "stratum+tcp://backup.example.com:3333",
+            ),
+        ]);
+        assert!(p.problem.is_none());
+        assert!(p.primary.as_ref().unwrap().sv2.is_some());
+        let f = p.fallback.unwrap();
+        assert!(f.sv2.is_none(), "a V1 fallback needs no SV2 settings");
+        assert_eq!(f.spec.user, "worker.1");
+    }
+
+    #[test]
+    fn bad_primary_idles_and_explains_without_secrets() {
+        for (url, key) in [
+            ("sv2://pool.example.com:notaport", ""),
+            ("sv2://bad_host!:3336", ""),
+            ("sv2://pool.example.com:3336", "not-a-key"),
+        ] {
+            let p = plan(&[
+                ("MUJINA_POOL_URL", url),
+                ("MUJINA_POOL_USER", "worker.1"),
+                ("MUJINA_POOL_PASS", PASS),
+                ("MUJINA_POOL_AUTHORITY_PUBKEY", key),
+                (
+                    "MUJINA_FALLBACK_POOL_URL",
+                    "stratum+tcp://backup.example.com:3333",
+                ),
+            ]);
+            assert!(p.primary.is_none() && p.fallback.is_none(), "{url}");
+            let problem = p.problem.expect("problem reported");
+            assert!(problem.starts_with("Primary pool not started"), "{problem}");
+            for secret in [PASS, "worker.1", "pool.example.com", "not-a-key"] {
+                assert!(!problem.contains(secret), "{problem} leaks {secret}");
+            }
+        }
+    }
+
+    #[test]
+    fn bad_fallback_mines_on_the_primary_alone() {
+        let p = plan(&[
+            ("MUJINA_POOL_URL", "stratum+tcp://pool.example.com:3333"),
+            ("MUJINA_POOL_USER", "worker.1"),
+            ("MUJINA_FALLBACK_POOL_URL", "sv2://backup.example.com:3336"),
+            ("MUJINA_FALLBACK_POOL_PASS", PASS),
+            ("MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY", "not-a-key"),
+        ]);
+        assert!(p.primary.is_some());
+        assert!(p.fallback.is_none());
+        let problem = p.problem.expect("problem reported");
+        assert!(
+            problem.starts_with("Fallback pool not started"),
+            "{problem}"
+        );
+        assert!(!problem.contains(PASS) && !problem.contains("not-a-key"));
     }
 }

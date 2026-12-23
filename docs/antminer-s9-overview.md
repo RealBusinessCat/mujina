@@ -331,10 +331,6 @@ method.
 - **Bring-up watches the fans only at the start.** Chains start one at
   a time, and fan speed is not checked again until all chains are up.
   The chips get no work during bring-up, so they produce little heat.
-- **A bad pool setting can stop the daemon.** A malformed Stratum V2
-  address or authority key edited by hand into the settings file stops
-  the daemon before the web UI starts. Pool settings saved from the web
-  UI are validated, so this only happens with hand edits.
 - **The SD image recipe is not in this repository.** The guide covers
   installing Mujina on a running Braiins OS or on the project's own
   image, but the scripts that build the OpenWrt image (kernel config,

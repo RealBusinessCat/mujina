@@ -516,6 +516,9 @@
           ? "Primary (fallback standing by)"
           : "Primary";
     el("pool-worker").textContent = pool.worker || "—";
+    // A pool the daemon refused to start (invalid settings); plain text only.
+    el("pool-setup-error").textContent = pool.setup_error || "";
+    el("pool-setup-error").hidden = !pool.setup_error;
     const hasFallback = Boolean(pool.fallback_url);
     el("pool-fallback-row").hidden = !hasFallback;
     if (hasFallback) {

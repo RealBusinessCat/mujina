@@ -101,6 +101,8 @@
           <div class="kv"><span class="k">Difficulty</span><span id="pool-diff" class="v mono">—</span></div>
           <div class="kv"><span class="k">Shares (Sub / Acc / Rej / Stale)</span><span id="pool-shares" class="v mono">—</span></div>
         </div>
+        <!-- Shown only when a pool was not started because its settings are invalid. -->
+        <div id="pool-setup-error" class="pool-setup-error status-err" role="alert" hidden></div>
         <!-- Shown only while the running daemon has a fallback pool. -->
         <div class="pool-row" id="pool-fallback-row" hidden>
           <div class="pool-status"><span id="fallback-status-badge" class="badge badge-muted">—</span></div>

@@ -163,6 +163,10 @@ pub struct PoolSummary {
     /// Fallback pool state: "active", "standby", or "disconnected".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_status: Option<String>,
+    /// Problem with the pool settings found at startup (a pool that was not
+    /// started). Never contains the URL, worker or password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub setup_error: Option<String>,
 }
 
 /// Share counters for the active pool.
@@ -368,6 +372,7 @@ pub fn build_live_feed(
                 }
                 .to_string()
             }),
+            setup_error: crate::daemon::pool_setup_error().map(str::to_string),
         },
         autotuner,
         fans,
@@ -430,10 +435,11 @@ pub fn derive_miner_state(telemetry: &MinerTelemetry, rebooting: bool) -> (Miner
     // 0. No pool configured: the daemon starts no hashboards and no job
     // source, so report the idle setup state instead of booting or fault.
     if telemetry.sources.is_empty() && !rebooting {
-        return (
-            MinerState::AwaitingPoolSetup,
-            "No pool configured — enter a pool below to start mining".to_string(),
-        );
+        let reason = match crate::daemon::pool_setup_error() {
+            Some(problem) => problem.to_string(),
+            None => "No pool configured — enter a pool below to start mining".to_string(),
+        };
+        return (MinerState::AwaitingPoolSetup, reason);
     }
 
     // 1. Fault states (thermal trip, all chains stopped, persistent no-boards).
