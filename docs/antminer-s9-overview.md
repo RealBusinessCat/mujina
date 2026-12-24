@@ -271,13 +271,14 @@ loaded.
 ### Pools: fallback and Stratum V2
 
 An optional fallback pool stays connected alongside the primary.
-Mining moves to the fallback 30 s after the primary disconnects (a
-Stratum V1 pool that stays connected but stops sending work is noticed
-after 2 minutes), and moves back after the primary has been stable for 2
-minutes. Pools can
-also use native Stratum V2 over its encrypted Noise connection, with an
-optional pool authority key that protects against man-in-the-middle
-attacks.
+Mining moves to the fallback once the primary has had no work for 30 s,
+and moves back after the primary has been stable for 2 minutes. A
+disconnect starts the 30 s at once. If the primary stays connected but
+stops sending work, the miner first drops that connection, after 2
+minutes on Stratum V1 or 5 minutes on Stratum V2, and the 30 s starts
+then. Pools can also use native Stratum V2 over its encrypted Noise
+connection, with an optional pool authority key that protects against
+man-in-the-middle attacks.
 
 - Fallback: [`failover.rs`](../mujina-miner/src/job_source/failover.rs)
 - Stratum V2: [`stratum_v2/`](../mujina-miner/src/stratum_v2/) and

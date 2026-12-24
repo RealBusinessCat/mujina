@@ -672,8 +672,12 @@ connects to both pools and keeps both connections open, but only the
 active pool's jobs are hashed. Mining moves to the fallback once the
 primary has had no usable work for 30 s, and moves back after the
 primary has delivered work continuously for 2 min, so a flapping
-primary cannot bounce the miner back and forth. Shares always go to the
-pool that issued their job. The logic is in
+primary cannot bounce the miner back and forth. A disconnect starts the
+30 s at once. If the primary stays connected but stops sending work, the
+daemon first drops the connection, after 2 min without a new job on
+Stratum V1, or 5 min without a new job or an accepted share on
+Stratum V2, and the 30 s starts then. Shares always go to the pool that
+issued their job. The logic is in
 `mujina-miner/src/job_source/failover.rs`.
 
 **Stratum V2.** A pool URL starting with `stratum2+tcp://` or `sv2://`
