@@ -248,7 +248,7 @@ boot (a one-hour average) use the same verified nonces.
 The dashboard also has an **On** / **Off** switch in each hashboard
 row, in connector order (J6, J7, J8), which takes effect at the next
 start. It shows the best efficiency since boot, a one-hour average that
-starts empty at every program start; and shows the energy used since
+starts empty at every program start, and the energy used since
 boot with its estimated cost. The cost uses a power price you can save,
 and until you do it uses a US average of 0.18 dollars per kWh: the US
 residential average for the 12 months ending October 2026, from the
