@@ -14,11 +14,51 @@ the [Antminer S9 guide](antminer-s9.md) before running anything.
 
 ## Contents
 
+- [Glossary for first-time owners](#glossary-for-first-time-owners)
 - [What it is and why it matters](#what-it-is-and-why-it-matters)
 - [Status at a glance](#status-at-a-glance)
 - [What works](#what-works)
 - [How it was tested](#how-it-was-tested)
 - [Known limitations and next steps](#known-limitations-and-next-steps)
+
+## Glossary for first-time owners
+
+Short explanations of words used on this page and in the
+[Antminer S9 guide](antminer-s9.md) and
+[Antminer S9 results](antminer-s9-results.md).
+
+- **Hashboard (chain).** One of the three boards inside the miner that
+  hold the mining chips. The S9's three hashboard connectors are called
+  J6, J7 and J8. Each board has 63 BM1387 chips.
+- **Hashrate (TH/s).** How many hashes the miner computes per second, in
+  trillions (terahashes). Higher is faster.
+- **Nonce.** A result a chip reports when it finds a hash that meets a
+  set target. This port checks every nonce in software before counting
+  it, and the hashrate figures here are counted from those checked
+  nonces.
+- **Share.** A nonce good enough to send to the pool as proof of work.
+  The pool accepts or rejects each share.
+- **Rejected share.** A share the pool did not accept. 0 is best.
+- **Hardware error (hw_errors).** A nonce that failed the software
+  check, often a sign of chips running too fast for their voltage or
+  getting too hot.
+- **Duplicate.** A nonce a chip reported twice for the same work. It is
+  dropped and never sent to the pool.
+- **Wall power (W).** The power the whole miner draws from the outlet,
+  including the power supply and fans, measured here with a plug-in
+  meter.
+- **Efficiency (J/TH).** Joules of energy per trillion hashes, here
+  wall watts divided by hashrate. Lower is better.
+- **Autotuner.** The part of Mujina that tries voltage and clock
+  settings on its own, keeps the efficient ones, saves them and reuses
+  them on later starts. When it has finished it is **locked**.
+- **Soak.** A long test run, here 24 hours, used to check stability.
+- **SD card and NAND.** The miner can boot from a microSD card, or from
+  the NAND flash chip built into its control board.
+- **Stratum V1 and Stratum V2.** The protocols miners use to talk to a
+  pool. V1 is the older, widely used one; V2 is newer and encrypted.
+- **Fallback pool.** A second pool that takes over if the main
+  (primary) pool stops working.
 
 ## What it is and why it matters
 
@@ -39,19 +79,22 @@ older hardware.
 
 ## Status at a glance
 
+All results are from one Antminer S9i with one power supply.
+
 | Area | Status |
 |---|---|
-| Hashing on all three hashboards | Works; every nonce is checked in software |
-| Stability, fixed settings | 24-hour soak completed: 0 hardware errors, 0 rejected shares, no restarts |
-| Efficiency, fixed settings | 75.9 J/TH at the wall over 24 hours (9.149 TH/s, 694.1 W) |
-| Efficiency, autotuned | About 74.4 J/TH over 7.28 h after the tuner locked (interim, build `f40c4b1`); the 24-hour autotuned soak has not finished yet |
-| Fan, thermal and power safety | Works; cutoff and fan logic covered by unit tests |
-| Status web UI, JSON feed, Prometheus | Works; no login |
-| Stratum V1 pools | Works on live pools |
-| Fallback pool | Works; switching logic covered by unit tests |
-| Stratum V2 | Implemented and tested against a mock pool; not yet run against a live pool |
-| Booting without Braiins OS (SD card, NAND) | SD boot used for the measured runs; earlier versions of the NAND installer run three times on the live S9i, which then booted and mined from NAND for 57 minutes; the current installer, including its backup and restore, tested with mocks only |
-| Hardware coverage | One Antminer S9i fully tested; one short S9j hashboard test, from notes made at the time with no log; plain S9 (batch 6+) expected to work but untested |
+| Hashing on all three hashboards | Works. Every nonce is checked in software before it counts. |
+| Stability with fixed settings | A 24-hour soak finished with 0 hardware errors, 0 rejected shares and no restarts. |
+| Efficiency with fixed settings | 75.9 J/TH measured at the wall over 24 hours (9.149 TH/s, 694.1 W). |
+| Efficiency with the autotuner | About 74.4 J/TH over 7.28 hours after the tuner locked. This is an interim figure from build `f40c4b1`. The 24-hour soak with the autotuner: TBD-SOAK. |
+| Start-up on the final build | Nine start-up tests passed, and none of the nine needed a board restart. |
+| Fan, heat and power safety | Works. The cutoff and fan logic are covered by unit tests. |
+| Status web page, JSON feed, Prometheus metrics | Working. There is no login. |
+| Stratum V1 pools | Works on live pools. |
+| Fallback pool | Works. The logic that switches pools is covered by unit tests. |
+| Stratum V2 | Built and tested against a mock pool; not yet run against a live pool. |
+| Booting without Braiins OS (SD card or NAND) | The measured runs booted from an SD card. Earlier versions of the NAND installer were run three times on the live S9i, which then booted and mined from NAND for 57 minutes. The current installer, including its backup and restore, has been tested with mock tools only. |
+| Hardware coverage | One Antminer S9i fully tested. One short test on one hashboard of an S9j, known only from notes made at the time, with no log kept. The plain S9 (batch 6 and later) is expected to work but has not been tested. |
 
 ## What works
 
@@ -202,6 +245,17 @@ verified nonces over the last minute; the total is their sum, and the
 rolling averages, the efficiency figures and the best efficiency since
 boot (a one-hour average) use the same verified nonces.
 
+The dashboard also has an **On** / **Off** switch in each hashboard
+row, in connector order (J6, J7, J8), which takes effect at the next
+start. It shows the best efficiency since boot, a one-hour average that
+starts empty at every program start; and shows the energy used since
+boot with its estimated cost. The cost uses a power price you can save,
+and until you do it uses a US average of 0.18 dollars per kWh: the US
+residential average for the 12 months ending October 2026, from the
+EIA Electric Power Monthly, Table 5.3. A fallback pool row shows a
+fallback that is saved for the next start as well as one that is
+loaded.
+
 - UI: [`mujina-miner/src/api/ui/`](../mujina-miner/src/api/ui/) and
   [`ui.rs`](../mujina-miner/src/api/ui.rs)
 - Feed, state model and metrics:
@@ -291,7 +345,7 @@ has the pieces that are specific to the S9:
 | 24-hour soak, fixed settings | 450 / 375 / 450 MHz, 8.20 V | 9.149 TH/s, 694.1 W, **75.9 J/TH**; 0 hardware errors, 0 duplicates, 0 rejected shares, no restarts |
 | Braiins OS+ on the same unit (informal reference) | Settings not recorded | about 9.1 TH/s, 699 W, about 77 J/TH, from Braiins OS+'s own power estimate, not a wall meter |
 | Current autotuner, 7.28 h after the snapshot (build `f40c4b1`) | 463 / 375 / 463 MHz base, 7.95 V, 70 °C fan target | 8.987 TH/s, 668.7 W (wall meter), **about 74.4 J/TH**; 0 hardware errors, 0 new duplicates, 0 rejected shares |
-| Current autotuner, short snapshot 26 minutes after lock | 463 / 375 / 463 MHz base, 7.95 V | dashboard 5-minute reading (share-based estimate) 9.39 TH/s, 71.2 J/TH; nonce counts over about the same 5 minutes give 9.04 TH/s and about 74.0 J/TH |
+| Current autotuner, short snapshot 26 minutes after lock (build `f40c4b1`) | 463 / 375 / 463 MHz base, 7.95 V | nonce counts over about 5 minutes: 9.04 TH/s, about 74.0 J/TH. The dashboard's older share-based 5-minute estimate read 9.39 TH/s, 71.2 J/TH. A 5-minute window is too short to judge efficiency; use the 7.28-hour row |
 
 The Braiins OS+ row is a brief reading of its own estimate, not a
 controlled comparison, and nothing here shows that Mujina is more
@@ -303,6 +357,34 @@ roughly 0.5 of the 1.5 J/TH), and the build changed too. The tuned run
 is also shorter (7.28 h against 24 h). The tuned profile gives up about
 1.8 % of hashrate. A 24-hour soak with the autotuned profile has not
 finished, so there is no tuned 24-hour figure yet.
+The short snapshot row is a 5-minute window and is not an efficiency
+result. All figures in the table are from one S9i with one power
+supply.
+
+### Nine start-up tests on the final build
+
+On 2026-12-23 the final build (`c6507db`) with the saved autotuned
+profile (463 / 375 / 463 MHz base, 7.95 V) was started nine times on the
+same S9i: three cold starts from power off, three service restarts and
+three reboots. All nine passed. None of the nine needed a board
+restart. Each start reached 95 % of the tuned hashrate (8.54 TH/s)
+82-88 s after the program started, and every board reached its saved
+7.95 V between 8 min 07 s and 8 min 23 s after the program started. The
+30-minute holds that followed averaged 9.304-9.433 TH/s, counted from
+nonces.
+
+One start, start 6 (a reboot), has no feed samples from 8:21:53 to
+8:42:29 PM ET, 20 min 36 s inside its hold, because the computer
+recording the samples restarted. For that stretch the hold is checked
+by the miner's own log, its nonce and share counters and the stored
+history of the plug meter, not by feed samples, and the hold is
+measured over 32 min 47 s instead of 30 minutes. One earlier boot was
+cut short by a fault in the test script, not by the miner, and is not
+counted.
+
+The clock ramp at each board start is a precaution, not a proven cure.
+The cause of the slow boards seen earlier is still unproven.
+
 The fixed-settings soak averaged 9.149 TH/s,
 about 68 % of the S9i's 13.5 TH/s rating, because the settings favor
 efficiency over hashrate. See
@@ -339,10 +421,14 @@ method.
 - **Known issue: slow boards after a start at the saved voltage
   (2026-12-23).** With build `f40c4b1`, starting straight at the saved
   7.95 V left boards slow every time it was tried. The new code starts
-  the boards at 8.20 V and steps down to the saved voltage; it has
-  passed simulated tests only so far and has not been run on a miner.
-  In our test, a stuck board needed the miner turned off at the wall
-  for about a minute and a start at 8.20 V.
+  the boards at 8.20 V and steps down to the saved voltage, and ramps
+  each board's clock up at every start. On the final build, nine
+  start-up tests on the same S9i all passed with no board restart (see
+  [Nine start-up tests on the final
+  build](#nine-start-up-tests-on-the-final-build)). The start-up ramp is
+  a precaution, not a proven cure, and the cause of the slow boards is
+  still unproven. In our earlier test, a stuck board needed the miner
+  turned off at the wall for about a minute and a start at 8.20 V.
 - **Stratum V2 not tested live.** It passes its tests against a mock
   pool but has not mined on a real Stratum V2 pool. Next: run it
   against a public Stratum V2 pool and record share acceptance.
@@ -379,10 +465,11 @@ method.
 - **Bring-up watches the fans only at the start.** Chains start one at
   a time, and fan speed is not checked again until all chains are up.
   The chips get no work during bring-up, so they produce little heat.
-- **The SD image recipe is not in this repository.** The guide covers
-  installing Mujina on a running Braiins OS or on the project's own
-  image, but the scripts that build the OpenWrt image (kernel config,
-  device tree, FPGA bitstream packaging) are not included yet.
+- **The project's own SD image is not published.** No SD card image
+  from this project is offered for download. The guide covers
+  installing Mujina on a running Braiins OS, but the scripts that build
+  the project's OpenWrt image (kernel config, device tree, FPGA
+  bitstream packaging) are not in this repository.
 - **Large files.** `autotuner.rs` (about 3,700 lines) and the S9
   `mod.rs` (about 2,700 lines) do too much in one place. Next: split
   the autotuner into its stages and the profile file format, and move

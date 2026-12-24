@@ -102,6 +102,11 @@ UI so a pool can be entered there.
   grep -H . /sys/class/uio/uio*/name
   ```
 
+- An SD card image or installed system that meets the points above.
+  This project's own SD image is not published: no SD card image from
+  this project is offered for download, and the scripts that build it
+  are not in this repository. The persistent install below puts Mujina
+  on a running Braiins OS instead.
 - Root access over SSH, and a way to copy files to the miner (`scp`).
 - A static ARMv7 musl build of `mujina-minerd` (see
   [Building from source](#building-from-source)). Being static, it runs
@@ -900,9 +905,13 @@ window's chips.
 Known issue (2026-12-23): with build `f40c4b1`, starting straight at
 the saved 7.95 V left boards slow every time it was tried. The walk
 above, which starts at the configured 8.20 V and steps down, is the
-fix. It has passed simulated tests only so far and has not been run on
-a miner. In our test, a stuck board needed the miner turned off at the
-wall for about a minute and a start at 8.20 V.
+fix. On the final build, nine start-up tests on one S9i (three cold
+starts, three service restarts and three reboots) all passed, and none
+needed a board restart (see
+[Antminer S9 results](antminer-s9-results.md)). The start ramp is a
+precaution, not a proven cure, and the cause of the slow boards is still
+unproven. In our earlier test, a stuck board needed the miner turned
+off at the wall for about a minute and a start at 8.20 V.
 
 The saved profile file is never changed. Each chain's
 `autotuner.chains[]` entry in the API reports `saved_voltage_v`,
@@ -981,6 +990,11 @@ cargo build --release --locked --target armv7-unknown-linux-musleabihf --bin muj
 
 The binary is `target/armv7-unknown-linux-musleabihf/release/mujina-minerd`.
 Check it with `file`: it should say `ELF 32-bit ... ARM ... statically linked`.
+
+The SHA-256 of the binary depends on the folder the source is built in,
+because a dependency records its build path inside the binary. Two
+builds of the same commit match only when they were built in the same
+folder, so a different hash does not by itself mean a different build.
 
 ## Bring-up sequence
 
@@ -1152,7 +1166,12 @@ The page at `/` refreshes every 5 s and shows:
   button (asks "For real?" before it acts).
 - **Pool & Shares:** one row per pool with its status badge, URL,
   worker, difficulty and submitted / accepted / rejected / stale shares.
-  A fallback pool row appears when one is configured. **Edit** opens the
+  A fallback pool row appears when one is loaded or saved. A fallback
+  saved for the next start shows a **Not loaded** badge and "Applies
+  after reboot"; if the saved fallback differs from the loaded one, the
+  loaded pool keeps its real status and a note names the saved one; a
+  fallback cleared in the settings shows "Removed after reboot" while
+  it is still loaded. **Edit** opens the
   pool form (primary and fallback URL, worker, password and optional
   Stratum V2 authority key). **Save** writes the settings to
   `MUJINA_CONFIG_PATH` and offers **Reboot Now**, because pool changes

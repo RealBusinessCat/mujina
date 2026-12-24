@@ -6,7 +6,8 @@ control. This page collects the measured results behind the Antminer S9
 support described in [antminer-s9.md](antminer-s9.md).
 
 All results below come from one live-tested Antminer S9i (13.5T) with
-three 63-chip hashboards. Other units will differ.
+three 63-chip hashboards, powered by one power supply. Other units and
+power supplies will differ.
 
 ## Summary
 
@@ -15,7 +16,8 @@ three 63-chip hashboards. Other units will differ.
   own U-Boot configuration. The FPGA bitstream it loads is still the
   `s9io` 1.0.2 bitstream from Braiins OS 22.08.1 (build `0x5FCA47E9`);
   see [Requirements](antminer-s9.md#requirements). The scripts that
-  build the SD and NAND images are not in this repository yet.
+  build the SD and NAND images are not in this repository, and this
+  project's own SD image is not published.
   `contrib/antminer-s9/pin-mac.sh` keeps an SD card's Ethernet MAC
   address across re-flashes, and `contrib/antminer-s9/install-nand.sh`
   installs a verified SD setup onto the onboard NAND flash. It backs
@@ -70,10 +72,11 @@ three 63-chip hashboards. Other units will differ.
   credit for the whole difference, and the tuned run is shorter. The
   tuned profile gives up about 1.8 % of hashrate. This is an interim
   figure, not a soak: no 24-hour result with an autotuned profile
-  exists yet. A dashboard 5-minute reading shortly after the lock
-  showed 71.2 J/TH; that is the dashboard's share-based five-minute
-  estimate, and nonce counts over about the same five minutes give
-  9.04 TH/s and about 74.0 J/TH.
+  exists yet; the autotuned 24-hour result is TBD-SOAK. A dashboard
+  5-minute reading shortly after the lock showed 71.2 J/TH; that is
+  the dashboard's older share-based five-minute estimate, and nonce
+  counts over about the same five minutes give 9.04 TH/s and about
+  74.0 J/TH. A five-minute window is too short to judge efficiency.
 
 ## Measurement methodology
 
@@ -260,19 +263,21 @@ stayed between 667.5 and
 ### Short snapshot after the lock
 
 The `/api/v1/feed` snapshot taken 26 minutes after the lock is kept
-here for reference. Its 5-minute average is the dashboard's
-share-based five-minute estimate; nonce counts over about the same five
-minutes give 9.04 TH/s and about 74.0 J/TH. The 7.28-hour average above
-is the better guide.
+here for reference. Nonce counts over about five minutes around the
+snapshot give 9.04 TH/s and about 74.0 J/TH. Its 5-minute averages are
+the dashboard's older share-based five-minute estimate, from a build
+before the dashboard measured hashrate from verified nonces. A
+five-minute window is too short to judge efficiency; the 7.28-hour
+average above is the better guide.
 
 | Metric | Snapshot, 26 minutes after the lock |
 |---|---|
 | Hashrate, live | 9.213 TH/s |
-| Hashrate, 5-minute average (dashboard, share-based estimate) | 9.39 TH/s |
+| Hashrate, 5-minute average (dashboard, older share-based estimate) | 9.39 TH/s |
 | Hashrate, nonce count over about the same 5 minutes | 9.04 TH/s (about 74.0 J/TH at 669 W) |
 | Power | 669.2 W estimated by the power model; the wall meter read about the same (669.1 W) |
 | Efficiency, live | 72.6 J/TH |
-| Efficiency, 5-minute average (dashboard, share-based estimate) | 71.2 J/TH |
+| Efficiency, 5-minute average (dashboard, older share-based estimate) | 71.2 J/TH |
 | Shares since boot | 1,587 submitted, 1,587 accepted, 0 rejected, 0 stale |
 | Die temperature J6 / J7 / J8 | 69.5 / 59.3 / 70.1 °C |
 | Fans | 2,220 RPM at 70 % |
@@ -306,31 +311,93 @@ Notes:
   (55 %) are low even at 8.20 V. This is one miner and one run.
 - Known issue (2026-12-23): with build `f40c4b1`, starting straight at
   the saved 7.95 V left boards slow every time it was tried. The new
-  code starts the boards at 8.20 V and steps down to the saved voltage;
-  it has passed simulated tests only so far and has not been run on a
-  miner. In our test, a stuck board needed the miner turned off at the
-  wall for about a minute and a start at 8.20 V.
+  code starts the boards at 8.20 V and steps down to the saved voltage,
+  and ramps each board's clock up at every start. On the final build,
+  nine start-up tests all passed with no board restart (see
+  [Nine start-up tests on the final
+  build](#nine-start-up-tests-on-the-final-build)). The start-up ramp is
+  a precaution, not a proven cure, and the cause of the slow boards is
+  still unproven. In our earlier test, a stuck board needed the miner
+  turned off at the wall for about a minute and a start at 8.20 V.
+
+## Nine start-up tests on the final build
+
+On 2026-12-23 the final build (`c6507db`) with the saved autotuned
+profile (463 / 375 / 463 MHz base, 7.95 V) was started nine times on
+the same S9i with the same power supply: three cold starts from power
+off, three service restarts and three reboots. The pass limits were: the
+miner reaches 95 % of the tuned hashrate (8.54 TH/s) and every board
+reaches its saved 7.95 V and saved clock within 10 minutes of the
+program start; the 30-minute hold that follows averages at least
+8.54 TH/s with no return to 8.20 V; and each board averages at least
+90 % of its tuned rate. Hold averages are counted from nonces, weighted
+by the chip difficulty in force, not taken from dashboard readings.
+
+| Start | Type | Time to 95 % (8.54 TH/s) | Boards at 7.95 V | Board restarts | 30-minute hold, TH/s | Mean wall W |
+|---|---|---:|---|---:|---:|---:|
+| 1 | cold | 87 s | 8 min 23 s | 0 | 9.330 | 670.2 |
+| 2 | service restart | 83 s | 8 min 15 s | 0 | 9.304 | 671.0 |
+| 3 | reboot | 88 s | 8 min 21 s | 0 | 9.376 | 670.8 |
+| 4 | cold | 84 s | 8 min 15 s | 0 | 9.394 | 671.1 |
+| 5 | service restart | 88 s | 8 min 15 s | 0 | 9.406 | 672.3 |
+| 6 | reboot | 82 s | 8 min 23 s (J7 at 8 min 07 s) | 0 | 9.409 (hold of 32 min 47 s, see below) | 672.07 |
+| 7 | cold | 84 s | 8 min 16 s | 0 | 9.375 | 670.6 |
+| 8 | service restart | 86 s | 8 min 16 s | 0 | 9.433 | 670.5 |
+| 9 | reboot | 85 s | 8 min 14 s | 0 | 9.404 | 670.4 |
+
+All nine starts passed, and 0 of the 9 needed a board restart. Across
+the nine, 95 % was reached in 82-88 s, every board reached 7.95 V
+between 8 min 07 s and 8 min 23 s, and the holds averaged
+9.304-9.433 TH/s. No board ended above 7.95 V or returned to 8.20 V
+during a hold. No shares were rejected. Hardware errors: 1 on J7 in
+start 1 and 1 on J6 in start 7, none in the other starts.
+
+Start 6 has a gap in the feed samples. The computer that recorded the
+feed samples restarted, and no feed samples survive from 8:21:53 to
+8:42:29 PM ET, 20 min 36 s inside start 6's hold. The miner was not
+touched and kept running the same program. For that stretch the hold is
+checked by the miner's own continuous log (no board restart and no
+voltage change after 7.95 V), its nonce and share counters, and the
+stored history of the plug meter (readings between 670.8 and 674.2 W),
+not by feed samples. Start 6's hold is therefore measured over
+32 min 47 s instead of 30 minutes. One earlier boot was cut short by a
+fault in the test script, not by the miner, and is not counted.
+
+These tests show that the final build starts reliably on this one S9i
+with this one power supply. The clock ramp at each board start is a
+precaution, not a proven cure, and the cause of the slow boards seen
+with build `f40c4b1` is still unproven.
 
 ## Untuned vs. autotuned (24-hour comparison)
 
 The untuned column is the completed 24-hour fixed-setting soak above
-(450 / 375 / 450 MHz, 8.20 V). The autotuned column waits for a 24-hour
+(450 / 375 / 450 MHz, 8.20 V). The autotuned column is for the 24-hour
 soak with the profile from the
-[autotuner after the lock](#autotuner-after-the-lock) section, which is
-running on the same hardware and has not finished. Every autotuned
-value stays pending until it does.
+[autotuner after the lock](#autotuner-after-the-lock) section, on the
+same S9i and power supply, which has not been evaluated here. Every
+autotuned value is marked TBD-SOAK until it is filled in.
 
 | Metric (24 h) | Untuned baseline | Autotuned (chain, then chip) |
 |---|---|---|
-| Settings | 450 / 375 / 450 MHz, 8.20 V | 463 / 375 / 463 MHz base, 7.95 V (24-hour result pending) |
-| Nonce-rate TH/s (24 h realized) | 9.149 (API average 9.184) | [PENDING AUTOTUNED 24H SOAK] |
-| Wall W | 694.1 (24 h average) | [PENDING AUTOTUNED 24H SOAK] |
-| J/TH (wall, nonce rate) | 75.9 | [PENDING AUTOTUNED 24H SOAK] |
-| Duplicates | 0 | [PENDING AUTOTUNED 24H SOAK] |
-| hw_errors | 0 | [PENDING AUTOTUNED 24H SOAK] |
-| below_target (cumulative) | 48 | [PENDING AUTOTUNED 24H SOAK] |
-| Stale (cumulative) | 93 | [PENDING AUTOTUNED 24H SOAK] |
-| Pool rejects | 0 | [PENDING AUTOTUNED 24H SOAK] |
-| Hottest die since boot | 69.75 °C (during warmup); ~64-66 °C after warmup | [PENDING AUTOTUNED 24H SOAK] |
-| Restarts | 0 | [PENDING AUTOTUNED 24H SOAK] |
-| Pool events | 1 brief pool timeout, reconnected in the same second, no chain interruption | [PENDING AUTOTUNED 24H SOAK] |
+| Build | `d62a1b3`, fixed settings | TBD-SOAK |
+| Settings | 450 / 375 / 450 MHz, 8.20 V | 463 / 375 / 463 MHz base, 7.95 V (TBD-SOAK) |
+| Duration | 23 h 58 m | TBD-SOAK |
+| Nonce-rate TH/s (24 h realized) | 9.149 (API average 9.184) | TBD-SOAK |
+| Wall W | 694.1 (24 h average) | TBD-SOAK |
+| J/TH (wall, nonce rate) | 75.9 | TBD-SOAK |
+| Shares submitted | 22,473 | TBD-SOAK |
+| Duplicates | 0 | TBD-SOAK |
+| hw_errors | 0 | TBD-SOAK |
+| below_target (cumulative) | 48 | TBD-SOAK |
+| Stale (cumulative) | 93 | TBD-SOAK |
+| Pool rejects | 0 | TBD-SOAK |
+| Hottest die since boot | 69.75 °C (during warmup); ~64-66 °C after warmup | TBD-SOAK |
+| Restarts | 0 | TBD-SOAK |
+| Pool events | 1 brief pool timeout, reconnected in the same second, no chain interruption | TBD-SOAK |
+
+Both columns are from one S9i with one power supply. If the autotuned
+column comes out lower in J/TH than the untuned baseline, the tuner
+does not get credit for the whole difference: the build and the fan
+target (65 °C untuned, 70 °C tuned) also changed between the two runs.
+Nothing in this comparison shows that Mujina is more efficient than
+Braiins OS+.
