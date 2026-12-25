@@ -51,7 +51,10 @@ UI so a pool can be entered there.
 > - **Secure SSH access.** The steps below log in as `root` over SSH.
 >   Before you expose the miner on a network, set a root password
 >   (`passwd`) or install your SSH public key, if the image does not
->   already do so.
+>   already do so. On the
+>   [SD card image](../contrib/antminer-s9/image/README.md#defaults-and-warnings),
+>   password login stays on with the published password until you change
+>   that password, even after you add a key.
 > - **Not affiliated.** Antminer and Bitmain are names of Bitmain
 >   Technologies; Braiins and Braiins OS are names of Braiins Systems.
 >   They are used only to identify compatible hardware and software.

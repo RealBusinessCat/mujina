@@ -84,6 +84,11 @@ files and the login and web UI defaults.
 
 - The miner gets its address by DHCP. The hostname is `mujina-s9`.
 - **Default root password: change it first.** On first boot the image turns on SSH password login for root on all network interfaces, with the published default password `mujina`. Anyone who can reach the miner can log in as root with it. Connect the miner only to a trusted wired network, log in, and run `passwd` before anything else. Adding a key to `authorized_keys` on the boot partition does **not** turn password login off; once your key works, turn it off with `uci set dropbear.@dropbear[0].PasswordAuth='off'; uci set dropbear.@dropbear[0].RootPasswordAuth='off'; uci commit dropbear; /etc/init.d/dropbear restart`.
+  - After adding your key to `authorized_keys`, reboot the miner (the key is copied in at boot).
+  - Before turning password login off, keep your current SSH session open and check in a second terminal that `ssh -o PasswordAuthentication=no root@mujina-s9` logs in with the key.
+  - If you lock yourself out, power the miner off, correct `authorized_keys` on the card's boot partition from a computer, and boot again.
+  - Flashing the image again may not reset the password or the login settings: the image file ends before the area of the card that holds saved settings. For a full reset, copy `mujina.env` and `mac-address.txt` off the card, overwrite the whole card with zeros (a quick format is not enough), then flash it. That brings back the default password and password login.
+  - These steps match the image's files and settings but have not yet been run on a miner.
 - **No firewall.** The image runs no firewall. Never forward port 22 or 80 to the internet, and never put the miner on a guest, public or shared network.
 - **Web UI and API have no login.** The web UI, JSON feed and metrics listen on all interfaces, port 80 (`0.0.0.0:80`), over plain HTTP. Anyone who can reach the port can, without a password, change the pool (and so who gets paid), the fans, voltage and tuning, or reboot the miner, and pool settings travel unencrypted. Use it only on a network you trust. Set `MUJINA_API_LISTEN=127.0.0.1:80` in `mujina.env` to limit it to the miner itself (then set the pool in `mujina.env`).
 - No pool is set. The miner stays idle until a pool is saved.
