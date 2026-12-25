@@ -1334,30 +1334,34 @@ plus a human-readable `state_reason`:
 - `running` (shown as **Hashing**): all detected chains are hashing
   cleanly on the configured pool. A chain hashing normally shows
   `hashing` in the Hashboards table; its feed `status` stays `running`.
-- `degraded`: mining paused (see the known issue below), a chain
-  offline, the pool disconnected, a
-  fan at 0 RPM, elevated hardware errors, tuned settings that didn't
-  hold after a restart ("Tuned settings didn't hold after restart: J7 is
-  running at 8.20 V instead of 7.95 V"), or hashing below 80 % of the
-  rate the chip clocks should give ("Running below expected speed: 3.4
-  of about 9 TH/s"). Only measured nonces count, never power, and only
-  boards that are on.
+- `degraded`: mining paused (see [the known
+  issue](#known-issue-the-api-pause-does-not-pause-mining)), a chain
+  offline, the pool disconnected, a fan at 0 RPM, elevated hardware
+  errors, tuned settings that didn't hold after a restart ("Tuned
+  settings didn't hold after restart: J7 is running at 8.20 V instead of
+  7.95 V"), or hashing below 80 % of the rate the chip clocks should
+  give ("Running below expected speed: 3.4 of about 9 TH/s"). Only
+  measured nonces count, never power, and only boards that are on.
+- `fault`: thermal cutoff, fan failure, or all hashboards stopped.
+- `rebooting`: graceful shutdown and reboot in progress.
 
 The header box is called **Miner status**. Saved-profile problems are
 also shown on the Autotuner card ("Tuned settings didn't hold" instead
 of "Locked (saved)").
 
-Known issue: `PATCH /miner` with `{"paused": true}` succeeds and the
-status then says "Mining is paused", but the hashboards keep hashing.
-The dashboard has no pause button, so this affects API users only. To
-stop mining, stop the service or switch the miner off.
-
 Each `chains[]` entry of the feed carries
 `expected_ths`, `saved_voltage_v`, `resume_state`, `resume_reason` and
 `resume_since_unix`, and a `status` of `stopped`, `tuning`,
 `restarting`, `warming_up`, `below_expected` or `running`.
-- `fault`: thermal cutoff, fan failure, or all hashboards stopped.
-- `rebooting`: graceful shutdown and reboot in progress.
+
+#### Known issue: the API pause does not pause mining
+
+`PATCH /miner` with `{"paused": true}` succeeds and the status then says
+"Mining is paused", but the hashboards keep hashing. They stay powered
+and hot, so never treat a "paused" miner as safe to touch: switch it off
+at the wall first. The dashboard has no pause button, so this affects
+API users only. To stop mining, stop the service or switch the miner
+off.
 
 ### Estimated power and efficiency
 

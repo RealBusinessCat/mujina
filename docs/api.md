@@ -112,7 +112,13 @@ table is a summary and may not be exhaustive.
 | Method | Path         | Description                    |
 |--------|--------------|--------------------------------|
 | GET    | `/miner`     | Full state snapshot            |
-| PATCH  | `/miner`     | Update miner config (e.g. pause) |
+| PATCH  | `/miner`     | Update miner config (pausing is not implemented, see below) |
+
+**Pausing is not implemented.** `PATCH /miner` with `{"paused": true}`
+succeeds and the status then says the miner is paused, but the
+hashboards keep hashing and stay powered and hot. Never treat a
+"paused" miner as safe to touch. See [the known
+issue](antminer-s9.md#known-issue-the-api-pause-does-not-pause-mining).
 
 ### Boards
 

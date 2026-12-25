@@ -421,11 +421,12 @@ method.
   24-hour autotuned soak with no hardware errors and no restarts.
 - **Known issue: the API pause does not pause mining.** Sending
   `PATCH /miner` with `{"paused": true}` succeeds and the status
-  then says "Mining is paused", but the hashboards keep hashing. The
-  dashboard has no pause button, so this affects API users only. To
-  stop mining, stop the service or switch the miner off. Next: make the
-  API refuse the request with a clear "not supported" error, or make it
-  really pause.
+  then says "Mining is paused", but the hashboards keep hashing. They
+  stay powered and hot, so never treat a "paused" miner as safe to
+  touch: switch it off at the wall first. The dashboard has no pause
+  button, so this affects API users only. To stop mining, stop the
+  service or switch the miner off. Next: make the API refuse the
+  request with a clear "not supported" error, or make it really pause.
 - **Known issue: slow boards after a start at the saved voltage
   (2026-12-23).** With build `f40c4b1`, starting straight at the saved
   7.95 V left boards slow every time it was tried. The new code starts
