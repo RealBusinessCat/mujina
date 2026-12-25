@@ -10,6 +10,13 @@ Open-source Bitcoin mining firmware.
 > Foundation release, and it is not affiliated with or endorsed by the
 > 256 Foundation, Bitmain or Braiins.
 
+![Mujina S9 dashboard showing Hashing with all three hashboards on: total hashrate, estimated power, estimated efficiency, uptime, autotuner locked, pool and shares, the J6, J7 and J8 hashboard rows, cooling, best share and blocks, and the chip health matrix](docs/images/dashboard.png)
+
+*The Mujina dashboard on one Antminer S9i running the final build c6507db,
+captured Dec 24, 2026, 11:35 PM ET. Power and efficiency are the page's own
+estimates from its power model, not wall-meter readings. Pool addresses,
+worker names, the power price and the cost are hidden.*
+
 ## Why Mujina
 
 You bought the hardware, but someone else controls the software. Whether

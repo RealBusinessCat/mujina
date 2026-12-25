@@ -1171,6 +1171,13 @@ from the miner itself). Set `MUJINA_API_LISTEN=0.0.0.0:7785` (or
 
 The page at `/` refreshes every 5 s and shows:
 
+![Full Mujina S9 dashboard at desktop width, status Hashing, all three chains hashing cleanly](images/dashboard.png)
+
+*Dashboard on one Antminer S9i running the final build c6507db, captured
+Dec 24, 2026, 11:35 PM ET. Power and efficiency are the page's own
+estimates from its power model, not wall-meter readings. Pool addresses,
+worker names, the power price and the cost are hidden.*
+
 - **Header:** the Mujina wordmark (links to mujina.org), the current
   miner state with its reason and autotuner progress, the time of the
   last update, and a **Reboot Miner** button (asks for confirmation).
@@ -1261,6 +1268,13 @@ the board's name. The rows are always in connector order (J6, J7, J8),
 whatever each board's state. A switch does not turn a board on or off
 straight away: it saves the choice, and the miner uses it **the next
 time it starts**.
+
+![Hashboards table with J6, J7 and J8 all switched on and Hashing, with voltage, base frequency, hashrate, estimated power, temperatures, nonce counts and chip trim, above the chip health matrix for the three chains](images/hashboards.png)
+
+*Hashboards and chip health on one Antminer S9i running the final build
+c6507db, captured Dec 24, 2026, 11:35 PM ET. Per-board power is the page's
+own estimate from its power model, not a wall-meter reading. No private
+details appear in this part of the page.*
 
 - The choice is saved as `MUJINA_S9_CHAINS_OFF` in the env file at
   `MUJINA_CONFIG_PATH`: a comma separated list of the connectors that
