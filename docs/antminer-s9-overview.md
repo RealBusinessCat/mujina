@@ -458,7 +458,8 @@ method.
   earlier version of the installer, hit an erase I/O error on one
   partition and reported large ECC-failed counts, yet still reported OK.
   The third run was clean. The miner then booted and mined from NAND for
-  57 minutes (725 shares, 0 hardware errors, while autotuning). All
+  57 minutes (725 shares submitted, 0 hardware errors, while
+  autotuning). All
   three runs used versions of the installer older than the one in this
   repository. The current version adds stricter erase and ECC checks, a
   full backup and a second confirmation, and has been tested with mocks

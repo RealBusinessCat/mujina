@@ -31,7 +31,7 @@ power supplies will differ.
   of the installer, hit an erase I/O error on one partition and reported
   large ECC-failed counts, yet still reported OK. The third run was
   clean: all five written partitions passed readback verification. The
-  unit then booted from NAND and mined for 57 minutes (725 shares, 0
+  unit then booted from NAND and mined for 57 minutes (725 shares submitted, 0
   hardware errors, while autotuning). All three runs used versions of
   the installer older than the one in this repository. The current
   version adds stricter erase and ECC checks, a full backup and a second
@@ -69,13 +69,13 @@ power supplies will differ.
   (see [Autotuner after the lock](#autotuner-after-the-lock)). The fan
   target (65 °C untuned, 70 °C tuned; about 5 W, roughly 0.5 of the
   1.5 J/TH) and the build also changed, so the tuner does not get
-  credit for the whole difference, and the tuned run is shorter. The
-  tuned profile gives up about 1.8 % of hashrate. This is an interim
-  figure from build `f40c4b1`. The 24-hour soak with the saved
-  autotuned profile on the final build (`c6507db`) measured
-  **9.358 TH/s** at **670.6 W** average wall power, or **71.66 J/TH**
-  (see [Untuned vs. autotuned](#untuned-vs-autotuned-24-hour-comparison)).
-  A dashboard
+  credit for the whole difference, and the tuned run is shorter. This is
+  an interim figure from build `f40c4b1`, and 14 weak chips held that
+  run's hashrate about 4 % below what its clocks should give. The
+  24-hour soak with the same saved profile on the final build
+  (`c6507db`) measured **9.358 TH/s** at **670.6 W** average wall power,
+  or **71.66 J/TH** (see [Untuned vs.
+  autotuned](#untuned-vs-autotuned-24-hour-comparison)). A dashboard
   5-minute reading shortly after the lock showed 71.2 J/TH; that is
   the dashboard's older share-based five-minute estimate, and nonce
   counts over about the same five minutes give 9.04 TH/s and about
@@ -260,10 +260,12 @@ Compared with the untuned 24-hour baseline of 75.9 J/TH, it is about
 2 % better. The tuner does not get credit for the whole difference: the
 fan target changed from 65 °C to 70 °C (about 5 W, roughly 0.5 of the
 1.5 J/TH), and the build changed too. The tuned run is also shorter
-(7.28 h against 24 h). The tuned profile gives up about 1.8 % of
-hashrate (8.987 against 9.149 TH/s). Wall power over the interval
-stayed between 667.5 and
-669.8 W.
+(7.28 h against 24 h). Its hashrate was held down by 14 weak chips
+(see the notes below), which cost about 4 %. With those chips at their
+board's median, the run works out to about 9.36 TH/s, and the same
+profile measured 9.358 TH/s over 24 hours on the final build, about
+2.3 % above the untuned 9.149 TH/s. Wall power over the interval stayed
+between 667.5 and 669.8 W.
 
 ### Short snapshot after the lock
 
@@ -397,7 +399,7 @@ and the saved tuning profile were unchanged from the start to the end.
 | Nonce-rate TH/s (24 h realized) | 9.149 (API average 9.184) | 9.358 (J6 3.342, J7 2.688, J8 3.328) |
 | Wall W | 694.1 (24 h average) | 670.6 (24 h average; 668.0-675.6) |
 | J/TH (wall, nonce rate) | 75.9 | 71.66 |
-| Shares submitted | 22,473 | 23,041, all accepted |
+| Shares submitted | 22,473 | 23,038, all accepted |
 | Duplicates | 0 | 2 (both on J8) |
 | hw_errors | 0 | 0 |
 | below_target (cumulative) | 48 | 52 added during the 24 h (J6 14, J7 14, J8 24) |
@@ -409,13 +411,15 @@ and the saved tuning profile were unchanged from the start to the end.
 
 Both columns are from one S9i with one power supply. The autotuned
 hashrate is counted from valid nonces over the exact 24 hours. The
-share count is the pool counter over the same 24 hours. A later check,
+share count is the pool counter from the first to the last sample
+inside the same 24 hours. A later check,
 24 h 24 min after the start, showed 23,417 shares submitted and
 23,417 accepted, with 0 rejected and 0 stale. All three boards ran in
 every sample, the voltage never went above 7.95 V, and no chip fell
 below 80 % of its board's median nonce count (the lowest was J8 chip 3
-at 0.937). The two duplicates were first seen at 11:57 AM and 4:04 PM ET
-on 2026-12-24, and none were counted after that.
+at 0.937). That chip ran about 6 % slow through the whole run and
+returned both duplicates, at 11:32 AM and 4:03 PM ET on 2026-12-24.
+None were counted after that.
 
 The autotuned column is lower in J/TH than the untuned baseline, but
 the tuner does not get credit for the whole difference: the build and
