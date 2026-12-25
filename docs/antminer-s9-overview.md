@@ -484,6 +484,7 @@ method.
   bitstream, which the image needs before the miner program can start.
   An image built from that recipe has
   not been booted on a miner.
+- Planned: replace the Braiins OS bitstream with one built from Braiins' open-source BM13xx v1.0 design (GPL-3.0-or-later, 2020), with our changes. It will also contain AMD/Xilinx standard IP blocks, which are not open source. Once it works on a miner, publish a ready-to-flash image. Later: write our own FPGA design.
 - **Large files.** `autotuner.rs` (about 3,700 lines) and the S9
   `mod.rs` (about 2,700 lines) do too much in one place. Next: split
   the autotuner into its stages and the profile file format, and move
