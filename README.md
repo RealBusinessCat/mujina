@@ -72,7 +72,7 @@ backend hash end to end.
 On Debian or Ubuntu:
 
 ```bash
-git clone -b s9-support https://github.com/RealBusinessCat/mujina.git
+git clone https://github.com/RealBusinessCat/mujina.git
 cd mujina
 sudo apt-get install libudev-dev libssl-dev
 MUJINA_CPUMINER_THREADS=1 MUJINA_CPUMINER_DUTY=50 MUJINA_USB_DISABLE=1 \
