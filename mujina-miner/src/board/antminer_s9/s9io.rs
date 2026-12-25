@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2019 Braiins Systems s.r.o. (portions adapted from
-//   bosminer-am1-s9 and the zynq-io-am1-s9 s9io documentation)
+//   bosminer-am1-s9, and from the zynq-io-am1-s9 s9io 0.2 register map,
+//   README and VHDL source; all GPL-3.0-or-later)
 // Copyright (C) 2026 RealBusinessCat and Mujina contributors
+//
+// Modified by RealBusinessCat and Mujina contributors, 2026-12: written
+// in Rust for Mujina. The deferred work-FIFO reset handling in
+// reset_work_fifos (added 2026-12-21) follows the reset behaviour of the
+// s9io 0.2 VHDL (s9io_core.vhd).
 
 //! Driver for the s9io FPGA IP core that talks to one BM1387 chain.
 //!

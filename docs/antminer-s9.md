@@ -1062,7 +1062,8 @@ Parts of the S9 driver are adapted from the Braiins Open-Source
 Initiative, Copyright (C) 2019 Braiins Systems s.r.o., licensed
 GPL-3.0-or-later: the `bosminer-am1-s9` driver (PLL divider search,
 register layouts, PIC protocol, sensor probing and unit-test vectors)
-and the `zynq-io-am1-s9` FPGA design and its `s9io` register map.
+and the `zynq-io-am1-s9` FPGA design and its `s9io` register map
+and its s9io 0.2 VHDL source (work-FIFO reset timing).
 Braiins' PIC code in turn credits Bitmain's GPL-3.0 `bmminer`. The
 U-Boot SD-boot environment starts from OpenWrt's
 `120-antminer-s9-restore-sdboot-capability.patch`. Braiins and OpenWrt
