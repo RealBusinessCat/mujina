@@ -41,7 +41,7 @@ diff -urN a/arch/arm/boot/dts/xilinx/zynq-antminer-s9.dts b/arch/arm/boot/dts/xi
 + * nodes carry no interrupts.
 + */
 +&clkc {
-+	fclk-enable = <0x1>;	/* keep FCLK0 (50 MHz PL clock) running */
++	fclk-enable = <0x1>;	/* keep FCLK0 (100 MHz PL clock) running */
 +};
 +
 +/ {

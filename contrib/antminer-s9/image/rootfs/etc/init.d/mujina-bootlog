@@ -1,5 +1,6 @@
 #!/bin/sh /etc/rc.common
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 RealBusinessCat and Mujina contributors
 # mujina-s9: mount the SD BOOT partition at /boot, apply the persistent
 # MAC address and SSH keys from it, and write /boot/boot.log so the boot
 # can be diagnosed without a serial cable (pull the card, read the file).

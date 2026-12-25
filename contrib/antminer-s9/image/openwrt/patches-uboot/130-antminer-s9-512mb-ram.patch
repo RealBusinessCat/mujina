@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Modifies U-Boot (GPL-2.0-or-later), via OpenWrt package/boot/uboot-zynq.
+# Modifies U-Boot's bitmain-antminer-s9.dts (GPL-2.0), via OpenWrt package/boot/uboot-zynq.
 From: RealBusinessCat <244730544+RealBusinessCat@users.noreply.github.com>
 Subject: [PATCH] antminer-s9: describe the real 512 MiB of DDR
 

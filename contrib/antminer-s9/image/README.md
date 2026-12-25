@@ -12,6 +12,8 @@ An image built from this recipe has not been booted on a miner.
 does not put `system.bit.gz` on the boot partition. Without that file,
 U-Boot cannot program the FPGA, and the miner program does not start.
 An image built here is therefore not a mining image on its own.
+If you have the bitstream, copy it to the root of the boot partition
+under the exact name `system.bit.gz`.
 
 ## Requirements
 
@@ -51,13 +53,22 @@ The script:
    `openwrt/files-uboot/uEnv-mujina.txt` and `openwrt/openwrt.config`;
 4. builds `mujina-minerd` from this checkout for
    `armv7-unknown-linux-musleabihf` and strips it;
-5. adds the root filesystem files in `rootfs/`, plus `../pin-mac.sh`
-   and `../install-nand.sh`, and the boot partition files in `boot/`;
+5. adds the root filesystem files in `rootfs/`, plus `../pin-mac.sh`,
+   and the boot partition files in `boot/`;
 6. builds OpenWrt and writes the uncompressed image.
 
-Options: `--work DIR`, `--openwrt DIR`, `--jobs N`, `--out FILE`.
+Options: `--work DIR`, `--openwrt DIR`, `--jobs N`, `--out FILE`, `--force`, `--allow-dirty`.
+`--out` must not already exist unless `--force` is given. The script refuses to run as root, and refuses uncommitted changes unless `--allow-dirty` is given.
 The work folder must be outside the repository. OpenWrt downloads are
 kept in `DIR/dl` and checked by hash by OpenWrt when reused.
+
+## Write the card
+
+Write the image with a tool that shows the device's size and name (for
+example Raspberry Pi Imager or balenaEtcher). If you use `dd`, run
+`lsblk` before and after inserting the card and check the size; writing
+to the wrong disk destroys its data. Never write to the disk your
+system runs from.
 
 ## Check the image
 
@@ -72,18 +83,9 @@ files and the login and web UI defaults.
 ## Defaults and warnings
 
 - The miner gets its address by DHCP. The hostname is `mujina-s9`.
-- **Default root password.** On first boot the image turns on SSH
-  password login for root and sets the published default password
-  `mujina`. Anyone who can reach the miner on the network can try it.
-  Change it right away with `passwd`, or use an SSH key from
-  `authorized_keys` on the boot partition.
-- **Web UI open on the network.** The web UI, JSON feed and metrics
-  have no login and listen on all interfaces, port 80
-  (`0.0.0.0:80`). Anyone who can reach the port can change the pool,
-  the fans or the tuning, or reboot the miner. Use it only on a network
-  you trust, and never forward the port to the internet. Set
-  `MUJINA_API_LISTEN=127.0.0.1:80` in `mujina.env` to limit it to the
-  miner itself.
+- **Default root password: change it first.** On first boot the image turns on SSH password login for root on all network interfaces, with the published default password `mujina`. Anyone who can reach the miner can log in as root with it. Connect the miner only to a trusted wired network, log in, and run `passwd` before anything else. Adding a key to `authorized_keys` on the boot partition does **not** turn password login off; once your key works, turn it off with `uci set dropbear.@dropbear[0].PasswordAuth='off'; uci set dropbear.@dropbear[0].RootPasswordAuth='off'; uci commit dropbear; /etc/init.d/dropbear restart`.
+- **No firewall.** The image runs no firewall. Never forward port 22 or 80 to the internet, and never put the miner on a guest, public or shared network.
+- **Web UI and API have no login.** The web UI, JSON feed and metrics listen on all interfaces, port 80 (`0.0.0.0:80`), over plain HTTP. Anyone who can reach the port can, without a password, change the pool (and so who gets paid), the fans, voltage and tuning, or reboot the miner, and pool settings travel unencrypted. Use it only on a network you trust. Set `MUJINA_API_LISTEN=127.0.0.1:80` in `mujina.env` to limit it to the miner itself (then set the pool in `mujina.env`).
 - No pool is set. The miner stays idle until a pool is saved.
 - The MAC address is not fixed. On first boot the miner creates
   `mac-address.txt` on the boot partition with a random locally
@@ -96,8 +98,7 @@ The scripts and configuration in this directory are by RealBusinessCat
 and Mujina contributors. Patches to OpenWrt, Linux and U-Boot are
 licensed GPL-2.0-only, matching the projects they change. Our own
 scripts are licensed GPL-3.0-or-later. Linux is GPL-2.0-only; OpenWrt is
-GPL-2.0-only; U-Boot is GPL-2.0 or later. Each file's header states its
-license.
+GPL-2.0-only; U-Boot is GPL-2.0 or later. The table below lists each file's license.
 
 ## Credits
 

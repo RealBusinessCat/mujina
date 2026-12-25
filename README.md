@@ -287,6 +287,8 @@ GitHub.
 This project is licensed under the GNU General Public License v3.0 or
 later. See the [LICENSE](LICENSE) file for details.
 
+In `contrib/antminer-s9/image/`, the OpenWrt, Linux and U-Boot patches, `openwrt.config`, `uEnv-mujina.txt` and `sysntpd` are GPL-2.0-only; see [`its README`](contrib/antminer-s9/image/README.md#files). The GPL version 2 text is in [`LICENSES/GPL-2.0`](LICENSES/GPL-2.0).
+
 Some files keep the license of the project they come from:
 `contrib/antminer-s9/openwrt-files/etc/init.d/sysntpd` is from OpenWrt
 (GPL-2.0-only), and

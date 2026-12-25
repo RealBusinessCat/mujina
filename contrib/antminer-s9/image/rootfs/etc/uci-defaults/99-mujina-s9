@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 RealBusinessCat and Mujina contributors
 # mujina-s9 first-boot defaults: headless DHCP client, no DHCP server,
 # SSH with password login.
 set -eu

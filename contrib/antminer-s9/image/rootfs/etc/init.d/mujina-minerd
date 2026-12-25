@@ -1,5 +1,6 @@
 #!/bin/sh /etc/rc.common
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 RealBusinessCat and Mujina contributors
 # mujina-s9: start mujina-minerd with the settings in /boot/mujina.env.
 # 2026-12-23: settings list (is_allowed_key, validate_kv) copied from the
 # repo script contrib/antminer-s9/mujina-minerd.init.
@@ -142,9 +143,10 @@ start_service() {
 	done < "$clean"
 	rm -f "$clean"
 
-	# No pool yet: still start mujina-minerd (built-in dummy jobs, nothing is
-	# submitted anywhere) so the web UI is reachable and the pool can be
-	# entered there. The saved pool is used after the next reboot.
+	# No pool yet: still start mujina-minerd so the web UI is reachable and
+	# the pool can be entered there. Until a valid pool URL and user are
+	# set, the hashboards stay off and nothing is mined. The saved pool is
+	# used after the next reboot.
 	case "$pool" in
 		""|*example.com*|*YOUR*|*your*)
 			note "MUJINA_POOL_URL is not set in mujina.env: starting mujina-minerd without a pool so the web UI can be used to set one (http://<miner-ip>/)." ;;

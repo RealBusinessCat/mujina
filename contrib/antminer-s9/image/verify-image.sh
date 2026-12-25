@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 RealBusinessCat and Mujina contributors
 #
 # verify-image.sh: offline checks of an SD card image built by
 # build-image.sh.
@@ -35,7 +36,7 @@ done
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mujina-verify.XXXXXX")
 ROOT=$WORK/root
 cleanup() {
-	rm -rf "$WORK" 2>/dev/null || sudo -n rm -rf "$WORK"
+	rm -rf "$WORK"
 }
 trap cleanup EXIT
 
@@ -77,11 +78,18 @@ fi
 # U-Boot carries its own device tree; find it by its magic number and read
 # the memory size, which must be the board's real 512 MiB.
 mcopy -n -i "$WORK/p1.fat" ::u-boot.img "$WORK/u-boot.img"
-dtb_at=$(LC_ALL=C grep -aboP '\xd0\x0d\xfe\xed' "$WORK/u-boot.img" | tail -n 1 | cut -d: -f1)
-tail -c "+$((dtb_at + 1))" "$WORK/u-boot.img" | dtc -I dtb -O dts -o "$WORK/u-boot.dts" - 2>/dev/null ||
-	bad "cannot read the U-Boot device tree"
-uboot_mem=$(sed -n '/memory@0 {/,/};/s/.*reg = <\(.*\)>;.*/\1/p' "$WORK/u-boot.dts")
-[ "$uboot_mem" = "0x00 0x20000000" ] && ok "U-Boot declares 512 MiB of RAM" || bad "U-Boot memory is $uboot_mem, not 512 MiB"
+dtb_at=$(LC_ALL=C grep -aboP '\xd0\x0d\xfe\xed' "$WORK/u-boot.img" | tail -n 1 | cut -d: -f1 || true)
+if [ -z "$dtb_at" ]; then
+	bad "U-Boot image has no device tree"
+else
+	tail -c "+$((dtb_at + 1))" "$WORK/u-boot.img" | dtc -I dtb -O dts -o "$WORK/u-boot.dts" - 2>/dev/null || true
+	if [ ! -s "$WORK/u-boot.dts" ]; then
+		bad "cannot read the U-Boot device tree"
+	else
+		uboot_mem=$(sed -n '/memory@0 {/,/};/s/.*reg = <\(.*\)>;.*/\1/p' "$WORK/u-boot.dts")
+		[ "$uboot_mem" = "0x00 0x20000000" ] && ok "U-Boot declares 512 MiB of RAM" || bad "U-Boot memory is $uboot_mem, not 512 MiB"
+	fi
+fi
 mcopy -n -i "$WORK/p1.fat" ::fit.itb "$WORK/fit.itb"
 dumpimage -l "$WORK/fit.itb" > "$WORK/fit.txt"
 grep -q "Linux-6.18.67" "$WORK/fit.txt" && ok "kernel is Linux 6.18.67" || bad "kernel version is not 6.18.67"
@@ -100,12 +108,9 @@ echo "Root filesystem"
 unsquashfs -s "$WORK/p2.sqfs" > "$WORK/sqfs.txt" 2>&1 || bad "partition 2 is not SquashFS"
 grep -q "Compression xz" "$WORK/sqfs.txt" && ok "SquashFS compression xz" || bad "SquashFS compression is not xz"
 grep -q "Filters selected: arm" "$WORK/sqfs.txt" && ok "SquashFS ARM BCJ filter" || bad "SquashFS has no ARM BCJ filter"
-# Without root, unsquashfs cannot create the device nodes and stops part
-# way, so clear that partial tree before extracting again with sudo.
-if ! unsquashfs -q -d "$ROOT" "$WORK/p2.sqfs" >/dev/null 2>&1; then
-	rm -rf "$ROOT"
-	sudo -n unsquashfs -q -d "$ROOT" "$WORK/p2.sqfs" >/dev/null
-fi
+# Extract only the paths checked below. Skipping /dev means a normal user
+# can unpack the image without creating device nodes.
+unsquashfs -q -d "$ROOT" "$WORK/p2.sqfs" etc usr lib >/dev/null
 grep -q "r39455-b46cd5b9d4" "$ROOT/etc/openwrt_release" && ok "OpenWrt r39455-b46cd5b9d4" || bad "unexpected OpenWrt version"
 for pair in \
 	"rootfs/lib/functions/mujina.sh:lib/functions/mujina.sh" \
@@ -114,8 +119,7 @@ for pair in \
 	"rootfs/etc/init.d/mujina-minerd:etc/init.d/mujina-minerd" \
 	"rootfs/etc/init.d/sysntpd:etc/init.d/sysntpd" \
 	"rootfs/etc/uci-defaults/99-mujina-s9:etc/uci-defaults/99-mujina-s9" \
-	"../pin-mac.sh:usr/sbin/pin-mac.sh" \
-	"../install-nand.sh:usr/sbin/install-nand.sh"; do
+	"../pin-mac.sh:usr/sbin/pin-mac.sh"; do
 	src=$HERE/${pair%%:*}
 	dst=$ROOT/${pair#*:}
 	if cmp -s "$src" "$dst"; then ok "/${pair#*:} matches the recipe"; else bad "/${pair#*:} differs from the recipe"; fi
@@ -128,13 +132,16 @@ echo "$file_out" | grep -q "7f 45 4c 46" && ok "mujina-minerd is an ELF binary" 
 grep -q "PasswordAuth='on'" "$ROOT/etc/uci-defaults/99-mujina-s9" &&
 	ok "first boot allows SSH password login (published default password)" ||
 	bad "first boot SSH settings differ from the recipe"
-if [ -r "$ROOT/etc/shadow" ]; then
-	root_hash=$(awk -F: '$1 == "root" {print $2}' "$ROOT/etc/shadow")
-else
-	root_hash=$(sudo -n awk -F: '$1 == "root" {print $2}' "$ROOT/etc/shadow")
-fi
+root_hash=$(awk -F: '$1 == "root" {print $2}' "$ROOT/etc/shadow")
 [ -z "$root_hash" ] && ok "root password empty in the image (set on first boot)" || bad "root has a password hash in the image"
 [ -e "$ROOT/etc/dropbear/authorized_keys" ] && bad "image contains an SSH key" || ok "no SSH key baked in"
+if [ -e "$ROOT/usr/sbin/install-nand.sh" ]; then
+	bad "install-nand.sh is in the image, but this SD image disables NAND"
+else
+	ok "install-nand.sh is not in the image"
+fi
+hostkeys=$(find "$ROOT/etc/dropbear" -name '*host_key*' 2>/dev/null || true)
+[ -z "$hostkeys" ] && ok "no SSH host keys baked in" || bad "image contains SSH host keys"
 if grep -qE '^MUJINA_API_LISTEN=' "$WORK/mujina.env"; then
 	bad "generic settings override the web UI listen address"
 else

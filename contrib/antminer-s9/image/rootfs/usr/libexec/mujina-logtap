@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 RealBusinessCat and Mujina contributors
 # Copy mujina-minerd syslog output to /boot/mujina.log (rotated at 4 MiB).
 set -eu
 umask 027

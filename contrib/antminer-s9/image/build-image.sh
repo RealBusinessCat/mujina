@@ -1,5 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 RealBusinessCat and Mujina contributors
 #
 # build-image.sh: build the Mujina Antminer S9 microSD card image.
 #
@@ -12,6 +13,8 @@
 #   --openwrt DIR    existing OpenWrt git checkout (default: clone it)
 #   --jobs N         parallel jobs for OpenWrt (default: 4)
 #   --out FILE       output image (default: DIR/mujina-s9-sdcard.img)
+#   --force          replace FILE if it already exists
+#   --allow-dirty    build even if this checkout has uncommitted changes
 #
 # The miner program is built from this checkout. The image is built
 # without an FPGA bitstream: it needs system.bit.gz on the boot
@@ -33,6 +36,8 @@ WORK=${TMPDIR:-/tmp}/mujina-s9-image-build
 OPENWRT=""
 JOBS=4
 OUT=""
+FORCE=0
+ALLOW_DIRTY=0
 
 # System tools such as mkfs.fat live in sbin, which is not always on PATH.
 PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
@@ -40,13 +45,17 @@ export PATH
 
 die() { echo "build-image.sh: $*" >&2; exit 1; }
 
+[ "$(id -u)" -ne 0 ] || die "do not run as root"
+
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--work) [ $# -ge 2 ] || die "--work needs a folder"; WORK=$2; shift 2 ;;
 		--openwrt) [ $# -ge 2 ] || die "--openwrt needs a folder"; OPENWRT=$2; shift 2 ;;
 		--jobs) [ $# -ge 2 ] || die "--jobs needs a number"; JOBS=$2; shift 2 ;;
 		--out) [ $# -ge 2 ] || die "--out needs a file"; OUT=$2; shift 2 ;;
-		-h|--help) sed -n '4,15p' "$0"; exit 0 ;;
+		--force) FORCE=1; shift ;;
+		--allow-dirty) ALLOW_DIRTY=1; shift ;;
+		-h|--help) sed -n '4,17p' "$0"; exit 0 ;;
 		*) die "unknown option: $1" ;;
 	esac
 done
@@ -56,12 +65,35 @@ for tool in git make gcc g++ sha256sum patch gzip mcopy mdir mkfs.fat unzip \
 	command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool (see README.md, Requirements)"
 done
 
+# Record which source this build uses. An exported tree has no git data.
+if git -C "$REPO" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+	src=$(git -C "$REPO" describe --always --dirty 2>/dev/null || git -C "$REPO" rev-parse --short HEAD)
+	echo "Source commit: $src"
+	if [ -n "$(git -C "$REPO" status --porcelain)" ] && [ "$ALLOW_DIRTY" -eq 0 ]; then
+		die "this checkout has uncommitted changes; commit them or pass --allow-dirty"
+	fi
+else
+	echo "Source commit: unknown (this source tree has no git data)"
+fi
+
 mkdir -p "$WORK"
 WORK=$(cd "$WORK" && pwd)
 case "$WORK/" in
 	"$REPO/"*) die "--work must be outside the repository: $WORK" ;;
 esac
 [ -n "$OUT" ] || OUT=$WORK/mujina-s9-sdcard.img
+case "$OUT" in
+	/*) ;;
+	*) OUT=$PWD/$OUT ;;
+esac
+out_dir=$(dirname "$OUT")
+[ -d "$out_dir" ] || die "output folder does not exist: $out_dir"
+OUT=$(cd "$out_dir" && pwd)/$(basename "$OUT")
+[ ! -d "$OUT" ] || die "output path is a folder: $OUT"
+if [ -e "$OUT" ] && [ "$FORCE" -eq 0 ]; then
+	die "output already exists: $OUT (pass --force to replace it)"
+fi
+trap 'rm -f "$OUT.partial"' EXIT
 DL=$WORK/dl
 mkdir -p "$DL"
 
@@ -90,8 +122,8 @@ git -C "$OPENWRT" archive "$OPENWRT_COMMIT" | tar -x -C "$TREE"
 # "unknown", which its package format rejects. Record the pinned revision.
 echo r39455-b46cd5b9d4 > "$TREE/version"
 # Keep the download cache between builds; every download is hash-checked by OpenWrt.
-[ -d "$DL/openwrt" ] && ln -s "$DL/openwrt" "$TREE/dl"
 mkdir -p "$DL/openwrt"
+ln -s "$DL/openwrt" "$TREE/dl"
 
 echo "Applying the Mujina changes to OpenWrt"
 cd "$TREE"
@@ -128,7 +160,6 @@ done
 mkdir -p "$TREE/files/usr/bin" "$TREE/files/usr/sbin"
 install -m 0755 "$WORK/mujina-minerd" "$TREE/files/usr/bin/mujina-minerd"
 install -m 0755 "$CONTRIB/pin-mac.sh" "$TREE/files/usr/sbin/pin-mac.sh"
-install -m 0755 "$CONTRIB/install-nand.sh" "$TREE/files/usr/sbin/install-nand.sh"
 
 # --- OpenWrt build -------------------------------------------------------
 echo "Building OpenWrt (this takes a while)"

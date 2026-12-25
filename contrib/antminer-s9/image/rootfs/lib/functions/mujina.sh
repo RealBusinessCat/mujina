@@ -1,5 +1,6 @@
 # Shared helpers for the mujina-s9 init scripts.
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 RealBusinessCat and Mujina contributors
 MUJINA_BOOT=/boot
 MUJINA_BOOT_DEV=/dev/mmcblk0p1
 
