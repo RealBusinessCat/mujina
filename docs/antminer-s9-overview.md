@@ -86,7 +86,7 @@ All results are from one Antminer S9i with one power supply.
 | Hashing on all three hashboards | Works. Every nonce is checked in software before it counts. |
 | Stability with fixed settings | A 24-hour soak finished with 0 hardware errors, 0 rejected shares and no restarts. |
 | Efficiency with fixed settings | 75.9 J/TH measured at the wall over 24 hours (9.149 TH/s, 694.1 W). |
-| Efficiency with the autotuner | About 74.4 J/TH over 7.28 hours after the tuner locked. This is an interim figure from build `f40c4b1`. The 24-hour soak with the autotuner: TBD-SOAK. |
+| Efficiency with the autotuner | 71.66 J/TH measured at the wall over a 24-hour soak (9.358 TH/s, 670.6 W), on build `c6507db` with the saved autotuned profile. |
 | Start-up on the final build | Nine start-up tests passed, and none of the nine needed a board restart. |
 | Fan, heat and power safety | Works. The cutoff and fan logic are covered by unit tests. |
 | Status web page, JSON feed, Prometheus metrics | Working. There is no login. |
@@ -346,18 +346,17 @@ has the pieces that are specific to the S9:
 | 24-hour soak, fixed settings | 450 / 375 / 450 MHz, 8.20 V | 9.149 TH/s, 694.1 W, **75.9 J/TH**; 0 hardware errors, 0 duplicates, 0 rejected shares, no restarts |
 | Braiins OS+ on the same unit (informal reference) | Settings not recorded | about 9.1 TH/s, 699 W, about 77 J/TH, from Braiins OS+'s own power estimate, not a wall meter |
 | Current autotuner, 7.28 h after the snapshot (build `f40c4b1`) | 463 / 375 / 463 MHz base, 7.95 V, 70 °C fan target | 8.987 TH/s, 668.7 W (wall meter), **about 74.4 J/TH**; 0 hardware errors, 0 new duplicates, 0 rejected shares |
+| 24-hour soak, autotuned profile (build `c6507db`) | 463 / 375 / 463 MHz base, 7.95 V, 70 °C fan target | 9.358 TH/s, 670.6 W (wall meter), **71.66 J/TH**; 0 hardware errors, 2 duplicates, 0 rejected shares, no restarts |
 | Current autotuner, short snapshot 26 minutes after lock (build `f40c4b1`) | 463 / 375 / 463 MHz base, 7.95 V | nonce counts over about 5 minutes: 9.04 TH/s, about 74.0 J/TH. The dashboard's older share-based 5-minute estimate read 9.39 TH/s, 71.2 J/TH. A 5-minute window is too short to judge efficiency; use the 7.28-hour row |
 
 The Braiins OS+ row is a brief reading of its own estimate, not a
 controlled comparison, and nothing here shows that Mujina is more
-efficient than Braiins OS+. The 7.28-hour autotuned figure is interim
-and about 2 % better than the untuned 24-hour baseline. The tuner does
-not get credit for the whole difference: the fan target also changed,
-from 65 °C in the untuned run to 70 °C in the tuned run (about 5 W,
-roughly 0.5 of the 1.5 J/TH), and the build changed too. The tuned run
-is also shorter (7.28 h against 24 h). The tuned profile gives up about
-1.8 % of hashrate. A 24-hour soak with the autotuned profile has not
-finished, so there is no tuned 24-hour figure yet.
+efficient than Braiins OS+. The 24-hour autotuned soak measured
+71.66 J/TH, against 75.9 J/TH for the untuned 24-hour baseline. The
+tuner does not get credit for the whole difference: the fan target also
+changed, from 65 °C in the untuned run to 70 °C in the tuned run, and
+the build changed too. The 7.28-hour row is an earlier interim figure
+from build `f40c4b1`.
 The short snapshot row is a 5-minute window and is not an efficiency
 result. All figures in the table are from one S9i with one power
 supply.
@@ -369,7 +368,8 @@ profile (463 / 375 / 463 MHz base, 7.95 V) was started nine times on the
 same S9i: three cold starts from power off, three service restarts and
 three reboots. All nine passed. None of the nine needed a board
 restart. Each start reached 95 % of the tuned hashrate (8.54 TH/s)
-82-88 s after the program started, and every board reached its saved
+84-90 s after the program started, measured from the program start in
+the miner's log, and every board reached its saved
 7.95 V between 8 min 07 s and 8 min 23 s after the program started. The
 30-minute holds that followed averaged 9.304-9.433 TH/s, counted from
 nonces.
@@ -400,12 +400,12 @@ method.
   kept. Plain S9 (batch 6 and later) uses the same control board
   and hashboards and should work, but we have not run one. Next: test
   on more units, including boards with dead chips.
-- **No tuned 24-hour result yet.** The interim 7.28-hour figure is about
-  74.4 J/TH, about 2 % better than the untuned baseline. Part of that
-  difference comes from the fan target and the build, which also
-  changed between the two runs. Next: finish
-  the 24-hour autotuned soak and publish it next to the untuned
-  baseline.
+- **Tuned 24-hour result.** The 24-hour soak with the saved autotuned
+  profile measured 71.66 J/TH (9.358 TH/s, 670.6 W), against
+  75.9 J/TH for the untuned baseline. Part of that difference comes
+  from the fan target and the build, which also changed between the two
+  runs, so the tuner does not get credit for the whole difference. See
+  [the results](antminer-s9-results.md#untuned-vs-autotuned-24-hour-comparison).
 - **Efficiency is still above 70 J/TH.** The chains already sit at the
   lowest voltage the hardware allows, and higher voltages cost more
   power than they return in hashrate.
@@ -417,8 +417,15 @@ method.
   about 0.4 J/TH.
 - **7.95 V voltage floor.** 7.95 V is the lowest setting Mujina allows
   (the voltage controller's one-byte range ends about 10 mV lower), so
-  lower voltages cannot be tried. 7.95 V is proven on one miner over
-  about 7 hours only.
+  lower voltages cannot be tried. 7.95 V ran on one miner through the
+  24-hour autotuned soak with no hardware errors and no restarts.
+- **Known issue: the API pause does not pause mining.** Sending
+  `PATCH /miner` with `{"paused": true}` succeeds and the status
+  then says "Mining is paused", but the hashboards keep hashing. The
+  dashboard has no pause button, so this affects API users only. To
+  stop mining, stop the service or switch the miner off. Next: make the
+  API refuse the request with a clear "not supported" error, or make it
+  really pause.
 - **Known issue: slow boards after a start at the saved voltage
   (2026-12-23).** With build `f40c4b1`, starting straight at the saved
   7.95 V left boards slow every time it was tried. The new code starts

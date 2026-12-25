@@ -87,14 +87,9 @@ UI so a pool can be entered there.
   and exposes its register windows as UIO devices named
   `chainN-common`, `chainN-cmd-rx`, `chainN-work-rx`, `chainN-work-tx`
   and `fan-control`, plus `/dev/i2c-0` and the sysfs GPIO interface.
-  Braiins OS (OpenWrt based) provides all of these. On standalone SD
-  images using the Braiins 22.08.1 `s9io` 1.0.2 bitstream (build
-  `0x5FCA47E9`), U-Boot must configure both Zynq-7010 PL clocks
-  `FCLK0` (`0xf8000170`) and `FCLK1` (`0xf8000180`) to 100 MHz
-  (`0x00200500`, unlocking SLCR `0xf8000008` = `0xdf0d` and re-locking
-  `0xf8000004` = `0x767b`) before loading `system.bit.gz`. Leaving the
-  PL clocks at 50 MHz results in 0-byte chip RX during enumeration;
-  setting 100 MHz brings up all three chains cleanly on first try.
+  Braiins OS (OpenWrt based) provides all of these. Standalone SD
+  images also need the FPGA clocks set correctly; see
+  [Hardware interfaces](#hardware-interfaces).
   Check UIO exposure with:
 
   ```sh
@@ -202,13 +197,15 @@ logread -f | grep mujina
 
 To start at boot: `/etc/init.d/mujina-minerd enable`.
 
-The web UI saves pool settings to `MUJINA_CONFIG_PATH`, which defaults
-to `/boot/mujina.env` (the BOOT partition of the Mujina SD image). This
-init script reads `/etc/mujina-minerd.env`, and unless that file sets
-`MUJINA_CONFIG_PATH` itself, it tells the daemon to save to
-`/etc/mujina-minerd.env` too. Web UI changes therefore land in the file
-the init script reads, including for env files written before this
-default existed, so the example file leaves the line commented out.
+Web UI changes to the pool settings land in
+`/etc/mujina-minerd.env`, the same file this init script reads, so they
+are kept across restarts. This works because the init script reads
+`/etc/mujina-minerd.env` and, unless that file sets
+`MUJINA_CONFIG_PATH` itself, tells the daemon to save there too. That
+also covers env files written before this default existed. Without the
+init script, the daemon would save to `MUJINA_CONFIG_PATH`, which
+defaults to `/boot/mujina.env` (the BOOT partition of the Mujina SD
+image). The example file therefore leaves the line commented out.
 
 Upgrading an existing install: do not copy the example over your
 current `/etc/mujina-minerd.env`, because that would wipe its pool,
@@ -362,7 +359,12 @@ so the miner boots Mujina without a microSD card inserted.
 - **Stage payloads and `SHA256SUMS`**: place the NAND payload files
   (`boot.bin`, `u-boot.img`, `system.bit.gz`, `fit.itb`,
   `rootfs.ubi`, or your custom set) and their `SHA256SUMS` manifest
-  in `/boot/nand` (or pass `--payload-dir <dir>`).
+  in `/boot/nand` (or pass `--payload-dir <dir>`). These payload files
+  are not included in this repository and are not offered for
+  download. The U-Boot notes in
+  [`contrib/antminer-s9/u-boot/`](../contrib/antminer-s9/u-boot/README.md)
+  build only `boot.bin` and `u-boot.img`; this repository has no build
+  steps for `system.bit.gz`, `fit.itb` or the root filesystem image.
 
 ### Steps
 
@@ -787,8 +789,10 @@ wall-meter calibration.
    more than 3 %, or a chip gives under 25 % of its expected nonces over
    the window (leaving out chips that quiet at the baseline). The profile is then written atomically (temp file +
    `fsync` + `rename`) to `MUJINA_S9_TUNE_PROFILE` and the autotuner
-   transitions to `locked`, and then stops changing settings. A
-   24-hour autotuned soak is still pending (see the results page).
+   transitions to `locked`, and then stops changing settings. On the
+   tested S9i, the autotuner locked all three chains about 75 minutes
+   after boot. A 24-hour soak with the saved autotuned profile on the
+   final build is reported on [the results page](antminer-s9-results.md#untuned-vs-autotuned-24-hour-comparison).
 
 The chip matrix colors chips by duplicates counted since the tuner
 locked, so duplicates provoked by the sweep do not mark a healthy chip;
@@ -1035,6 +1039,14 @@ folder, so a different hash does not by itself mean a different build.
 
 The S9 uses connectors J6, J7 and J8.
 
+On standalone SD images using the Braiins 22.08.1 `s9io` 1.0.2
+bitstream (build `0x5FCA47E9`), U-Boot must configure both Zynq-7010 PL
+clocks `FCLK0` (`0xf8000170`) and `FCLK1` (`0xf8000180`) to 100 MHz
+(`0x00200500`, unlocking SLCR `0xf8000008` = `0xdf0d` and re-locking
+`0xf8000004` = `0x767b`) before loading `system.bit.gz`. Leaving the PL
+clocks at 50 MHz results in 0-byte chip RX during enumeration; setting
+100 MHz brings up all three chains cleanly on first try.
+
 ### Credits
 
 Parts of the S9 driver are adapted from the Braiins Open-Source
@@ -1148,6 +1160,12 @@ from the miner itself). Set `MUJINA_API_LISTEN=0.0.0.0:7785` (or
 > Security controls only stop other websites from doing this through
 > your browser. Expose the port only on a network you trust, for
 > example through an SSH tunnel, and never forward it to the internet.
+> With the default localhost listener, run this on your computer and
+> then open <http://127.0.0.1:7785/> in your browser:
+>
+> ```sh
+> ssh -N -L 7785:127.0.0.1:7785 root@<miner>
+> ```
 
 ### Dashboard
 
@@ -1316,7 +1334,8 @@ plus a human-readable `state_reason`:
 - `running` (shown as **Hashing**): all detected chains are hashing
   cleanly on the configured pool. A chain hashing normally shows
   `hashing` in the Hashboards table; its feed `status` stays `running`.
-- `degraded`: mining paused, a chain offline, the pool disconnected, a
+- `degraded`: mining paused (see the known issue below), a chain
+  offline, the pool disconnected, a
   fan at 0 RPM, elevated hardware errors, tuned settings that didn't
   hold after a restart ("Tuned settings didn't hold after restart: J7 is
   running at 8.20 V instead of 7.95 V"), or hashing below 80 % of the
@@ -1326,7 +1345,14 @@ plus a human-readable `state_reason`:
 
 The header box is called **Miner status**. Saved-profile problems are
 also shown on the Autotuner card ("Tuned settings didn't hold" instead
-of "Locked (saved)"). Each `chains[]` entry of the feed carries
+of "Locked (saved)").
+
+Known issue: `PATCH /miner` with `{"paused": true}` succeeds and the
+status then says "Mining is paused", but the hashboards keep hashing.
+The dashboard has no pause button, so this affects API users only. To
+stop mining, stop the service or switch the miner off.
+
+Each `chains[]` entry of the feed carries
 `expected_ths`, `saved_voltage_v`, `resume_state`, `resume_reason` and
 `resume_since_unix`, and a `status` of `stopped`, `tuning`,
 `restarting`, `warming_up`, `below_expected` or `running`.

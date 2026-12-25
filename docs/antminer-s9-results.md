@@ -71,8 +71,11 @@ power supplies will differ.
   1.5 J/TH) and the build also changed, so the tuner does not get
   credit for the whole difference, and the tuned run is shorter. The
   tuned profile gives up about 1.8 % of hashrate. This is an interim
-  figure, not a soak: no 24-hour result with an autotuned profile
-  exists yet; the autotuned 24-hour result is TBD-SOAK. A dashboard
+  figure from build `f40c4b1`. The 24-hour soak with the saved
+  autotuned profile on the final build (`c6507db`) measured
+  **9.358 TH/s** at **670.6 W** average wall power, or **71.66 J/TH**
+  (see [Untuned vs. autotuned](#untuned-vs-autotuned-24-hour-comparison)).
+  A dashboard
   5-minute reading shortly after the lock showed 71.2 J/TH; that is
   the dashboard's older share-based five-minute estimate, and nonce
   counts over about the same five minutes give 9.04 TH/s and about
@@ -250,7 +253,9 @@ throughout.
 | New duplicates | 0 (the 498 counted during tuning stayed unchanged) |
 | Shares | 6,485 more accepted, 0 rejected |
 
-This is an interim figure from 7.28 hours, not a 24-hour result.
+This is an interim figure from 7.28 hours on build `f40c4b1`. The
+24-hour result with the saved autotuned profile on the final build is
+in [Untuned vs. autotuned](#untuned-vs-autotuned-24-hour-comparison).
 Compared with the untuned 24-hour baseline of 75.9 J/TH, it is about
 2 % better. The tuner does not get credit for the whole difference: the
 fan target changed from 65 °C to 70 °C (about 5 W, roughly 0.5 of the
@@ -302,8 +307,8 @@ Notes:
   were counted during tuning; none were counted after the lock.
 - 7.95 V is the lowest setting Mujina allows (the voltage controller's
   one-byte range ends about 10 mV lower), so the tuner cannot test
-  lower voltages on this hardware. 7.95 V is proven on one miner over
-  about 7 hours only.
+  lower voltages on this hardware. 7.95 V ran on one miner through the
+  24-hour autotuned soak with no hardware errors and no restarts.
 - Weak chips: during the tuned run, 14 chips produced well below
   normal. After a 62 s wall power cut and 27 minutes at 8.20 V, 13 of
   them were at 96-106 % of their board's median, so they had most
@@ -330,23 +335,28 @@ miner reaches 95 % of the tuned hashrate (8.54 TH/s) and every board
 reaches its saved 7.95 V and saved clock within 10 minutes of the
 program start; the 30-minute hold that follows averages at least
 8.54 TH/s with no return to 8.20 V; and each board averages at least
-90 % of its tuned rate. Hold averages are counted from nonces, weighted
+90 % of its tuned rate. "Time to 95 %" is the time from the program
+start recorded in the miner's log until the first feed sample whose
+reported rig hashrate is at least 8.54 TH/s. Timing from the feed
+samples' own clock instead gives 82-88 s, because that clock puts the
+program start about 2-4 s later; both are far inside the 10-minute
+limit. Hold averages are counted from nonces, weighted
 by the chip difficulty in force, not taken from dashboard readings.
 
-| Start | Type | Time to 95 % (8.54 TH/s) | Boards at 7.95 V | Board restarts | 30-minute hold, TH/s | Mean wall W |
+| Start | Type | Time to 95 % (8.54 TH/s), from the log's program start | Boards at 7.95 V | Board restarts | 30-minute hold, TH/s | Mean wall W |
 |---|---|---:|---|---:|---:|---:|
-| 1 | cold | 87 s | 8 min 23 s | 0 | 9.330 | 670.2 |
-| 2 | service restart | 83 s | 8 min 15 s | 0 | 9.304 | 671.0 |
-| 3 | reboot | 88 s | 8 min 21 s | 0 | 9.376 | 670.8 |
-| 4 | cold | 84 s | 8 min 15 s | 0 | 9.394 | 671.1 |
-| 5 | service restart | 88 s | 8 min 15 s | 0 | 9.406 | 672.3 |
-| 6 | reboot | 82 s | 8 min 23 s (J7 at 8 min 07 s) | 0 | 9.409 (hold of 32 min 47 s, see below) | 672.07 |
-| 7 | cold | 84 s | 8 min 16 s | 0 | 9.375 | 670.6 |
-| 8 | service restart | 86 s | 8 min 16 s | 0 | 9.433 | 670.5 |
-| 9 | reboot | 85 s | 8 min 14 s | 0 | 9.404 | 670.4 |
+| 1 | cold | 89 s | 8 min 23 s | 0 | 9.330 | 670.2 |
+| 2 | service restart | 86 s | 8 min 15 s | 0 | 9.304 | 671.0 |
+| 3 | reboot | 90 s | 8 min 21 s | 0 | 9.376 | 670.8 |
+| 4 | cold | 86 s | 8 min 15 s | 0 | 9.394 | 671.1 |
+| 5 | service restart | 90 s | 8 min 15 s | 0 | 9.406 | 672.3 |
+| 6 | reboot | 84 s | 8 min 23 s (J7 at 8 min 07 s) | 0 | 9.409 (hold of 32 min 47 s, see below) | 672.07 |
+| 7 | cold | 87 s | 8 min 16 s | 0 | 9.375 | 670.6 |
+| 8 | service restart | 90 s | 8 min 16 s | 0 | 9.433 | 670.5 |
+| 9 | reboot | 88 s | 8 min 14 s | 0 | 9.404 | 670.4 |
 
 All nine starts passed, and 0 of the 9 needed a board restart. Across
-the nine, 95 % was reached in 82-88 s, every board reached 7.95 V
+the nine, 95 % was reached in 84-90 s, every board reached 7.95 V
 between 8 min 07 s and 8 min 23 s, and the holds averaged
 9.304-9.433 TH/s. No board ended above 7.95 V or returned to 8.20 V
 during a hold. No shares were rejected. Hardware errors: 1 on J7 in
@@ -374,30 +384,41 @@ The untuned column is the completed 24-hour fixed-setting soak above
 (450 / 375 / 450 MHz, 8.20 V). The autotuned column is for the 24-hour
 soak with the profile from the
 [autotuner after the lock](#autotuner-after-the-lock) section, on the
-same S9i and power supply, which has not been evaluated here. Every
-autotuned value is marked TBD-SOAK until it is filled in.
+same S9i and power supply, on the final build (`c6507db`). It ran from
+10:48:31 PM ET on 2026-12-23 to 10:48:31 PM ET on 2026-12-24, on the
+same program run that began with the ninth start-up test. The program
+and the saved tuning profile were unchanged from the start to the end.
 
 | Metric (24 h) | Untuned baseline | Autotuned (chain, then chip) |
 |---|---|---|
-| Build | `d62a1b3`, fixed settings | TBD-SOAK |
-| Settings | 450 / 375 / 450 MHz, 8.20 V | 463 / 375 / 463 MHz base, 7.95 V (TBD-SOAK) |
-| Duration | 23 h 58 m | TBD-SOAK |
-| Nonce-rate TH/s (24 h realized) | 9.149 (API average 9.184) | TBD-SOAK |
-| Wall W | 694.1 (24 h average) | TBD-SOAK |
-| J/TH (wall, nonce rate) | 75.9 | TBD-SOAK |
-| Shares submitted | 22,473 | TBD-SOAK |
-| Duplicates | 0 | TBD-SOAK |
-| hw_errors | 0 | TBD-SOAK |
-| below_target (cumulative) | 48 | TBD-SOAK |
-| Stale (cumulative) | 93 | TBD-SOAK |
-| Pool rejects | 0 | TBD-SOAK |
-| Hottest die since boot | 69.75 °C (during warmup); ~64-66 °C after warmup | TBD-SOAK |
-| Restarts | 0 | TBD-SOAK |
-| Pool events | 1 brief pool timeout, reconnected in the same second, no chain interruption | TBD-SOAK |
+| Build | `d62a1b3`, fixed settings | `c6507db`, saved autotuned profile |
+| Settings | 450 / 375 / 450 MHz, 8.20 V | 463 / 375 / 463 MHz base, 7.95 V, 70 °C fan target |
+| Duration | 23 h 58 m | 24 h 00 m |
+| Nonce-rate TH/s (24 h realized) | 9.149 (API average 9.184) | 9.358 (J6 3.342, J7 2.688, J8 3.328) |
+| Wall W | 694.1 (24 h average) | 670.6 (24 h average; 668.0-675.6) |
+| J/TH (wall, nonce rate) | 75.9 | 71.66 |
+| Shares submitted | 22,473 | 23,041, all accepted |
+| Duplicates | 0 | 2 (both on J8) |
+| hw_errors | 0 | 0 |
+| below_target (cumulative) | 48 | 52 added during the 24 h (J6 14, J7 14, J8 24) |
+| Stale (cumulative) | 93 | 0 |
+| Pool rejects | 0 | 0 |
+| Hottest die since boot | 69.75 °C (during warmup); ~64-66 °C after warmup | 70.69 °C (J6), highest in the 24 h; J6 69.4-70.7, J7 58.6-60.2, J8 68.6-69.6 °C |
+| Restarts | 0 | 0 |
+| Pool events | 1 brief pool timeout, reconnected in the same second, no chain interruption | none; the miner stayed on the primary pool |
 
-Both columns are from one S9i with one power supply. If the autotuned
-column comes out lower in J/TH than the untuned baseline, the tuner
-does not get credit for the whole difference: the build and the fan
-target (65 °C untuned, 70 °C tuned) also changed between the two runs.
-Nothing in this comparison shows that Mujina is more efficient than
-Braiins OS+.
+Both columns are from one S9i with one power supply. The autotuned
+hashrate is counted from valid nonces over the exact 24 hours. The
+share count is the pool counter over the same 24 hours. A later check,
+24 h 24 min after the start, showed 23,417 shares submitted and
+23,417 accepted, with 0 rejected and 0 stale. All three boards ran in
+every sample, the voltage never went above 7.95 V, and no chip fell
+below 80 % of its board's median nonce count (the lowest was J8 chip 3
+at 0.937). The two duplicates were first seen at 11:57 AM and 4:04 PM ET
+on 2026-12-24, and none were counted after that.
+
+The autotuned column is lower in J/TH than the untuned baseline, but
+the tuner does not get credit for the whole difference: the build and
+the fan target (65 °C untuned, 70 °C tuned) also changed between the
+two runs. Nothing in this comparison shows that Mujina is more
+efficient than Braiins OS+.
