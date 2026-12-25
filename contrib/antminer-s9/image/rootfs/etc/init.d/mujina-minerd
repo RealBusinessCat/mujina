@@ -1,0 +1,190 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-3.0-or-later
+# mujina-s9: start mujina-minerd with the settings in /boot/mujina.env.
+# 2026-12-23: settings list (is_allowed_key, validate_kv) copied from the
+# repo script contrib/antminer-s9/mujina-minerd.init.
+# 2026-12-22 (80fae81): also passes the autotuner settings, serves the
+# embedded web UI + /api/v1/feed + /metrics on the LAN at port 80 by
+# default, and starts the daemon even when no pool is set yet so a
+# freshly flashed card can be configured from http://<miner-ip>/.
+
+START=95
+STOP=05
+USE_PROCD=1
+
+. /lib/functions/mujina.sh
+
+PROG=/usr/bin/mujina-minerd
+ENVFILE=/boot/mujina.env
+MLOG=/boot/mujina.log
+
+note() {
+	logger -t mujina-init "$*"
+	printf '%s [mujina-init] %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$MLOG" 2>/dev/null
+	sync
+}
+
+is_allowed_key() {
+	case "$1" in
+		RUST_LOG|MUJINA_LOG|MUJINA_STOP_BOSMINER|\
+		MUJINA_S9_ENABLE|MUJINA_USB_DISABLE|MUJINA_S9_CHAINS|MUJINA_S9_CHAINS_OFF|\
+		MUJINA_S9_VOLTAGE_MV|MUJINA_S9_VOLTAGE|MUJINA_S9_FREQ_MHZ|\
+		MUJINA_S9_CHAIN_VOLTAGES|MUJINA_S9_CHAIN_FREQS|MUJINA_S9_CHIP_FREQS|\
+		MUJINA_S9_MIDSTATES|MUJINA_S9_CHIP_DIFFICULTY|\
+		MUJINA_S9_TARGET_TEMP_C|MUJINA_S9_FAN_SPEED|MUJINA_S9_MIN_FANS|\
+		MUJINA_S9_PROBE_ONLY|MUJINA_S9_PROBE_HOLD_SECS|\
+		MUJINA_S9_ENUM_RETRIES|MUJINA_S9_I2C_BUS|MUJINA_S9_ALLOW_PARTIAL_CHAIN|MUJINA_S9_DUMP_PIC_CAL|\
+		MUJINA_S9_AUTOTUNE|MUJINA_S9_AUTOTUNE_MODE|MUJINA_S9_TUNE_PROFILE|MUJINA_S9_TUNE_MIN_VOLTAGE|\
+		MUJINA_POOL_URL|MUJINA_POOL_USER|MUJINA_POOL_PASS|\
+		MUJINA_POOL_AUTHORITY_PUBKEY|\
+		MUJINA_FALLBACK_POOL_URL|MUJINA_FALLBACK_POOL_USER|MUJINA_FALLBACK_POOL_PASS|\
+		MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY|\
+		MUJINA_API_LISTEN|MUJINA_CONFIG_PATH|MUJINA_DUMMY_SOURCE)
+			return 0 ;;
+		*)
+			return 1 ;;
+	esac
+}
+
+validate_kv() {
+	local key="$1" val="$2"
+	case "$key" in
+		MUJINA_STOP_BOSMINER|MUJINA_S9_ENABLE|MUJINA_USB_DISABLE|MUJINA_S9_PROBE_ONLY|MUJINA_S9_ALLOW_PARTIAL_CHAIN|MUJINA_S9_DUMP_PIC_CAL|MUJINA_DUMMY_SOURCE)
+			case "$val" in 0|1) return 0 ;; *) return 1 ;; esac ;;
+		MUJINA_S9_FREQ_MHZ|MUJINA_S9_VOLTAGE_MV|MUJINA_S9_MIDSTATES|\
+		MUJINA_S9_CHIP_DIFFICULTY|MUJINA_S9_FAN_SPEED|MUJINA_S9_MIN_FANS|\
+		MUJINA_S9_PROBE_HOLD_SECS|MUJINA_S9_ENUM_RETRIES)
+			printf '%s' "$val" | grep -qE '^[0-9]+$' ;;
+		MUJINA_S9_VOLTAGE|MUJINA_S9_TARGET_TEMP_C)
+			printf '%s' "$val" | grep -qE '^[0-9]+(\.[0-9]+)?$' ;;
+		MUJINA_S9_CHAINS|MUJINA_S9_CHAINS_OFF)
+			# Connectors; CHAINS_OFF holds the boards switched off from
+			# the web UI (an empty value is skipped above: all boards on).
+			printf '%s' "$val" | grep -qE '^[1-8](,[1-8])*$' ;;
+		MUJINA_S9_CHAIN_VOLTAGES)
+			printf '%s' "$val" | grep -qE '^[1-8]:[0-9]+(\.[0-9]+)?(,[1-8]:[0-9]+(\.[0-9]+)?)*$' ;;
+		MUJINA_S9_CHAIN_FREQS)
+			printf '%s' "$val" | grep -qE '^[1-8]:[0-9]+(,[1-8]:[0-9]+)*$' ;;
+		MUJINA_S9_CHIP_FREQS)
+			[ "${#val}" -le 4096 ] && printf '%s' "$val" | grep -qE '^[6-8]:[0-9]{1,2}(-[0-9]{1,2})?=[0-9]{3}(,[6-8]:[0-9]{1,2}(-[0-9]{1,2})?=[0-9]{3})*$' ;;
+		MUJINA_POOL_URL|MUJINA_FALLBACK_POOL_URL)
+			# Only the schemes the daemon supports; TLS URLs would pass here
+			# and then fail at runtime.
+			case "$val" in
+				stratum+tcp://*|stratum2+tcp://*|sv2://*) return 0 ;;
+				*) return 1 ;;
+			esac ;;
+		MUJINA_POOL_AUTHORITY_PUBKEY|MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY)
+			# Base58 characters only (no 0, O, I, l), at most 64 chars; empty clears.
+			[ -z "$val" ] || { [ ${#val} -le 64 ] && printf '%s' "$val" | grep -qE '^[1-9A-HJ-NP-Za-km-z]+$'; } ;;
+		MUJINA_S9_AUTOTUNE)
+			case "$val" in off|auto|force) return 0 ;; *) return 1 ;; esac ;;
+		MUJINA_S9_AUTOTUNE_MODE)
+			case "$val" in efficiency|balanced) return 0 ;; *) return 1 ;; esac ;;
+		MUJINA_S9_TUNE_MIN_VOLTAGE)
+			# Volts such as 8.00; the program checks the range.
+			printf '%s' "$val" | grep -qE '^[0-9]\.[0-9]{1,3}$' ;;
+		MUJINA_S9_TUNE_PROFILE|MUJINA_CONFIG_PATH)
+			# Absolute path without ".." components or shell metacharacters.
+			case "$val" in *..*) return 1 ;; esac
+			printf '%s' "$val" | grep -qE '^/[A-Za-z0-9._/-]+$' ;;
+		MUJINA_API_LISTEN)
+			# host[:port], IPv4[:port] or [IPv6][:port]; no shell metacharacters.
+			printf '%s' "$val" | grep -qE '^([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$' ;;
+		MUJINA_S9_I2C_BUS)
+			# Device path under /dev without ".." components.
+			case "$val" in *..*) return 1 ;; esac
+			printf '%s' "$val" | grep -qE '^/dev/[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$' ;;
+		*)
+			return 0 ;;
+	esac
+}
+
+start_service() {
+	if ! mujina_mount_boot; then
+		logger -t mujina-init "SD BOOT partition not mounted, mujina-minerd not started"
+		return 0
+	fi
+	if [ ! -f "$ENVFILE" ]; then
+		note "$ENVFILE not found, mujina-minerd not started"
+		return 0
+	fi
+
+	# Parse KEY=value lines (CRLF-safe); only allowlisted MUJINA_* keys are passed on.
+	local clean="" pool="" api_listen="" config_path="" line="" key="" val=""
+	clean="$(mktemp /tmp/mujina.env.XXXXXX)" || return 1
+	chmod 600 "$clean"
+	tr -d '\r' < "$ENVFILE" > "$clean"
+	set --
+	while IFS= read -r line || [ -n "$line" ]; do
+		line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+		case "$line" in
+			""|\#*) continue ;;
+			*=*) ;;
+			*) continue ;;
+		esac
+		key="${line%%=*}"
+		val="${line#*=}"
+		is_allowed_key "$key" || continue
+		case "$val" in
+			\"*\") val="${val#\"}"; val="${val%\"}" ;;
+			\'*\') val="${val#\'}"; val="${val%\'}" ;;
+		esac
+		[ -n "$val" ] || continue
+		if ! validate_kv "$key" "$val"; then
+			note "ignoring invalid value for $key in $ENVFILE"
+			continue
+		fi
+		[ "$key" = "MUJINA_POOL_URL" ] && pool="$val"
+		[ "$key" = "MUJINA_API_LISTEN" ] && api_listen="$val"
+		[ "$key" = "MUJINA_CONFIG_PATH" ] && config_path="$val"
+		set -- "$@" "$key=$val"
+	done < "$clean"
+	rm -f "$clean"
+
+	# No pool yet: still start mujina-minerd (built-in dummy jobs, nothing is
+	# submitted anywhere) so the web UI is reachable and the pool can be
+	# entered there. The saved pool is used after the next reboot.
+	case "$pool" in
+		""|*example.com*|*YOUR*|*your*)
+			note "MUJINA_POOL_URL is not set in mujina.env: starting mujina-minerd without a pool so the web UI can be used to set one (http://<miner-ip>/)." ;;
+	esac
+
+	# Web UI / JSON feed / metrics: listen on all interfaces, port 80,
+	# unless mujina.env sets MUJINA_API_LISTEN. The UI settings form saves
+	# to /boot/mujina.env unless MUJINA_CONFIG_PATH says otherwise.
+	[ -n "$api_listen" ] || set -- "$@" "MUJINA_API_LISTEN=0.0.0.0:80"
+	[ -n "$config_path" ] || set -- "$@" "MUJINA_CONFIG_PATH=/boot/mujina.env"
+
+	local fpga
+	fpga="$(mujina_fpga_status)"
+	if [ "$fpga" != "ok" ]; then
+		note "FPGA bitstream not programmed by U-Boot (mujina.fpga=$fpga): mujina-minerd not started. Check that system.bit.gz is on the SD card."
+		return 0
+	fi
+	if ! grep -qx 'fan-control' /sys/class/uio/uio*/name 2>/dev/null || ! grep -q '^chain[678]-common$' /sys/class/uio/uio*/name 2>/dev/null; then
+		note "FPGA UIO devices (fan-control, chainN-*) missing: mujina-minerd not started. See boot.log."
+		return 0
+	fi
+
+	note "starting mujina-minerd (pool: ${pool:-none}, web UI: ${api_listen:-0.0.0.0:80})"
+	procd_open_instance miner
+	procd_set_param command "$PROG"
+	procd_set_param env "$@" MUJINA_S9_ENABLE=1 MUJINA_USB_DISABLE=1
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	# restart 15 s after a crash; give up after 5 crashes within an hour
+	procd_set_param respawn 3600 15 5
+	# allow the clean shutdown (DC-DC off, fans fail-safe) to finish
+	procd_set_param term_timeout 20
+	procd_close_instance
+
+	procd_open_instance logtap
+	procd_set_param command /usr/libexec/mujina-logtap
+	procd_set_param respawn 3600 5 0
+	procd_close_instance
+}
+
+stop_service() {
+	note "stopping mujina-minerd"
+}

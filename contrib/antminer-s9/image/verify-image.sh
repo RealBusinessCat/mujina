@@ -1,0 +1,153 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# verify-image.sh: offline checks of an SD card image built by
+# build-image.sh.
+#
+# Usage:
+#   sh contrib/antminer-s9/image/verify-image.sh IMAGE
+#
+# Needs mtools, squashfs-tools, device-tree-compiler, u-boot-tools and
+# dosfstools. Read-only: the image is never changed.
+
+set -eu
+
+PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
+export PATH
+
+[ $# -eq 1 ] || { echo "usage: sh verify-image.sh IMAGE" >&2; exit 2; }
+IMG=$1
+HERE=$(cd "$(dirname "$0")" && pwd)
+
+P1_OFFSET=1048576
+P1_SIZE=67108864
+P2_OFFSET=69206016
+
+fails=0
+ok() { echo "  ok: $*"; }
+bad() { echo "  FAIL: $*"; fails=$((fails + 1)); }
+
+for tool in mdir mcopy unsquashfs dumpimage dtc fsck.fat sha256sum; do
+	command -v "$tool" >/dev/null 2>&1 || { echo "verify-image.sh: missing tool: $tool" >&2; exit 1; }
+done
+[ -f "$IMG" ] || { echo "verify-image.sh: image not found: $IMG" >&2; exit 1; }
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/mujina-verify.XXXXXX")
+ROOT=$WORK/root
+cleanup() {
+	rm -rf "$WORK" 2>/dev/null || sudo -n rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+dd if="$IMG" bs=1 skip=$P1_OFFSET count=$P1_SIZE of="$WORK/p1.fat" status=none
+dd if="$IMG" bs=1 skip=$P2_OFFSET of="$WORK/p2.sqfs" status=none
+
+echo "Partition table"
+# MBR: partition 1 type 0x0c at LBA 2048, 131072 sectors; partition 2 type 0x83 at LBA 135168, 524288 sectors.
+mbr() { dd if="$IMG" bs=1 skip="$1" count="$2" status=none | od -An -tu1 | tr -s ' ' '\n' | grep -v '^$' | tr '\n' ' '; }
+le32() { set -- $1; echo $(( $1 + $2 * 256 + $3 * 65536 + $4 * 16777216 )); }
+p1_type=$(mbr 450 1); p1_lba=$(le32 "$(mbr 454 4)"); p1_sectors=$(le32 "$(mbr 458 4)")
+p2_type=$(mbr 466 1); p2_lba=$(le32 "$(mbr 470 4)"); p2_sectors=$(le32 "$(mbr 474 4)")
+sig=$(mbr 510 2)
+[ "$sig" = "85 170 " ] && ok "MBR signature" || bad "no MBR signature"
+[ "$p1_type" = "12 " ] && [ "$p1_lba" = 2048 ] && [ "$p1_sectors" = 131072 ] &&
+	ok "partition 1: FAT32 LBA (type 0x0c), LBA 2048, 64 MiB" ||
+	bad "partition 1: type $p1_type LBA $p1_lba sectors $p1_sectors"
+[ "$p2_type" = "131 " ] && [ "$p2_lba" = 135168 ] && [ "$p2_sectors" = 524288 ] &&
+	ok "partition 2: Linux (type 0x83), LBA 135168, 256 MiB" ||
+	bad "partition 2: type $p2_type LBA $p2_lba sectors $p2_sectors"
+
+echo "Boot partition"
+files=$(mdir -/ -b -i "$WORK/p1.fat" :: | sed 's#^::/##' | sort | tr '\n' ' ')
+[ "$files" = "README.txt boot.bin fit.itb mujina.env u-boot.img uEnv.txt " ] &&
+	ok "boot files: $files" || bad "unexpected boot files: $files"
+fsck.fat -n "$WORK/p1.fat" >/dev/null 2>&1 && ok "fsck.fat -n clean" || bad "fsck.fat -n reported problems"
+for f in README.txt mujina.env uEnv.txt; do
+	mcopy -n -i "$WORK/p1.fat" "::$f" "$WORK/$f"
+done
+cmp -s "$WORK/README.txt" "$HERE/boot/README.txt" && ok "README.txt matches the recipe" || bad "README.txt differs"
+cmp -s "$WORK/mujina.env" "$HERE/boot/mujina.env" && ok "mujina.env is the generic settings file" || bad "mujina.env differs from the generic settings"
+cmp -s "$WORK/uEnv.txt" "$HERE/openwrt/files-uboot/uEnv-mujina.txt" && ok "uEnv.txt matches the recipe" || bad "uEnv.txt differs"
+if grep -qiE '^[[:space:]]*ethaddr=' "$WORK/uEnv.txt"; then bad "uEnv.txt sets a fixed MAC address"; else ok "uEnv.txt sets no MAC address"; fi
+if mdir -i "$WORK/p1.fat" ::system.bit.gz >/dev/null 2>&1; then
+	bad "the image contains an FPGA bitstream"
+else
+	ok "no FPGA bitstream in the image (system.bit.gz is not included)"
+fi
+# U-Boot carries its own device tree; find it by its magic number and read
+# the memory size, which must be the board's real 512 MiB.
+mcopy -n -i "$WORK/p1.fat" ::u-boot.img "$WORK/u-boot.img"
+dtb_at=$(LC_ALL=C grep -aboP '\xd0\x0d\xfe\xed' "$WORK/u-boot.img" | tail -n 1 | cut -d: -f1)
+tail -c "+$((dtb_at + 1))" "$WORK/u-boot.img" | dtc -I dtb -O dts -o "$WORK/u-boot.dts" - 2>/dev/null ||
+	bad "cannot read the U-Boot device tree"
+uboot_mem=$(sed -n '/memory@0 {/,/};/s/.*reg = <\(.*\)>;.*/\1/p' "$WORK/u-boot.dts")
+[ "$uboot_mem" = "0x00 0x20000000" ] && ok "U-Boot declares 512 MiB of RAM" || bad "U-Boot memory is $uboot_mem, not 512 MiB"
+mcopy -n -i "$WORK/p1.fat" ::fit.itb "$WORK/fit.itb"
+dumpimage -l "$WORK/fit.itb" > "$WORK/fit.txt"
+grep -q "Linux-6.18.67" "$WORK/fit.txt" && ok "kernel is Linux 6.18.67" || bad "kernel version is not 6.18.67"
+ksize=$(sed -n 's/.*Data Size: *\([0-9]*\) Bytes.*/\1/p' "$WORK/fit.txt" | head -n 1)
+[ "$ksize" -le 8388608 ] && ok "compressed kernel is $ksize bytes (limit 8 MiB)" || bad "compressed kernel is $ksize bytes, over 8 MiB"
+dumpimage -T flat_dt -p 1 -o "$WORK/board.dtb" "$WORK/fit.itb" >/dev/null 2>&1
+dtc -I dtb -O dts -o "$WORK/board.dts" "$WORK/board.dtb" 2>/dev/null
+grep -q 'linux,uio-name = "fan-control"' "$WORK/board.dts" && grep -q 'linux,uio-name = "chain8-work-tx"' "$WORK/board.dts" &&
+	ok "device tree has the s9io UIO devices" || bad "device tree lacks the s9io UIO devices"
+grep -q 'openwrt,gpio-base' "$WORK/board.dts" && ok "device tree sets the fixed GPIO bases" || bad "device tree lacks openwrt,gpio-base"
+if grep -qE '(local-)?mac-address' "$WORK/board.dts"; then bad "device tree sets a MAC address"; else ok "device tree sets no MAC address"; fi
+nand_status=$(awk '/nand-controller@/ {f=1} f && /status = / {print; exit}' "$WORK/board.dts")
+echo "$nand_status" | grep -q disabled && ok "NAND controller disabled (SD-only image)" || bad "NAND controller is not disabled: $nand_status"
+
+echo "Root filesystem"
+unsquashfs -s "$WORK/p2.sqfs" > "$WORK/sqfs.txt" 2>&1 || bad "partition 2 is not SquashFS"
+grep -q "Compression xz" "$WORK/sqfs.txt" && ok "SquashFS compression xz" || bad "SquashFS compression is not xz"
+grep -q "Filters selected: arm" "$WORK/sqfs.txt" && ok "SquashFS ARM BCJ filter" || bad "SquashFS has no ARM BCJ filter"
+# Without root, unsquashfs cannot create the device nodes and stops part
+# way, so clear that partial tree before extracting again with sudo.
+if ! unsquashfs -q -d "$ROOT" "$WORK/p2.sqfs" >/dev/null 2>&1; then
+	rm -rf "$ROOT"
+	sudo -n unsquashfs -q -d "$ROOT" "$WORK/p2.sqfs" >/dev/null
+fi
+grep -q "r39455-b46cd5b9d4" "$ROOT/etc/openwrt_release" && ok "OpenWrt r39455-b46cd5b9d4" || bad "unexpected OpenWrt version"
+for pair in \
+	"rootfs/lib/functions/mujina.sh:lib/functions/mujina.sh" \
+	"rootfs/usr/libexec/mujina-logtap:usr/libexec/mujina-logtap" \
+	"rootfs/etc/init.d/mujina-bootlog:etc/init.d/mujina-bootlog" \
+	"rootfs/etc/init.d/mujina-minerd:etc/init.d/mujina-minerd" \
+	"rootfs/etc/init.d/sysntpd:etc/init.d/sysntpd" \
+	"rootfs/etc/uci-defaults/99-mujina-s9:etc/uci-defaults/99-mujina-s9" \
+	"../pin-mac.sh:usr/sbin/pin-mac.sh" \
+	"../install-nand.sh:usr/sbin/install-nand.sh"; do
+	src=$HERE/${pair%%:*}
+	dst=$ROOT/${pair#*:}
+	if cmp -s "$src" "$dst"; then ok "/${pair#*:} matches the recipe"; else bad "/${pair#*:} differs from the recipe"; fi
+done
+[ -x "$ROOT/usr/bin/mujina-minerd" ] && ok "mujina-minerd installed" || bad "mujina-minerd missing"
+file_out=$(od -An -tx1 -N4 "$ROOT/usr/bin/mujina-minerd" | tr -s ' ')
+echo "$file_out" | grep -q "7f 45 4c 46" && ok "mujina-minerd is an ELF binary" || bad "mujina-minerd is not ELF"
+# The image matches the earlier SD setup: first boot sets the published
+# default root password and allows SSH password login.
+grep -q "PasswordAuth='on'" "$ROOT/etc/uci-defaults/99-mujina-s9" &&
+	ok "first boot allows SSH password login (published default password)" ||
+	bad "first boot SSH settings differ from the recipe"
+if [ -r "$ROOT/etc/shadow" ]; then
+	root_hash=$(awk -F: '$1 == "root" {print $2}' "$ROOT/etc/shadow")
+else
+	root_hash=$(sudo -n awk -F: '$1 == "root" {print $2}' "$ROOT/etc/shadow")
+fi
+[ -z "$root_hash" ] && ok "root password empty in the image (set on first boot)" || bad "root has a password hash in the image"
+[ -e "$ROOT/etc/dropbear/authorized_keys" ] && bad "image contains an SSH key" || ok "no SSH key baked in"
+if grep -qE '^MUJINA_API_LISTEN=' "$WORK/mujina.env"; then
+	bad "generic settings override the web UI listen address"
+else
+	ok "web UI uses the init default, all interfaces port 80 (no login)"
+fi
+grep -q 'MUJINA_API_LISTEN=0.0.0.0:80' "$ROOT/etc/init.d/mujina-minerd" &&
+	ok "init default listen address is 0.0.0.0:80" || bad "init default listen address changed"
+if grep -qE '^MUJINA_POOL_URL=.+' "$WORK/mujina.env"; then bad "generic settings contain a pool URL"; else ok "no pool configured"; fi
+
+echo
+if [ "$fails" -eq 0 ]; then
+	echo "verify-image.sh: all checks passed"
+else
+	echo "verify-image.sh: $fails check(s) failed"
+	exit 1
+fi

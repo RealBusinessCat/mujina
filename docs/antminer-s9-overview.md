@@ -476,10 +476,14 @@ method.
   a time, and fan speed is not checked again until all chains are up.
   The chips get no work during bring-up, so they produce little heat.
 - **The project's own SD image is not published.** No SD card image
-  from this project is offered for download. The guide covers
-  installing Mujina on a running Braiins OS, but the scripts that build
-  the project's OpenWrt image (kernel config, device tree, FPGA
-  bitstream packaging) are not in this repository.
+  from this project is offered for download. The scripts that build
+  the project's OpenWrt microSD image (kernel config, device tree and
+  the boot files) are in
+  [`contrib/antminer-s9/image/`](../contrib/antminer-s9/image/README.md).
+  They do not build a NAND image, and they do not include the FPGA
+  bitstream, which the image needs before the miner program can start.
+  An image built from that recipe has
+  not been booted on a miner.
 - **Large files.** `autotuner.rs` (about 3,700 lines) and the S9
   `mod.rs` (about 2,700 lines) do too much in one place. Next: split
   the autotuner into its stages and the profile file format, and move

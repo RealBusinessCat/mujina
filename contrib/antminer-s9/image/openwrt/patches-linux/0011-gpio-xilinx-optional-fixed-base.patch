@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Modifies Linux drivers/gpio/gpio-xilinx.c (GPL-2.0-only), 2026-12.
+#
+diff -urN a/drivers/gpio/gpio-xilinx.c b/drivers/gpio/gpio-xilinx.c
+--- a/drivers/gpio/gpio-xilinx.c	2026-12-17 09:15:08.446164532 -0500
++++ b/drivers/gpio/gpio-xilinx.c	2026-12-17 09:15:09.590163673 -0500
+@@ -592,6 +592,17 @@
+ 	raw_spin_lock_init(&chip->gpio_lock);
+ 
+ 	chip->gc.base = -1;
++	/*
++	 * OpenWrt/mujina-s9: optional fixed GPIO base for userspace that still
++	 * uses the legacy sysfs number space (Antminer S9 miner software
++	 * expects the FPGA GPIO banks at 884 and 897, as on vendor kernels).
++	 */
++	{
++		u32 base;
++
++		if (!device_property_read_u32(dev, "openwrt,gpio-base", &base))
++			chip->gc.base = base;
++	}
+ 	chip->gc.ngpio = bitmap_weight(chip->map, 64);
+ 	chip->gc.parent = dev;
+ 	chip->gc.direction_input = xgpio_dir_in;

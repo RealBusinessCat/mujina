@@ -1,0 +1,109 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-3.0-or-later
+# mujina-s9: mount the SD BOOT partition at /boot, apply the persistent
+# MAC address and SSH keys from it, and write /boot/boot.log so the boot
+# can be diagnosed without a serial cable (pull the card, read the file).
+
+START=12
+
+. /lib/functions/mujina.sh
+
+LOG=/boot/boot.log
+MACFILE=/boot/mac-address.txt
+
+valid_mac() {
+	printf '%s' "$1" | grep -qiE '^[0-9a-f]{2}(:[0-9a-f]{2}){5}$'
+}
+
+setup_mac() {
+	local mac="" tmp=""
+	[ -f "$MACFILE" ] && mac="$(tr -d '\r' < "$MACFILE" | grep -v '^#' | grep -oiE '([0-9a-f]{2}:){5}[0-9a-f]{2}' | head -n1)"
+	if ! valid_mac "$mac"; then
+		# locally administered, unicast (02:xx:xx:xx:xx:xx)
+		mac="02$(hexdump -n 5 -e '5/1 ":%02x"' /dev/urandom)"
+		tmp="$(mktemp /boot/.mac-address.XXXXXX)" && {
+			{
+				printf '# Ethernet MAC address of this miner (created on first boot).\n'
+				printf '# Edit the line below to change it, keep the xx:xx:xx:xx:xx:xx format.\n'
+				printf '%s\n' "$mac"
+			} > "$tmp"
+			mv -f "$tmp" "$MACFILE"
+			sync
+		}
+	fi
+	if [ "$(uci -q get network.eth0dev.macaddr)" != "$mac" ]; then
+		uci -q set network.eth0dev=device
+		uci -q set network.eth0dev.name='eth0'
+		uci -q set network.eth0dev.macaddr="$mac"
+		uci -q commit network
+	fi
+	ip link set dev eth0 address "$mac" 2>/dev/null
+}
+
+setup_keys() {
+	[ -s /boot/authorized_keys ] || return 0
+	local tmp=""
+	mkdir -p /etc/dropbear
+	chmod 700 /etc/dropbear
+	tmp="$(mktemp /etc/dropbear/.authorized_keys.XXXXXX)" || return 1
+	chmod 600 "$tmp"
+	tr -d '\r' < /boot/authorized_keys > "$tmp"
+	mv -f "$tmp" /etc/dropbear/authorized_keys
+}
+
+section() { printf '\n===== %s =====\n' "$*"; }
+
+write_log() {
+	local pass="$1"
+	{
+		printf '######## mujina-s9 boot log - pass %s - %s (uptime %ss) ########\n' "$pass" "$(date '+%Y-%m-%d %H:%M:%S %Z')" "$(cut -d' ' -f1 /proc/uptime)"
+		section "uname -a";            uname -a
+		section "/etc/openwrt_release"; cat /etc/openwrt_release 2>&1
+		section "/proc/cmdline";       cat /proc/cmdline
+		section "FPGA (from U-Boot)";  printf 'mujina.fpga=%s\n' "$(mujina_fpga_status)"
+		section "ip addr";             ip addr 2>&1
+		section "ip route";            ip route 2>&1
+		section "DNS";                 cat /tmp/resolv.conf.d/resolv.conf.auto /tmp/resolv.conf 2>&1
+		section "ifstatus lan";        ifstatus lan 2>&1
+		section "UIO devices"
+		for u in /sys/class/uio/uio*; do
+			[ -e "$u/name" ] || continue
+			printf '%s name=%s addr=%s size=%s\n' "$(basename "$u")" "$(cat "$u/name")" "$(cat "$u/maps/map0/addr" 2>/dev/null)" "$(cat "$u/maps/map0/size" 2>/dev/null)"
+		done
+		section "GPIO chips"
+		for g in /sys/class/gpio/gpiochip*; do
+			[ -e "$g/base" ] || continue
+			printf '%s label=%s base=%s ngpio=%s\n' "$(basename "$g")" "$(cat "$g/label")" "$(cat "$g/base")" "$(cat "$g/ngpio")"
+		done
+		section "ls /sys/class/gpio";  ls /sys/class/gpio 2>&1
+		section "I2C";                 ls -l /dev/i2c-* 2>&1; for i in /sys/bus/i2c/devices/i2c-*; do [ -e "$i/name" ] && printf '%s %s\n' "$(basename "$i")" "$(cat "$i/name")"; done
+		section "/dev/uio*";           ls -l /dev/uio* 2>&1
+		section "/etc/config/network"; cat /etc/config/network 2>&1
+		section "mujina.env (secrets hidden)"
+		tr -d '\r' < /boot/mujina.env 2>/dev/null | grep -E '^[[:space:]]*MUJINA_' | sed -E 's/^([[:space:]]*MUJINA_[A-Z0-9_]*(PASS|SECRET|TOKEN)[A-Z0-9_]*=).*/\1(hidden)/'
+		section "mujina-minerd service"
+		pgrep -l mujina-minerd 2>&1 || printf 'mujina-minerd is not running\n'
+		section "memory / disk";       free 2>&1; df -h 2>&1
+		if [ "$pass" != "1" ]; then
+			section "logread (last 150 lines)"; logread 2>&1 | tail -n 150
+		fi
+		section "dmesg";               dmesg 2>&1
+		printf '\n'
+	} >> "$LOG" 2>&1
+	sync
+}
+
+boot() {
+	mujina_mount_boot || return 0
+	setup_mac
+	setup_keys
+	[ -f "$LOG" ] && mv -f "$LOG" /boot/boot-prev.log
+	write_log 1
+	# Later passes: after DHCP and mujina-minerd startup
+	( sleep 20; write_log 2; sleep 70; write_log 3 ) >/dev/null 2>&1 &
+}
+
+start() {
+	# manual run: append a fresh snapshot
+	mujina_mount_boot && write_log manual
+}

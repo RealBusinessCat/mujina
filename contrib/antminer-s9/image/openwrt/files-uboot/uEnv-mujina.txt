@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# mujina-s9 U-Boot environment. Do not edit unless you know U-Boot.
+# Your miner settings live in mujina.env, not here.
+#
+# U-Boot (SD boot mode) imports this file in "preboot", then runs bootcmd:
+#   1. set Zynq-7010 PL clocks FCLK0 (0xf8000170) and FCLK1 (0xf8000180)
+#      to 100 MHz (0x00200500) before programming system.bit.gz (the
+#      FPGA bitstream; 50 MHz causes 0-byte chip RX during
+#      enumeration),
+#   2. load + gunzip + program the FPGA bitstream (system.bit.gz),
+#   3. build the kernel command line (records whether the FPGA loaded),
+#   4. load fit.itb (kernel + device tree) and boot it.
+# Linux still boots if the FPGA step fails, so SSH and boot.log keep
+# working; mujina-minerd then refuses to start (mujina.fpga=failed).
+#
+# RAM layout (512 MiB): fit.itb at 0x02000000 (~6 MiB), kernel unpacked
+# at 0x00008000, bitstream.gz at 0x04000000, unpacked bitstream at
+# 0x05000000 (~2 MiB), device tree relocated below 0x0efff000.
+fpga_image=system.bit.gz
+fpga_gz_addr=0x04000000
+fpga_bit_addr=0x05000000
+fpga_status=notloaded
+mujina_fpga=echo mujina-s9: PL clocks FCLK0+FCLK1 = 100 MHz; mw.l 0xf8000008 0xdf0d; mw.l 0xf8000170 0x00200500; mw.l 0xf8000180 0x00200500; mw.l 0xf8000004 0x767b; echo mujina-s9: loading FPGA bitstream ${fpga_image}; if load mmc 0:1 ${fpga_gz_addr} ${fpga_image} && unzip ${fpga_gz_addr} ${fpga_bit_addr} && fpga loadb 0 ${fpga_bit_addr} ${filesize}; then setenv fpga_status ok; echo mujina-s9: FPGA programmed; else setenv fpga_status failed; echo mujina-s9: FPGA load FAILED; fi
+mujina_bootargs=setenv bootargs console=ttyPS0,115200n8 root=/dev/mmcblk0p2 rootwait earlyprintk mem=512M clk_ignore_unused uio_pdrv_genirq.of_id=generic-uio mujina.fpga=${fpga_status}
+bootcmd=run mujina_fpga; run mujina_bootargs; run sdboot
+bootdelay=1

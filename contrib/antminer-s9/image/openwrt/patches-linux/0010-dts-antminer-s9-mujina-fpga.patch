@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Modifies OpenWrt's zynq-antminer-s9.dts (GPL-2.0), 2026-12.
+#
+diff -urN a/arch/arm/boot/dts/xilinx/zynq-antminer-s9.dts b/arch/arm/boot/dts/xilinx/zynq-antminer-s9.dts
+--- a/arch/arm/boot/dts/xilinx/zynq-antminer-s9.dts	2026-12-17 09:14:24.926197534 -0500
++++ b/arch/arm/boot/dts/xilinx/zynq-antminer-s9.dts	2026-12-17 09:15:08.074164811 -0500
+@@ -14,6 +14,7 @@
+ 		ethernet0 = &gem0;
+ 		serial0 = &uart1;
+ 		mmc0 = &sdhci0;
++		i2c0 = &axi_iic_0;
+ 
+ 		led-boot = &led_green;
+ 		led-failsafe = &led_green;
+@@ -69,7 +70,8 @@
+ };
+ 
+ &nfc0 {
+-	status = "okay";
++	/* mujina-s9: NAND left untouched (SD-only image, zero NAND access) */
++	status = "disabled";
+ 
+ 	nand@0 {
+ 		reg = <0>;
+@@ -94,3 +96,96 @@
+ 	dr_mode = "host";
+ 	usb-phy = <&usb_phy0>;
+ };
++
++/*
++ * mujina-s9: FPGA design that provides the hashboard and fan interfaces.
++ *
++ * The bitstream (system.bit.gz) is loaded by U-Boot from the BOOT
++ * partition before Linux starts. Register map and addresses follow the
++ * Braiins open-source DTS for the S9 FPGA design
++ * (braiins/linux-xlnx bos-release, commit da11505cec3e "Fix dts to reflect
++ * FPGA updates", 2019-11-12): one s9io core per hashboard connector J6-J8,
++ * each split into four 4 KiB windows. UIO device names are what
++ * mujina-minerd looks up (chainN-common, chainN-cmd-rx, chainN-work-rx,
++ * chainN-work-tx, fan-control). mujina-minerd polls the FIFOs, so the UIO
++ * nodes carry no interrupts.
++ */
++&clkc {
++	fclk-enable = <0x1>;	/* keep FCLK0 (50 MHz PL clock) running */
++};
++
++/ {
++	amba_pl: amba_pl {
++		#address-cells = <1>;
++		#size-cells = <1>;
++		compatible = "simple-bus";
++		ranges;
++
++		/* hashboard plug-detect inputs (J1..J9) */
++		axi_gpio_input: gpio@41200000 {
++			#gpio-cells = <2>;
++			compatible = "xlnx,xps-gpio-1.00.a";
++			gpio-controller;
++			reg = <0x41200000 0x10000>;
++			xlnx,all-inputs = <0x1>;
++			xlnx,all-outputs = <0x0>;
++			xlnx,dout-default = <0x0>;
++			xlnx,gpio-width = <0x9>;
++			xlnx,interrupt-present = <0x0>;
++			xlnx,is-dual = <0x0>;
++			xlnx,tri-default = <0xffffffff>;
++			/* legacy sysfs numbers expected by mujina-minerd: 897 + (N - 1) */
++			openwrt,gpio-base = <897>;
++		};
++
++		/* hashboard reset outputs (J1..J13) */
++		axi_gpio_output: gpio@41210000 {
++			#gpio-cells = <2>;
++			compatible = "xlnx,xps-gpio-1.00.a";
++			gpio-controller;
++			reg = <0x41210000 0x10000>;
++			xlnx,all-inputs = <0x0>;
++			xlnx,all-outputs = <0x1>;
++			xlnx,dout-default = <0x0>;
++			xlnx,gpio-width = <0xd>;
++			xlnx,interrupt-present = <0x0>;
++			xlnx,is-dual = <0x0>;
++			xlnx,tri-default = <0xffffffff>;
++			/* legacy sysfs numbers expected by mujina-minerd: 884 (reset N = 888 + (N - 1)) */
++			openwrt,gpio-base = <884>;
++		};
++
++		/* hashboard PIC / temperature sensor bus, exposed as /dev/i2c-0 */
++		axi_iic_0: i2c@41600000 {
++			#address-cells = <1>;
++			#size-cells = <0>;
++			compatible = "xlnx,xps-iic-2.00.a";
++			reg = <0x41600000 0x10000>;
++			clock-names = "ref_clk";
++			clocks = <&clkc 15>;
++			interrupt-parent = <&intc>;
++			interrupts = <0 29 4>;
++		};
++
++		fan_control: fan-control@42800000 {
++			compatible = "generic-uio";
++			linux,uio-name = "fan-control";
++			reg = <0x42800000 0x1000>;
++		};
++
++		chain6-common@43c00000 { compatible = "generic-uio"; linux,uio-name = "chain6-common"; reg = <0x43c00000 0x1000>; };
++		chain6-cmd-rx@43c01000 { compatible = "generic-uio"; linux,uio-name = "chain6-cmd-rx"; reg = <0x43c01000 0x1000>; };
++		chain6-work-rx@43c02000 { compatible = "generic-uio"; linux,uio-name = "chain6-work-rx"; reg = <0x43c02000 0x1000>; };
++		chain6-work-tx@43c03000 { compatible = "generic-uio"; linux,uio-name = "chain6-work-tx"; reg = <0x43c03000 0x1000>; };
++
++		chain7-common@43c10000 { compatible = "generic-uio"; linux,uio-name = "chain7-common"; reg = <0x43c10000 0x1000>; };
++		chain7-cmd-rx@43c11000 { compatible = "generic-uio"; linux,uio-name = "chain7-cmd-rx"; reg = <0x43c11000 0x1000>; };
++		chain7-work-rx@43c12000 { compatible = "generic-uio"; linux,uio-name = "chain7-work-rx"; reg = <0x43c12000 0x1000>; };
++		chain7-work-tx@43c13000 { compatible = "generic-uio"; linux,uio-name = "chain7-work-tx"; reg = <0x43c13000 0x1000>; };
++
++		chain8-common@43c20000 { compatible = "generic-uio"; linux,uio-name = "chain8-common"; reg = <0x43c20000 0x1000>; };
++		chain8-cmd-rx@43c21000 { compatible = "generic-uio"; linux,uio-name = "chain8-cmd-rx"; reg = <0x43c21000 0x1000>; };
++		chain8-work-rx@43c22000 { compatible = "generic-uio"; linux,uio-name = "chain8-work-rx"; reg = <0x43c22000 0x1000>; };
++		chain8-work-tx@43c23000 { compatible = "generic-uio"; linux,uio-name = "chain8-work-tx"; reg = <0x43c23000 0x1000>; };
++	};
++};

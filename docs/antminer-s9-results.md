@@ -16,8 +16,13 @@ power supplies will differ.
   own U-Boot configuration. The FPGA bitstream it loads is still the
   `s9io` 1.0.2 bitstream from Braiins OS 22.08.1 (build `0x5FCA47E9`);
   see [Requirements](antminer-s9.md#requirements). The scripts that
-  build the SD and NAND images are not in this repository, and this
-  project's own SD image is not published.
+  build the SD image are in
+  [`contrib/antminer-s9/image/`](../contrib/antminer-s9/image/README.md);
+  they do not build a NAND image and do not include the FPGA bitstream,
+  which the image needs before the miner program can start. This
+  project's own SD image is not
+  published, and an image built from that recipe has not been booted
+  on a miner.
   `contrib/antminer-s9/pin-mac.sh` keeps an SD card's Ethernet MAC
   address across re-flashes, and `contrib/antminer-s9/install-nand.sh`
   installs a verified SD setup onto the onboard NAND flash. It backs

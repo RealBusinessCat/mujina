@@ -99,8 +99,13 @@ UI so a pool can be entered there.
 
 - An SD card image or installed system that meets the points above.
   This project's own SD image is not published: no SD card image from
-  this project is offered for download, and the scripts that build it
-  are not in this repository. The persistent install below puts Mujina
+  this project is offered for download. The scripts that build the
+  microSD image are in
+  [`contrib/antminer-s9/image/`](../contrib/antminer-s9/image/README.md).
+  They do not build a NAND image, and they do not include the FPGA
+  bitstream, which the image needs before the miner program can start.
+  An image built from that recipe has
+  not been booted on a miner. The persistent install below puts Mujina
   on a running Braiins OS instead.
 - Root access over SSH, and a way to copy files to the miner (`scp`).
 - A static ARMv7 musl build of `mujina-minerd` (see
@@ -363,8 +368,12 @@ so the miner boots Mujina without a microSD card inserted.
   are not included in this repository and are not offered for
   download. The U-Boot notes in
   [`contrib/antminer-s9/u-boot/`](../contrib/antminer-s9/u-boot/README.md)
-  build only `boot.bin` and `u-boot.img`; this repository has no build
-  steps for `system.bit.gz`, `fit.itb` or the root filesystem image.
+  build only `boot.bin` and `u-boot.img`. The SD image recipe in
+  [`contrib/antminer-s9/image/`](../contrib/antminer-s9/image/README.md)
+  builds `fit.itb` and the root filesystem of the SD card image. It
+  does not include the FPGA bitstream `system.bit.gz`, which the image
+  needs before the miner program can start. It does not build the
+  NAND payloads.
 
 ### Steps
 

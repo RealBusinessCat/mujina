@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Modifies OpenWrt (GPL-2.0-only), commit b46cd5b9d451, 2026-12.
+#
+diff --git a/package/boot/uboot-zynq/Makefile b/package/boot/uboot-zynq/Makefile
+index 7861af92c2..e8779f93d5 100644
+--- a/package/boot/uboot-zynq/Makefile
++++ b/package/boot/uboot-zynq/Makefile
+@@ -34,6 +34,7 @@ define U-Boot/antminer-s9
+   NAME:=Bitmain Antminer S9 control board
+   BUILD_DEVICES:=bitmain_zynq-antminer-s9
+   UBOOT_CONFIG:=bitmain_antminer_s9
++  UENV:=mujina
+ endef
+ 
+ define U-Boot/zed
+@@ -63,7 +64,7 @@ UBOOT_TARGETS := \
+ 
+ # mkeficapsule host tool is disabled
+ # due to a host-side GnuTLS dependency
+-UBOOT_CUSTOMIZE_CONFIG := --disable TOOLS_MKEFICAPSULE
++UBOOT_CUSTOMIZE_CONFIG := --disable TOOLS_MKEFICAPSULE --enable CMD_UNZIP
+ 
+ define Build/InstallDev
+ 	$(INSTALL_DIR) $(STAGING_DIR_IMAGE)
+diff --git a/target/linux/zynq/config-6.18 b/target/linux/zynq/config-6.18
+index 29f3e7af64..b52f04df53 100644
+--- a/target/linux/zynq/config-6.18
++++ b/target/linux/zynq/config-6.18
+@@ -543,3 +543,8 @@ CONFIG_ZBOOT_ROM_BSS=0x0
+ CONFIG_ZBOOT_ROM_TEXT=0x0
+ CONFIG_ZLIB_DEFLATE=y
+ CONFIG_ZLIB_INFLATE=y
++# --- mujina-s9 image additions (built-in to avoid module-load races) ---
++CONFIG_GPIO_SYSFS=y
++CONFIG_GPIO_SYSFS_LEGACY=y
++CONFIG_GPIO_XILINX=y
++CONFIG_I2C_XILINX=y
+diff --git a/target/linux/zynq/image/Makefile b/target/linux/zynq/image/Makefile
+index 41fe7325de..932f7a871c 100644
+--- a/target/linux/zynq/image/Makefile
++++ b/target/linux/zynq/image/Makefile
+@@ -15,6 +15,7 @@ define Build/zynq-sdcard
+ 	mcopy -i $@.boot $(STAGING_DIR_IMAGE)/$(DEVICE_NAME)-u-boot.img ::u-boot.img
+ 	mcopy -i $@.boot $(STAGING_DIR_IMAGE)/$(DEVICE_NAME)-uEnv.txt ::uEnv.txt
+ 	mcopy -i $@.boot $(IMAGE_KERNEL) ::fit.itb
++	if [ -d "$(TOPDIR)/mujina-boot" ]; then mcopy -i $@.boot $(TOPDIR)/mujina-boot/* ::; fi
+ 	./gen_zynq_sdcard_img.sh $@ \
+ 		$@.boot \
+ 		$(IMAGE_ROOTFS) \

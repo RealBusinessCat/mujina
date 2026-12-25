@@ -1,0 +1,28 @@
+# Shared helpers for the mujina-s9 init scripts.
+# SPDX-License-Identifier: GPL-3.0-or-later
+MUJINA_BOOT=/boot
+MUJINA_BOOT_DEV=/dev/mmcblk0p1
+
+# Mount the FAT32 BOOT partition of the SD card at /boot (idempotent).
+mujina_mount_boot() {
+	grep -q " $MUJINA_BOOT " /proc/mounts && return 0
+	mkdir -p "$MUJINA_BOOT"
+	local i=0
+	while [ "$i" -lt 15 ]; do
+		if [ -b "$MUJINA_BOOT_DEV" ]; then
+			modprobe vfat >/dev/null 2>&1 || true
+			mount -t vfat -o rw,noatime,flush,umask=0022 "$MUJINA_BOOT_DEV" "$MUJINA_BOOT" 2>/dev/null && return 0
+		fi
+		i=$((i + 1))
+		sleep 1
+	done
+	logger -t mujina "cannot mount $MUJINA_BOOT_DEV at $MUJINA_BOOT"
+	return 1
+}
+
+# Was the s9io bitstream programmed by U-Boot? (ok / failed / notloaded / unknown)
+mujina_fpga_status() {
+	local s
+	s="$(sed -n 's/.*mujina\.fpga=\([a-z]*\).*/\1/p' /proc/cmdline)"
+	printf '%s\n' "${s:-unknown}"
+}
