@@ -105,7 +105,11 @@ for name,c in sorted(apk.items()):
  setprop(c,'hash_manifest_format','Sorted UTF-8 lines: /path<TAB>file|symlink<TAB>SHA-256 of file bytes or symlink target<LF>')
  archive_name=f"{name}-{c['version']}.apk"
  found={file_sha(p) for p in archives.get(archive_name,[])}
- if len(found)==1:
+ if prop(c,'incremental_rebuild'):
+  # Cached OpenWrt package archives do not contain the incremental changes.
+  c['properties']=[p for p in c.get('properties',[]) if p['name'] not in
+                   ('mujina:build_apk_archive','mujina:build_apk_sha256')]
+ elif len(found)==1:
   setprop(c,'build_apk_archive',archive_name)
   setprop(c,'build_apk_sha256',next(iter(found)))
 
