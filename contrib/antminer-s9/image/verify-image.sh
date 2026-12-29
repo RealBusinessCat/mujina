@@ -139,7 +139,10 @@ for pair in \
 	"rootfs/lib/functions/mujina.sh:lib/functions/mujina.sh" \
 	"rootfs/usr/libexec/mujina-logtap:usr/libexec/mujina-logtap" \
 	"rootfs/etc/init.d/mujina-bootlog:etc/init.d/mujina-bootlog" \
-	"rootfs/etc/init.d/mujina-setup:etc/init.d/mujina-setup" \
+	"rootfs/etc/profile:etc/profile" \
+	"rootfs/etc/mujina-default-root-hash:etc/mujina-default-root-hash" \
+	"rootfs/usr/libexec/mujina-login-warning:usr/libexec/mujina-login-warning" \
+	"rootfs/lib/preinit/99_00_failsafe_credentials:lib/preinit/99_00_failsafe_credentials" \
 	"rootfs/etc/init.d/mujina-minerd:etc/init.d/mujina-minerd" \
 	"rootfs/etc/init.d/sysntpd:etc/init.d/sysntpd" \
 	"rootfs/etc/uci-defaults/99-mujina-s9:etc/uci-defaults/99-mujina-s9" \
@@ -157,16 +160,25 @@ done
 [ -x "$ROOT/usr/bin/mujina-minerd" ] && ok "mujina-minerd installed" || bad "mujina-minerd missing"
 file_out=$(od -An -tx1 -N4 "$ROOT/usr/bin/mujina-minerd" | tr -s ' ')
 echo "$file_out" | grep -q "7f 45 4c 46" && ok "mujina-minerd is an ELF binary" || bad "mujina-minerd is not ELF"
-# The image locks root and allows only public-key SSH.
-grep -q "PasswordAuth='off'" "$ROOT/etc/uci-defaults/99-mujina-s9" &&
-grep -q "RootPasswordAuth='off'" "$ROOT/etc/uci-defaults/99-mujina-s9" &&
-grep -q "option PasswordAuth 'off'" "$ROOT/etc/config/dropbear" &&
-grep -q "option RootPasswordAuth 'off'" "$ROOT/etc/config/dropbear" &&
-grep -Fq -- '-F -P "$pid_file" -s -g' "$ROOT/etc/init.d/dropbear" &&
-grep -q 'dropbear -s -g' "$ROOT/lib/preinit/99_10_failsafe_dropbear" &&
-	ok "SSH accepts public keys only" || bad "SSH password settings differ from the recipe"
+# SSH and the console accept the root password; SSH also accepts public keys.
+grep -q "PasswordAuth='on'" "$ROOT/etc/uci-defaults/99-mujina-s9" &&
+grep -q "RootPasswordAuth='on'" "$ROOT/etc/uci-defaults/99-mujina-s9" &&
+grep -q "option PasswordAuth 'on'" "$ROOT/etc/config/dropbear" &&
+grep -q "option RootPasswordAuth 'on'" "$ROOT/etc/config/dropbear" &&
+grep -Fq -- 'procd_set_param command "$PROG" -F -P "$pid_file"' "$ROOT/etc/init.d/dropbear" &&
+! grep -Eq -- '-F -P "$pid_file" .*-(s|g|B)' "$ROOT/etc/init.d/dropbear" &&
+grep -Fq 'dropbear ${auth_args} ${kargs}' "$ROOT/lib/preinit/99_10_failsafe_dropbear" &&
+	ok "SSH accepts passwords and public keys" || bad "SSH password settings differ from the recipe"
 root_hash=$(awk -F: '$1 == "root" {print $2}' "$ROOT/etc/shadow")
-[ "$root_hash" = "!" ] && ok "root password is locked in the image" || bad "root password is not locked in the image"
+default_hash=$(cat "$HERE/rootfs/etc/mujina-default-root-hash")
+case "$root_hash" in
+	'$6'*) ok "root password is stored as a SHA-512 crypt hash" ;;
+	*) bad "root password is not a SHA-512 crypt hash" ;;
+esac
+[ "$root_hash" = "$default_hash" ] && ok "root has the default password hash" || bad "root default password hash differs"
+[ "$(stat -c '%a' "$ROOT/etc/shadow")" = 600 ] &&
+[ "$(stat -c '%a' "$ROOT/etc/mujina-default-root-hash")" = 600 ] &&
+	ok "password hashes are private" || bad "password hash permissions differ"
 grep -q 'login -f' "$ROOT/usr/libexec/login.sh" && bad "serial console logs in automatically" || ok "serial console requires authentication"
 [ -e "$ROOT/etc/dropbear/authorized_keys" ] && bad "image contains an SSH key" || ok "no SSH key baked in"
 cmp -s "$HERE/../install-nand.sh" "$ROOT/usr/sbin/install-nand.sh" &&
@@ -177,36 +189,48 @@ grep -qx 'PROG=/usr/bin/mujina-s9-guard' "$ROOT/etc/init.d/mujina-minerd" &&
 for tool in flash_erase nandwrite nanddump ubiattach ubidetach; do
 	[ -x "$ROOT/usr/sbin/$tool" ] || bad "$tool missing"
 done
-# Fresh images must offer first-boot setup and contain no credentials.
-setup_bin="$ROOT/usr/bin/mujina-s9-setup"
-if [ -x "$setup_bin" ] &&
-   [ "$(od -An -tx1 -N4 "$setup_bin" | tr -d ' \n')" = 7f454c46 ] &&
-   [ "$(od -An -tu1 -j18 -N1 "$setup_bin" | tr -d ' ')" = 40 ]; then
-	ok "first-boot setup is an ARM binary"
+# The image includes the key importer, login warning and no setup service.
+keys_bin="$ROOT/usr/bin/mujina-s9-keys"
+if [ -x "$keys_bin" ] &&
+   [ "$(od -An -tx1 -N4 "$keys_bin" | tr -d ' \n')" = 7f454c46 ] &&
+   [ "$(od -An -tu1 -j18 -N1 "$keys_bin" | tr -d ' ')" = 40 ]; then
+	ok "SSH key importer is an ARM binary"
 else
-	bad "first-boot setup ARM binary missing"
+	bad "SSH key importer ARM binary missing"
 fi
-if [ -f "$setup_bin" ] && grep -aq 'MUJINA_SETUP_TEST_' "$setup_bin"; then
-	bad "first-boot setup contains test overrides"
+if [ -f "$keys_bin" ] && grep -aq -E 'MUJINA_KEYS_TEST_|MUJINA_SETUP_TEST_' "$keys_bin"; then
+	bad "SSH key importer contains test overrides"
 else
-	ok "first-boot setup has no test overrides"
+	ok "SSH key importer has no test overrides"
 fi
-[ "$(readlink "$ROOT/etc/rc.d/S13mujina-setup" || true)" = ../init.d/mujina-setup ] &&
-	ok "first-boot setup starts before SSH" || bad "first-boot setup is not enabled at boot"
-grep -Fq '/usr/bin/mujina-s9-setup --import' "$ROOT/etc/init.d/mujina-bootlog" &&
+grep -Fq '/usr/bin/mujina-s9-keys --import' "$ROOT/etc/init.d/mujina-bootlog" &&
 	ok "boot partition SSH keys are validated" || bad "boot partition SSH keys are not validated"
-if [ -e "$ROOT/etc/mujina-setup-done" ] || [ -e "$ROOT/boot/setup-code.txt" ] ||
-   [ -e "$ROOT/boot/authorized_keys" ] || [ -e "$ROOT/tmp/mujina-setup-started" ]; then
-	bad "image contains previous setup state"
-else
-	ok "image starts with fresh first-boot setup state"
-fi
+removed=1
+for f in usr/bin/mujina-s9-setup etc/init.d/mujina-setup etc/rc.d/S13mujina-setup \
+	etc/rc.d/K10mujina-setup etc/mujina-setup-done boot/setup-code.txt \
+	boot/authorized_keys tmp/mujina-setup-started; do
+	if [ -e "$ROOT/$f" ] || [ -L "$ROOT/$f" ]; then removed=0; fi
+done
+[ "$removed" -eq 1 ] && ok "no setup service or previous setup state" || bad "image contains setup service or previous setup state"
 if mdir -i "$WORK/p1.fat" ::setup-code.txt >/dev/null 2>&1 ||
    mdir -i "$WORK/p1.fat" ::authorized_keys >/dev/null 2>&1; then
 	bad "boot partition contains setup credentials"
 else
 	ok "boot partition contains no setup code or SSH key"
 fi
+warning='SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.'
+mkdir -p "$WORK/login/etc"
+cp "$ROOT/etc/shadow" "$WORK/login/etc/shadow"
+cp "$ROOT/etc/mujina-default-root-hash" "$WORK/login/etc/mujina-default-root-hash"
+shown=$(MUJINA_LOGIN_TEST_ROOT="$WORK/login" sh "$ROOT/usr/libexec/mujina-login-warning")
+awk -F: -v OFS=: '$1 == "root" { $2 = "$6$changed$hash" } {print}' "$ROOT/etc/shadow" > "$WORK/login/etc/shadow"
+hidden=$(MUJINA_LOGIN_TEST_ROOT="$WORK/login" sh "$ROOT/usr/libexec/mujina-login-warning")
+[ -x "$ROOT/usr/libexec/mujina-login-warning" ] &&
+[ "$shown" = "$warning" ] && [ -z "$hidden" ] &&
+	ok "default-password warning appears only for the default password" ||
+	bad "default-password warning differs"
+grep -Fq '/usr/libexec/login.sh' "$ROOT/lib/preinit/99_10_failsafe_login" &&
+	ok "failsafe console requires login" || bad "failsafe console does not require login"
 hostkeys=$(find "$ROOT/etc/dropbear" -name '*host_key*' 2>/dev/null || true)
 [ -z "$hostkeys" ] && ok "no SSH host keys baked in" || bad "image contains SSH host keys"
 if grep -qE '^MUJINA_API_LISTEN=' "$WORK/mujina.env"; then

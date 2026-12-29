@@ -1,42 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 RealBusinessCat and Mujina contributors
- * Input parsing and credential validation for first-boot setup.
+ * SSH public key validation.
  */
-#include "setup.h"
-#include <errno.h>
-#include <sys/random.h>
+#include "keys.h"
 #include <stdint.h>
-#include <ctype.h>
-
-void wipe(void *p, size_t n) {
-    volatile unsigned char *v = p;
-    while (n--) *v++ = 0;
-}
-
-int random_bytes(void *out, size_t len) {
-    unsigned char *p = out;
-    while (len) {
-        ssize_t n = getrandom(p, len, 0);
-        if (n < 0 && errno == EINTR) continue;
-        if (n <= 0) return -1;
-        p += n;
-        len -= (size_t)n;
-    }
-    return 0;
-}
-
-/* Compare all bytes, including when one input has a different length. */
-int constant_equal(const char *a, const char *b, size_t n) {
-    unsigned char diff = (unsigned char)(strlen(a) != n);
-    size_t bl = strlen(b);
-    diff |= (unsigned char)(bl != n);
-    for (size_t i = 0; i < n; i++) {
-        unsigned char x = i < strlen(a) ? (unsigned char)a[i] : 0;
-        unsigned char y = i < bl ? (unsigned char)b[i] : 0;
-        diff |= x ^ y;
-    }
-    return diff == 0;
-}
 
 static int b64(unsigned char c) {
     if (c >= 'A' && c <= 'Z') return c - 'A';
@@ -159,74 +126,3 @@ int validate_key(const char *line, char *out, size_t cap) {
     return 1;
 }
 
-/* Passwords: at least 12 UTF-8 characters, at most 128 bytes, no controls. */
-int valid_password(const char *password) {
-    size_t n = strlen(password), chars = 0;
-    if (n > 128) return 0;
-    for (size_t i = 0; i < n;) {
-        unsigned char c = (unsigned char)password[i++];
-        if (c < 0x20 || c == 0x7f) return 0;
-        if (c >= 0x80) {
-            int extra;
-            unsigned int cp, min;
-            if (c >= 0xc2 && c <= 0xdf) { extra = 1; cp = c & 31; min = 0x80; }
-            else if (c >= 0xe0 && c <= 0xef) { extra = 2; cp = c & 15; min = 0x800; }
-            else if (c >= 0xf0 && c <= 0xf4) { extra = 3; cp = c & 7; min = 0x10000; }
-            else return 0;
-            while (extra--) {
-                if (i >= n) return 0;
-                unsigned char d = (unsigned char)password[i++];
-                if ((d & 0xc0) != 0x80) return 0;
-                cp = cp << 6 | (d & 63);
-            }
-            if (cp < min || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) return 0;
-        }
-        chars++;
-    }
-    return chars >= 12;
-}
-
-static int hex(unsigned char c) {
-    if (c >= '0' && c <= '9') return c - '0';
-    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-    return -1;
-}
-
-/* Decode an application/x-www-form-urlencoded body in place.
- * fields: 0 code, 1 ssh_key, 2 password, 3 confirm. */
-int decode_form(char *body, char **fields) {
-    static const char *names[] = {"code", "ssh_key", "password", "confirm"};
-    for (int i = 0; i < 4; i++) fields[i] = NULL;
-    char *p = body;
-    while (*p) {
-        char *end = strchr(p, '&');
-        if (end) *end = 0;
-        char *eq = strchr(p, '=');
-        if (!eq) return 0;
-        *eq = 0;
-        int idx = -1;
-        for (int i = 0; i < 4; i++) if (!strcmp(p, names[i])) idx = i;
-        if (idx < 0 || fields[idx]) return 0;
-        char *src = eq + 1, *dst = eq + 1;
-        while (*src) {
-            int c = (unsigned char)*src++;
-            if (c == '+') c = ' ';
-            else if (c == '%') {
-                int h = hex((unsigned char)src[0]);
-                int l = h < 0 ? -1 : hex((unsigned char)src[1]);
-                if (h < 0 || l < 0) return 0;
-                c = h * 16 + l;
-                src += 2;
-            }
-            if (c == 0) return 0;
-            *dst++ = (char)c;
-        }
-        *dst = 0;
-        fields[idx] = eq + 1;
-        if (!end) break;
-        p = end + 1;
-    }
-    for (int i = 0; i < 4; i++) if (!fields[i]) return 0;
-    return 1;
-}

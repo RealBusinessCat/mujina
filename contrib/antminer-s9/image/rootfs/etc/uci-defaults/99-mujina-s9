@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 RealBusinessCat and Mujina contributors
 # mujina-s9 first-boot defaults: headless DHCP client, no DHCP server,
-# SSH with public keys only.
+# SSH with a password or public keys.
 set -eu
 
 uci -q set system.@system[0].hostname='mujina-s9'
@@ -30,21 +30,25 @@ for s in dnsmasq odhcpd firewall; do
 	[ -x "/etc/init.d/$s" ] && "/etc/init.d/$s" disable
 done
 
-# SSH: dropbear on all interfaces, port 22, public-key login only
+# SSH: dropbear on all interfaces, port 22, password and public-key login
 uci -q set dropbear.@dropbear[0].Port='22'
-uci -q set dropbear.@dropbear[0].PasswordAuth='off'
-uci -q set dropbear.@dropbear[0].RootPasswordAuth='off'
+uci -q set dropbear.@dropbear[0].PasswordAuth='on'
+uci -q set dropbear.@dropbear[0].RootPasswordAuth='on'
 uci -q delete dropbear.@dropbear[0].Interface || true
 uci -q commit dropbear
 
-# There is no default password. Root uses an SSH public key, or a password
-# chosen during setup for the serial console. Preserve credentials carried
-# over by the SD-to-NAND installer.
-if [ ! -f /etc/mujina-setup-done ]; then
-	sed -i 's|^root:[^:]*:|root:!:|' /etc/shadow
+# The image ships the default root password as a hash.
+# Preserve any existing password, including a password transferred to NAND.
+current_hash=$(awk -F: '$1 == "root" { print $2 }' /etc/shadow)
+if [ -z "$current_hash" ]; then
+	IFS= read -r default_hash < /etc/mujina-default-root-hash
+	awk -F: -v OFS=: 'NR == FNR { h = $0; next }
+		$1 == "root" { $2 = h }
+		{ print }' /etc/mujina-default-root-hash /etc/shadow > /etc/shadow.mujina
+	chmod 600 /etc/shadow.mujina
+	mv /etc/shadow.mujina /etc/shadow
 fi
 
 /etc/init.d/mujina-bootlog enable
-/etc/init.d/mujina-setup enable
 /etc/init.d/mujina-minerd enable
 exit 0

@@ -77,8 +77,19 @@ failsafe_dropbear() {
 		return 1
 	}
 
-	# Failsafe SSH is also public-key only.
-	dropbear -s -g ${kargs} </dev/null >/dev/null 2>&1
+	[ "${MUJINA_FAILSAFE_READY:-0}" = 1 ] || return 1
+
+	# Use the same SSH login settings as a normal boot.
+	local auth_args=""
+	case "$(uci -q get dropbear.main.PasswordAuth)" in
+		on|1|true|yes|enabled) ;;
+		*) auth_args="$auth_args -s" ;;
+	esac
+	case "$(uci -q get dropbear.main.RootPasswordAuth)" in
+		on|1|true|yes|enabled) ;;
+		*) auth_args="$auth_args -g" ;;
+	esac
+	dropbear ${auth_args} ${kargs} </dev/null >/dev/null 2>&1
 }
 
 boot_hook_add failsafe failsafe_dropbear

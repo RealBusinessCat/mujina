@@ -1,11 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# Modified 2026-12-29, replacing the OpenWrt failsafe console.
-# Do not open an unauthenticated root shell on the failsafe serial console.
-# Recovery is by using SSH keys from failsafe Dropbear or rewriting the SD card.
-
+# Modified 2026-12-29, replacing the unauthenticated OpenWrt failsafe console.
+# The failsafe serial console requires the same password as a normal boot.
 failsafe_shell() {
-	echo "Failsafe mode: serial login is disabled. Use an SSH key or rewrite the SD card."
+	[ "${MUJINA_FAILSAFE_READY:-0}" = 1 ] || return 1
+	export FAILSAFE=1
+	touch /tmp/.failsafe
+	while true; do
+		/usr/libexec/login.sh </dev/console >/dev/console 2>&1
+		sleep 1
+	done
 }
 
 boot_hook_add failsafe failsafe_shell

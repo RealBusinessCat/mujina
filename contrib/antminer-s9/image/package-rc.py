@@ -79,7 +79,7 @@ def update_dt(dts):
 
 def main():
     ap = argparse.ArgumentParser(description="Package an SD image with NAND installation payloads.")
-    for name in ("base", "miner", "guard", "kernel", "fpga", "nand-boot", "mtd-tools", "out", "setup"):
+    for name in ("base", "miner", "guard", "kernel", "fpga", "nand-boot", "mtd-tools", "out", "ssh-keys"):
         ap.add_argument("--" + name, required=True, type=lambda p: Path(p).resolve())
     ap.add_argument("--work", required=True, type=lambda p: Path(p).resolve(),
                     help="existing folder for temporary files")
@@ -91,7 +91,7 @@ def main():
                   "dumpimage", "dtc", "mcopy", "mmd", "sudo"):
         if not shutil.which(tool):
             raise SystemExit("missing tool: " + tool)
-    image = a.out / "mujina-s9-sdcard-rc2.img"
+    image = a.out / "mujina-s9-sdcard-rc3.img"
     if image.exists():
         raise SystemExit("output already exists: " + str(image))
     a.out.mkdir(parents=True, exist_ok=True)
@@ -130,15 +130,15 @@ def package(a, w, image):
             rel = src.relative_to(overlay)
             mode = src.stat().st_mode & 0o777
             # Git does not preserve non-executable private file modes.
-            if rel.as_posix() == "etc/config/dropbear":
+            if rel.as_posix() in ("etc/config/dropbear", "etc/mujina-default-root-hash"):
                 mode = 0o600
             install(src, fs / rel, mode)
     install(a.miner, fs / "usr/bin/mujina-minerd", 0o755)
     install(a.guard, fs / "usr/bin/mujina-s9-guard", 0o755)
-    install(a.setup, fs / "usr/bin/mujina-s9-setup", 0o755)
-    sudo("mkdir", "-p", fs / "etc/rc.d")
-    sudo("ln", "-sf", "../init.d/mujina-setup", fs / "etc/rc.d/S13mujina-setup")
-    sudo("ln", "-sf", "../init.d/mujina-setup", fs / "etc/rc.d/K10mujina-setup")
+    install(a.ssh_keys, fs / "usr/bin/mujina-s9-keys", 0o755)
+    # Remove the RC2 setup service if an older image is used as the base.
+    sudo("rm", "-f", fs / "usr/bin/mujina-s9-setup", fs / "etc/init.d/mujina-setup",
+         fs / "etc/rc.d/S13mujina-setup", fs / "etc/rc.d/K10mujina-setup")
     install(CONTRIB / "pin-mac.sh", fs / "usr/sbin/pin-mac.sh", 0o755)
     install(CONTRIB / "install-nand.sh", fs / "usr/sbin/install-nand.sh", 0o755)
     sudo("ln", "-sf", "install-nand.sh", fs / "usr/sbin/mujina-install-nand")
@@ -151,16 +151,19 @@ def package(a, w, image):
     install(repo / "NOTICE", fs / "usr/share/licenses/mujina-s9/NOTICE")
     install(repo / "LICENSE", fs / "usr/share/licenses/mujina-s9/LICENSE")
 
-    # Lock root before the image is written, and ship no SSH keys.
+    # Set the default root password hash before writing the image; ship no SSH keys.
     shadow = subprocess.check_output(["sudo", "-n", "cat", str(fs / "etc/shadow")], text=True)
     lines = shadow.splitlines()
     if sum(line.startswith("root:") for line in lines) != 1:
         raise SystemExit("base image has no single root shadow entry")
+    default_hash = (HERE / "rootfs/etc/mujina-default-root-hash").read_text().strip()
+    if not re.fullmatch(r"\$6\$[./0-9A-Za-z]{1,16}\$[./0-9A-Za-z]{86}", default_hash):
+        raise SystemExit("invalid default root password hash")
     locked = []
     for line in lines:
         fields = line.split(":")
         if fields[0] == "root":
-            fields[1] = "!"
+            fields[1] = default_hash
         locked.append(":".join(fields))
     (w / "shadow").write_text("\n".join(locked) + "\n")
     install(w / "shadow", fs / "etc/shadow", 0o600)

@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Tests for SSH key import and login settings. All files are redirected to a temporary directory.
+import base64, ctypes, ctypes.util, os, struct, subprocess, sys, tempfile
+import unittest
+from pathlib import Path
+
+BIN = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else "./mujina-s9-keys.test").resolve())
+HERE = Path(__file__).resolve().parent
+TMP = tempfile.TemporaryDirectory()
+WORK = Path(TMP.name)
+
+def field(data):
+    if isinstance(data, str):
+        data = data.encode()
+    return struct.pack(">I", len(data)) + data
+
+def public_key(kind, *parts, comment=""):
+    blob = field(kind) + b"".join(field(p) for p in parts)
+    return kind + " " + base64.b64encode(blob).decode() + comment
+
+ED1 = public_key("ssh-ed25519", bytes(range(32)))
+ED2 = public_key("ssh-ed25519", bytes(range(1, 33)))
+RSA = public_key("ssh-rsa", b"\x01\x00\x01", b"\x00" + b"\xff" * 256)
+RSA_SMALL = public_key("ssh-rsa", b"\x01\x00\x01", b"\x00" + b"\xff" * 128)
+EC = public_key("ecdsa-sha2-nistp256", "nistp256", b"\x04" + b"\x01" * 64)
+
+# Capture syslog calls without sending test messages to the host's log.
+hook = WORK / "log.c"
+hook.write_text(r"""
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdarg.h>
+#include <stdlib.h>
+void syslog(int priority, const char *fmt, ...) {
+    const char *p = getenv("MUJINA_TEST_LOG");
+    if (!p) return;
+    FILE *f = fopen(p, "a");
+    if (!f) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(f, fmt, ap);
+    va_end(ap);
+    fputc('\n', f);
+    fclose(f);
+}
+void __syslog_chk(int priority, int flag, const char *fmt, ...) {
+    char buf[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    syslog(priority, "%s", buf);
+}
+""")
+subprocess.run(["cc", "-shared", "-fPIC", "-o", str(WORK / "log.so"), str(hook)], check=True)
+
+REPO = HERE.parents[2]
+FS = HERE.parent / "image/rootfs"
+WARNING = 'SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.'
+
+class LoginTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(dir=WORK)
+        self.base = Path(self.temp.name)
+        for d in ("boot", "etc/dropbear", "tmp"):
+            (self.base / d).mkdir(parents=True, exist_ok=True)
+        self.default = (FS / "etc/mujina-default-root-hash").read_text().strip()
+        (self.base / "etc/mujina-default-root-hash").write_text(self.default + "\n")
+        self.set_hash(self.default)
+        self.env = dict(os.environ, MUJINA_KEYS_TEST_ROOT=str(self.base),
+                        MUJINA_LOGIN_TEST_ROOT=str(self.base),
+                        MUJINA_TEST_LOG=str(self.base / "log"), LD_PRELOAD=str(WORK / "log.so"))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def set_hash(self, h):
+        (self.base / "etc/shadow").write_text(f"root:{h}:19000:0:99999:7:::\ndaemon:*:19000::::::\n")
+
+    def cli(self, *args):
+        return subprocess.run([BIN, *args], env=self.env, text=True, capture_output=True, timeout=10)
+
+    def warning(self):
+        return subprocess.run(["sh", str(FS / "usr/libexec/mujina-login-warning")],
+                              env=self.env, text=True, capture_output=True, check=True).stdout
+
+    def installed(self):
+        p = self.base / "etc/dropbear/authorized_keys"
+        return p.read_text() if p.exists() else ""
+
+    def defaults(self):
+        # Run the password portion of first-boot initialization against temporary files.
+        script = (FS / "etc/uci-defaults/99-mujina-s9").read_text()
+        a = script.index("current_hash=")
+        b = script.index("/etc/init.d/mujina-bootlog enable")
+        part = script[a:b].replace("/etc/", str(self.base / "etc") + "/")
+        subprocess.run(["sh", "-eu", "-c", part], check=True)
+
+    def test_default_password_hash(self):
+        self.assertTrue(self.default.startswith("$6$"))
+        lib = ctypes.CDLL(ctypes.util.find_library("crypt"))
+        lib.crypt.restype = ctypes.c_char_p
+        lib.crypt.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        self.assertEqual(lib.crypt(b"root", self.default.encode()).decode(), self.default)
+        self.assertNotEqual(lib.crypt(b"wrong", self.default.encode()).decode(), self.default)
+
+    def test_first_boot_preserves_passwords(self):
+        for h in (self.default, "$6$changedsalt$changedhash", "!"):
+            self.set_hash(h)
+            self.defaults()
+            self.assertEqual((self.base / "etc/shadow").read_text().split(":")[1], h)
+        self.set_hash("")
+        self.defaults()
+        self.assertEqual((self.base / "etc/shadow").read_text().split(":")[1], self.default)
+        self.assertEqual((self.base / "etc/shadow").stat().st_mode & 0o777, 0o600)
+        self.assertIn("daemon:*:", (self.base / "etc/shadow").read_text())
+
+    def test_warning_default_and_changed(self):
+        self.assertEqual(self.warning(), WARNING + "\n")
+        self.assertEqual(self.warning(), WARNING + "\n")
+        for h in ("$6$changedsalt$changedhash", "!", ""):
+            self.set_hash(h)
+            self.assertEqual(self.warning(), "")
+
+    def test_login_profile_includes_warning_in_all_modes(self):
+        profile = (FS / "etc/profile").read_text()
+        line = "[ -x /usr/libexec/mujina-login-warning ] && /usr/libexec/mujina-login-warning"
+        self.assertIn(line, profile)
+        # The call follows the normal-boot-only profile.d block, so failsafe sees it too.
+        self.assertGreater(profile.index(line), profile.index("unset FILE SNIPPET"))
+        snippet = line.replace("/usr/libexec/mujina-login-warning", str(FS / "usr/libexec/mujina-login-warning"))
+        for failsafe in ("", "1"):
+            env = dict(self.env, FAILSAFE=failsafe)
+            out = subprocess.run(["sh", "-c", snippet], env=env, text=True, capture_output=True, check=True)
+            self.assertEqual(out.stdout, WARNING + "\n")
+
+    def test_exact_warning_in_documentation(self):
+        for name in ("README.md", "BUILD.md", "RELEASE-NOTES.md",
+                     "contrib/antminer-s9/image/README.md",
+                     "contrib/antminer-s9/image/boot/README.txt", "docs/antminer-s9.md"):
+            with self.subTest(name=name):
+                text = (REPO / name).read_text()
+                self.assertIn(WARNING, text)
+                self.assertIn("The API binds to localhost (127.0.0.1) by default. "
+                              "Exposing it to the network is the user's choice.", text)
+        notes = (REPO / "RELEASE-NOTES.md").read_text()
+        self.assertIn("15. Disclaimer of Warranty.", notes)
+        self.assertIn("16. Limitation of Liability.", notes)
+
+    def test_dropbear_password_and_key_settings(self):
+        config = (FS / "etc/config/dropbear").read_text()
+        defaults = (FS / "etc/uci-defaults/99-mujina-s9").read_text()
+        self.assertIn("option PasswordAuth 'on'", config)
+        self.assertIn("option RootPasswordAuth 'on'", config)
+        self.assertIn("dropbear.@dropbear[0].PasswordAuth='on'", defaults)
+        self.assertIn("dropbear.@dropbear[0].RootPasswordAuth='on'", defaults)
+        init = (FS / "etc/init.d/dropbear").read_text()
+        a = init.index('procd_set_param command "$PROG"')
+        b = init.index('if [ -n "$@@{iface}" ]'.replace("$@@", "$"), a)
+        snippet = init[a:b]
+        for passwords, rootpass, expected in (("1", "1", []), ("0", "0", ["-s", "-g"]),
+                                               ("1", "0", ["-g"])):
+            script = ('procd_set_param() { printf "%s\\n" "$@"; }\n'
+                      'procd_append_param() { printf "%s\\n" "$@"; }\n'
+                      f'PROG=dropbear; pid_file=pid; PasswordAuth={passwords}; RootPasswordAuth={rootpass}\n'
+                      + snippet)
+            out = subprocess.run(["sh", "-c", script], text=True, capture_output=True, check=True).stdout.splitlines()
+            self.assertEqual([x for x in out if x in ("-s", "-g")], expected)
+            self.assertNotIn("-B", out)
+            self.assertNotIn("-w", out)
+
+    def failsafe(self, ready, auth="on"):
+        # Load the failsafe functions with mocked services and record their actions.
+        script = "boot_hook_add() { :; }\n"
+        script += (FS / "lib/preinit/99_10_failsafe_dropbear").read_text()
+        script = script.replace("/tmp/dropbear_failsafe_", str(self.base) + "/hostkey_")
+        script += "\n" + (FS / "lib/preinit/99_10_failsafe_login").read_text()
+        script = script.replace("/usr/libexec/login.sh", "mock_login")
+        script = script.replace("</dev/console >/dev/console 2>&1", "")
+        script = script.replace("/tmp/.failsafe", str(self.base / "failsafe"))
+        script += r"""
+db_key_ensure() { printf key > "$1"; }
+dropbear() { echo "dropbear $*" >&3; }
+mock_login() { echo login; exit 0; }
+failsafe_dropbear || true
+failsafe_shell || true
+"""
+        bindir = self.base / "bin"
+        bindir.mkdir(exist_ok=True)
+        uci = bindir / "uci"
+        uci.write_text("#!/bin/sh\necho " + auth + "\n")
+        uci.chmod(0o755)
+        env = dict(self.env, MUJINA_FAILSAFE_READY=str(ready),
+                   PATH=str(bindir) + ":" + os.environ["PATH"])
+        return subprocess.run(["sh", "-c", "exec 3>&1\n" + script], env=env, text=True, capture_output=True, timeout=10).stdout
+
+    def test_failsafe_requires_login(self):
+        normal = self.failsafe(1)
+        self.assertIn("login", normal.splitlines())
+        db = [l for l in normal.splitlines() if l.startswith("dropbear ")][0].split()
+        self.assertNotIn("-s", db)
+        self.assertNotIn("-g", db)
+        self.assertNotIn("-B", db)
+        disabled = self.failsafe(1, "off")
+        db = [l for l in disabled.splitlines() if l.startswith("dropbear ")][0].split()
+        self.assertIn("-s", db)
+        self.assertIn("-g", db)
+        unavailable = self.failsafe(0)
+        self.assertNotIn("dropbear ", unavailable)
+        self.assertNotIn("login", unavailable.splitlines())
+
+    def test_sd_key_import(self):
+        data = "\ufeff# owner\r\n" + ED1 + " my computer\r\n\r\n" + RSA + "\n" + EC
+        (self.base / "boot/authorized_keys").write_text(data)
+        before = (self.base / "etc/shadow").read_text()
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(self.installed(), ED1 + "\n" + RSA + "\n" + EC + "\n")
+        self.assertEqual((self.base / "etc/dropbear/authorized_keys").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.base / "etc/shadow").read_text(), before)
+        self.assertEqual(self.warning(), WARNING + "\n")
+        # A later SD file containing valid keys replaces the imported list.
+        (self.base / "boot/authorized_keys").write_text(ED2 + "\n")
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(self.installed(), ED2 + "\n")
+
+    def test_generated_openssh_key(self):
+        path = self.base / "generated"
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(path)], check=True)
+        key = (self.base / "generated.pub").read_text()
+        (self.base / "boot/authorized_keys").write_text(key)
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(self.installed().split(), key.split()[:2])
+
+    def test_missing_and_invalid_sd_keys(self):
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(self.installed(), "")
+        invalid = ["ssh-ed25519 INVALID-LOOKING-DATA", RSA_SMALL, 'command="sh" ' + ED1,
+                   public_key("ssh-dss", b"1234"), "$(touch " + str(self.base / "injected") + ")"]
+        (self.base / "boot/authorized_keys").write_text("\n".join(invalid) + "\n")
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(self.installed(), "")
+        log = (self.base / "log").read_text()
+        for i, key in enumerate(invalid, 1):
+            self.assertIn(f"line {i}", log)
+            self.assertNotIn(key, log)
+        self.assertFalse((self.base / "injected").exists())
+        (self.base / "etc/dropbear/authorized_keys").write_text(ED2 + "\n")
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(self.installed(), ED2 + "\n")
+
+    def test_oversized_and_symlink_sd_files(self):
+        for data in (b"A" * 20000, ED1.encode() + b"\x00\n"):
+            (self.base / "boot/authorized_keys").write_bytes(data)
+            self.assertEqual(self.cli("--import").returncode, 0)
+            self.assertEqual(self.installed(), "")
+        (self.base / "boot/authorized_keys").unlink()
+        (self.base / "other").write_text(ED1 + "\n")
+        os.symlink(self.base / "other", self.base / "boot/authorized_keys")
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(self.installed(), "")
+
+    def test_merge_and_no_server(self):
+        (self.base / "boot/authorized_keys").write_text(ED1 + "\ninvalid\n")
+        (self.base / "etc/dropbear/authorized_keys").write_text(ED1 + "\n" + ED2 + "\n")
+        result = self.cli("--merge-keys")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, ED1 + "\n" + ED2 + "\n")
+        self.assertEqual(self.cli().returncode, 2)
+        self.assertFalse((FS / "etc/init.d/mujina-setup").exists())
+        self.assertFalse((HERE.parent / "setup").exists())
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

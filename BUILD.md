@@ -7,12 +7,21 @@ the miner from its own checkout.
 
 ## First access
 
-There is no default root password. Root starts locked, and SSH accepts only
-public keys, including in failsafe mode. Neither normal boot nor failsafe mode
-opens an unauthenticated serial console. Choose either of these two ways to
-set up the first login.
+**SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.**
 
-### Option 1: put an SSH key on the SD card
+The initial username and password are both `root`. The image stores only a
+salted SHA-512 crypt hash of this password. Log in on the serial console or
+with `ssh root@mujina-s9`, using the hostname or the address shown by your
+router, and run `passwd` to change the password. Until it is changed, every
+interactive SSH and console login shows the warning above. The warning does
+not prevent login and disappears after the password changes.
+
+Failsafe mode uses the same saved password and SSH keys. Neither normal boot
+nor failsafe mode opens an unauthenticated shell.
+
+The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
+
+### Optional: import SSH keys from the SD card
 
 1. On your computer, create an SSH key if you do not have one:
    `ssh-keygen -t ed25519`.
@@ -20,67 +29,42 @@ set up the first login.
    (`~/.ssh/id_ed25519.pub`) to the top of the card's FAT boot partition
    and name the copy `authorized_keys`. Never copy the private key.
    Put one key on each line if you want several keys.
-3. Boot the miner and connect with `ssh root@mujina-s9`, or use the
-   address shown by your router.
+3. Boot the miner and connect with `ssh root@mujina-s9`.
 
-The file `/boot/authorized_keys` is the only SD card key file. The miner
-validates each key exactly as the setup page does and imports valid keys
-before SSH starts. It then marks setup as done and removes any
-`setup-code.txt`, so the setup page does not open. If the setup page is
-already open and a valid key is added while the miner is running, the miner
-imports it and closes the page. Invalid keys are logged by line number, without
-their contents, and ignored. If no valid key remains and there are no other
-credentials, the setup page opens.
-
-### Option 2: use the first-boot setup page
-
-1. Write the image, boot the miner, and connect it to a trusted LAN.
-2. Read the one-time code on the serial console, or power off and read
-   `setup-code.txt` from the SD card's boot partition.
-   Each boot without completed setup generates a new code, so use the code
-   from the current boot only.
-3. Open `http://<miner-ip>:8081/` within 30 minutes of booting.
-   Find the address through your router.
-4. Enter the code and an SSH public key, a password, or both.
-
-The code has 12 characters from an alphabet without ambiguous characters.
-Every form submission counts toward a limit of five attempts per boot.
-When the page closes after five unsuccessful attempts or 30 minutes after
-boot, the code is removed. Reboot to get a new code if setup is incomplete.
-
-The password needs at least 12 characters (at most 128 bytes) and is stored
-as a salted SHA-512 crypt hash. It works only for the serial console and
-other local logins; SSH still requires a public key. Set an SSH key if you
-want to log in remotely.
-
-**The setup page uses plain HTTP on the LAN.** The code and any password you
-submit are not encrypted in transit. Use only a trusted network, or use the
-SD card option instead.
-
-After either option succeeds, the miner writes `/etc/mujina-setup-done`,
-removes the code and closes port 8081. Later boots do not reopen the page.
-Both options accept OpenSSH Ed25519, RSA (2048 bits or more) and ECDSA
+The miner imports valid keys from `/boot/authorized_keys` before SSH starts.
+It accepts OpenSSH Ed25519, RSA (2048 bits or more) and ECDSA
 (P-256, P-384, P-521) public keys. Key options such as `command=` are not
-supported, and key comments are discarded.
+supported, and key comments are discarded. Invalid keys are logged by line
+number, without their contents, and ignored. Importing a key does not change
+the root password.
+
+To disable password login over SSH after importing and testing a key, run:
+
+```sh
+uci set dropbear.main.PasswordAuth='off'
+uci set dropbear.main.RootPasswordAuth='off'
+uci commit dropbear
+/etc/init.d/dropbear restart
+```
+
+The serial console still requires the root password.
 
 Edit `mujina.env` on the SD boot partition to set your pool. The shipped
 pool URL and user are empty, so the miner does not mine until you set them.
 
-If you lose access, power off and replace `authorized_keys` on the SD card
-from a computer, then boot from that card. At SD boot, a file containing
+If you lose access to SSH, power off and replace `authorized_keys` on the SD
+card from a computer, then boot from that card. At SD boot, a file containing
 valid keys replaces the previously imported SSH keys. Include every key you
-still want to use. If you entered a key on the setup page, that key is also
-saved to this file; append any additional keys to it.
+still want to use.
 To remove an SSH key completely, edit both `/boot/authorized_keys` and
 `/etc/dropbear/authorized_keys`; the NAND installer combines valid keys
 from both files.
 The boot partition is FAT and anyone holding the card can change it, so keep
 physical access to the miner and card under control.
-Restarting setup with a long press of the IP Report button is not implemented
-and is left for future work.
 
 ## Web UI and API
 
+The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 The web UI, JSON feed and metrics listen only on `127.0.0.1:80`.
 Use an SSH tunnel:
 
@@ -132,9 +116,9 @@ Build inputs:
   ```
 
 - `--guard`: build with `make -C contrib/antminer-s9/guard arm CROSS=armv7l-linux-musleabihf-gcc`.
-- `--setup`: build the stripped static ARM setup service with
-  `make -C contrib/antminer-s9/setup arm CROSS=armv7l-linux-musleabihf-gcc`,
-  then strip `contrib/antminer-s9/setup/mujina-s9-setup.arm` with
+- `--ssh-keys`: build the stripped static ARM SSH key importer with
+  `make -C contrib/antminer-s9/ssh-keys arm CROSS=armv7l-linux-musleabihf-gcc`,
+  then strip `contrib/antminer-s9/ssh-keys/mujina-s9-keys.arm` with
   `armv7l-linux-musleabihf-strip`. The full build also compiles and installs it.
 - `--kernel`: gzip-compressed `arch/arm/boot/Image` from Linux 6.18.67,
   with all patches in `contrib/antminer-s9/image/openwrt/patches-linux/`.
@@ -155,11 +139,11 @@ python3 contrib/antminer-s9/image/package-rc.py \
   --guard contrib/antminer-s9/guard/mujina-s9-guard.arm \
   --kernel /path/to/Image.gz --fpga /path/to/system.bit.gz \
   --nand-boot /path/to/nand-boot --mtd-tools /path/to/mtd-tools \
-  --setup contrib/antminer-s9/setup/mujina-s9-setup.arm \
+  --ssh-keys contrib/antminer-s9/ssh-keys/mujina-s9-keys.arm \
   --out /path/to/output --work /path/to/work
 
 sudo sh contrib/antminer-s9/image/verify-image.sh --with-nand \
-  /path/to/output/mujina-s9-sdcard-rc2.img
+  /path/to/output/mujina-s9-sdcard-rc3.img
 ```
 
 ## FPGA Build 4
@@ -199,12 +183,10 @@ The default installer erases every NAND partition, including
 writing the new system. U-Boot then uses its built-in default environment.
 NAND starts with a fresh UBIFS filesystem and no pool configuration.
 The installer validates and combines the SSH public keys on the SD card with
-the keys installed on the miner, including keys entered through the setup page.
-It also copies any root password hash and the setup-done marker to NAND.
-If there are no valid credentials, NAND remains unconfigured and starts
-first-boot setup. The installer does not copy pool settings or setup codes.
-It stops an open setup service before flashing; if installation stops before
-completing and setup was not finished, reboot from SD to reopen setup.
+the keys already installed on the miner. It also copies a changed root
+password hash or a password lock. If there is no changed password and no key,
+NAND uses the default root account described above.
+The installer does not copy pool settings or SSH server configuration.
 
 The explicit `--map` option writes only the listed partitions and is
 meant for restoring a backup; a restored backup also restores its old
@@ -220,13 +202,13 @@ whole card before writing the image.
 
 ```sh
 make -C contrib/antminer-s9/guard test
-make -C contrib/antminer-s9/setup test
+make -C contrib/antminer-s9/ssh-keys test
 for t in contrib/antminer-s9/*.test.sh; do sh "$t" || break; done
 ```
 
-The setup tests run on the build computer and need Python 3, a C compiler,
-libcrypt and ssh-keygen. Python is not installed on the miner.
-NAND installer tests also run the setup service on the build computer.
+The SSH key, login and warning tests run on the build computer and need
+Python 3, a C compiler, libcrypt and ssh-keygen. Python is not installed on
+the miner. NAND installer tests also run the key importer on the build computer.
 
 ## Open issues
 

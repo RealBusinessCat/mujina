@@ -48,12 +48,10 @@ UI so a pool can be entered there.
 > - **No login on the web UI or API.** Anyone who can reach the port can
 >   change your pool or reboot the miner; see
 >   [Web UI and live data feeds](#web-ui-and-live-data-feeds).
-> - **Secure SSH access.** The steps below log in as `root` over SSH.
->   The
->   [SD card image](../contrib/antminer-s9/image/README.md#defaults-and-warnings)
->   has no default password and accepts only SSH public keys. Copy your
->   public key to `authorized_keys` on the SD boot partition before first boot,
->   or use the [first-boot setup page](../BUILD.md#first-access).
+> - **Default password.** SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.
+>   You can also copy your public key to `authorized_keys` on the SD boot
+>   partition before first boot; see [BUILD.md](../BUILD.md#first-access).
+>   The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 > - **Not affiliated.** Antminer and Bitmain are names of Bitmain
 >   Technologies; Braiins and Braiins OS are names of Braiins Systems.
 >   They are used only to identify compatible hardware and software.

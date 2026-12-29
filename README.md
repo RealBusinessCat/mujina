@@ -73,27 +73,21 @@ APIs are still moving and parts of the docs lag the code.
 
 ## Antminer S9 first login
 
-There is no default root password on the Mujina S9 image.
-Set up SSH with an Ed25519, RSA (2048 bits or more) or ECDSA public key
-through either of these methods:
+**SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.**
 
-- **SD card:** before first boot, copy your public key to
-  `authorized_keys` at the top of the SD card's FAT boot partition.
-  The miner validates and imports the keys and skips the setup page.
-  If the page is already open, adding a valid key closes it.
-  Invalid keys are ignored and logged without their contents.
-- **Setup page:** if no valid key or password exists, get the one-time code
-  from the serial console or from `setup-code.txt` on the SD boot partition.
-  Within 30 minutes of boot, open `http://<miner-ip>:8081/` and enter the
-  code and an SSH public key and/or a local password of at least 12 characters.
-  The page closes after five unsuccessful submissions or when time expires;
-  reboot for a new code. This page is unencrypted HTTP, so use a trusted LAN.
-  After setup, the page stays closed.
+Log in as `root` with the password `root` on the serial console or over SSH,
+then run `passwd`. The warning appears at each interactive login until the
+password is changed. Failsafe mode requires the same login.
 
-SSH accepts public keys only. A password is only for local login.
-Installing to NAND carries over valid keys from the SD card and the setup
-page, any local password hash, and the completed setup state.
-See [BUILD.md](BUILD.md#first-access) for details.
+Optionally, before first boot, copy your public key to `authorized_keys`
+at the top of the SD card's FAT boot partition. The miner imports valid
+Ed25519, RSA (2048 bits or more) and ECDSA keys. Invalid keys are ignored
+and logged without their contents. Installing to NAND carries over a changed
+password hash and any SSH keys; if neither exists, NAND uses the same default.
+
+The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
+
+See [BUILD.md](BUILD.md#first-access) and [RELEASE-NOTES.md](RELEASE-NOTES.md).
 
 ## Quick Start
 

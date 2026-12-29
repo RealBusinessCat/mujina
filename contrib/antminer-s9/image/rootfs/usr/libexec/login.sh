@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
-# The serial console requires authentication; use SSH with a public key.
+# The serial console requires authentication with a password.
 
 [ -t 0 ] && {
 	tty_dev=$(readlink /proc/self/fd/0)

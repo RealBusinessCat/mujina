@@ -43,7 +43,7 @@ setup_mac() {
 
 setup_keys() {
 	# Validate and import only supported SSH public keys.
-	/usr/bin/mujina-s9-setup --import
+	/usr/bin/mujina-s9-keys --import
 }
 
 section() { printf '\n===== %s =====\n' "$*"; }

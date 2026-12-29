@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Warn at login while root still has the default password. Changing it is optional.
+shadow=${MUJINA_LOGIN_TEST_ROOT:-}/etc/shadow
+default_file=${MUJINA_LOGIN_TEST_ROOT:-}/etc/mujina-default-root-hash
+[ -r "$shadow" ] && [ -r "$default_file" ] || exit 0
+IFS= read -r default_hash < "$default_file" || exit 0
+current=$(awk -F: '$1 == "root" { print $2 }' "$shadow")
+if [ -n "$default_hash" ] && [ "$current" = "$default_hash" ]; then
+	cat <<'WARNING'
+SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.
+WARNING
+fi
+exit 0

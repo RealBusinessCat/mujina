@@ -315,8 +315,11 @@ dropbear_instance()
 	local pid_file="/var/run/${NAME}.${1}.pid"
 
 	procd_open_instance
-	# Always disable password authentication for every account, including root.
-	procd_set_param command "$PROG" -F -P "$pid_file" -s -g
+	# Password and public-key login are available unless the owner disables passwords.
+	# Blank passwords remain disabled because Dropbear is not started with -B.
+	procd_set_param command "$PROG" -F -P "$pid_file"
+	[ "${PasswordAuth}" = "1" ] || procd_append_param command -s
+	[ "${RootPasswordAuth}" = "1" ] || procd_append_param command -g
 	if [ -n "${iface}" ] ; then
 		# if ${iface} is non-empty then ${ndev} is non-empty too
 		procd_append_param command -l "${ndev}" -p "${Port}"

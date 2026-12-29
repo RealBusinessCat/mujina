@@ -42,8 +42,8 @@ DEV_DIR=${MUJINA_NAND_DEV_DIR:-/dev}
 SYSFS_MTD_DIR=${MUJINA_NAND_SYSFS_MTD:-/sys/class/mtd}
 SYSFS_UBI_DIR=${MUJINA_NAND_SYSFS_UBI:-/sys/class/ubi}
 KEY_FALLBACK=${MUJINA_NAND_KEY_FALLBACK:-/etc/dropbear/authorized_keys}
-SETUP_TOOL=${MUJINA_NAND_SETUP_TOOL:-/usr/bin/mujina-s9-setup}
-SETUP_SERVICE=${MUJINA_NAND_SETUP_SERVICE:-/etc/init.d/mujina-setup}
+SETUP_TOOL=${MUJINA_NAND_KEYS_TOOL:-/usr/bin/mujina-s9-keys}
+DEFAULT_HASH_FILE=${MUJINA_NAND_DEFAULT_HASH:-/etc/mujina-default-root-hash}
 SHADOW_FILE=${MUJINA_NAND_SHADOW:-/etc/shadow}
 
 # Defaults.
@@ -513,6 +513,10 @@ build_wipe_plan() {
 		die "expected MTD partition 'u-boot-env' not found; cannot guarantee a clean install"
 
 	# Check transfer tools before erasing anything.
+	if [ -z "$MAP_FILE" ] && [ -e "$SHADOW_FILE" ]; then
+		[ -r "$SHADOW_FILE" ] && [ -r "$DEFAULT_HASH_FILE" ] ||
+			die "cannot read the current password or default password hash; NAND has not been changed"
+	fi
 	# An attached UBI device could write old data back after the erase.
 	if [ -s "$BOOT_DIR/authorized_keys" ] || [ -s "$KEY_FALLBACK" ] || has_current_password; then
 		for cmd in ubiattach ubidetach mount umount "$SETUP_TOOL"; do
@@ -895,35 +899,35 @@ flash_nand() {
 	done < "$TMPDIR_WORK/plan.tsv"
 }
 
-# Return successfully if root has a password hash for local login.
+# Return a changed password hash or an explicit password lock.
+# The default password needs no transfer because the new NAND image has it.
 current_password_hash() {
 	[ -r "$SHADOW_FILE" ] || return 0
-	awk -F: '$1 == "root" {
-		h = $2
-		if (h != "" && h != "x" && h !~ /^[!*]/) print h
-	}' "$SHADOW_FILE"
-}
-
-has_current_password() {
-	[ -n "$(current_password_hash)" ]
+	[ -r "$DEFAULT_HASH_FILE" ] || return 1
+	awk -F: 'NR == FNR { d = $0; next }
+		$1 == "root" {
+			h = $2
+			if (h != "" && h != "x" && h != d) print h
+		}' "$DEFAULT_HASH_FILE" "$SHADOW_FILE"
 }
 
 # Carry only the owner's current login credentials into the new NAND system.
-# Keys on the SD card and keys created by web setup are validated and merged.
-# With no credentials, NAND is left unmarked and starts first-boot setup.
+# Keys on the SD card and keys already installed are validated and merged.
+# With no changed password or keys, NAND keeps the image's default password.
 provision_nand_keys() {
 	[ -z "$MAP_FILE" ] || return 0
 	key_src="$TMPDIR_WORK/nand-keys"
 	hash_file="$TMPDIR_WORK/nand-password"
 	: > "$key_src"
-	current_password_hash > "$hash_file"
+	current_password_hash > "$hash_file" ||
+		die "NAND was written, but reading the current password failed; keep booting from SD"
 
 	if [ -s "$BOOT_DIR/authorized_keys" ] || [ -s "$KEY_FALLBACK" ]; then
 		"$SETUP_TOOL" --merge-keys "$BOOT_DIR/authorized_keys" "$KEY_FALLBACK" > "$key_src" ||
 			die "NAND was written, but reading SSH keys failed; keep booting from SD"
 	fi
 	if [ ! -s "$key_src" ] && [ ! -s "$hash_file" ]; then
-		warn "no SSH key or password found; NAND will start first-boot setup"
+		info "no SSH key or changed password found; NAND uses the default root password"
 		return 0
 	fi
 
@@ -941,8 +945,7 @@ provision_nand_keys() {
 		   [ ! -L "$key_mnt/boot/authorized_keys" ] &&
 		   [ ! -L "$key_mnt/etc/dropbear" ] &&
 		   [ ! -L "$key_mnt/etc/dropbear/authorized_keys" ] &&
-		   [ -f "$key_mnt/etc/shadow" ] && [ ! -L "$key_mnt/etc/shadow" ] &&
-		   [ ! -L "$key_mnt/etc/mujina-setup-done" ]; then
+		   [ -f "$key_mnt/etc/shadow" ] && [ ! -L "$key_mnt/etc/shadow" ] ; then
 			(
 				# The shell ignores set -e here because this subshell is in a conditional.
 				umask 077
@@ -961,8 +964,6 @@ provision_nand_keys() {
 					chmod 600 "$key_mnt/etc/shadow.setup" &&
 					mv "$key_mnt/etc/shadow.setup" "$key_mnt/etc/shadow" || exit 1
 				fi
-				rm -f "$key_mnt/boot/setup-code.txt" &&
-					printf 'done\n' > "$key_mnt/etc/mujina-setup-done" || exit 1
 			) || key_ok=0
 		else
 			key_ok=0
@@ -975,7 +976,7 @@ provision_nand_keys() {
 	ubidetach -d 7 "$DEV_DIR/ubi_ctrl" || key_ok=0
 	rm -f "$key_src" "$hash_file"
 	[ "$key_ok" -eq 1 ] || die "NAND was written, but copying credentials failed; keep booting from SD"
-	info "copied current login credentials and setup-done state to NAND"
+	info "copied current login credentials to NAND"
 }
 
 main() {
@@ -997,10 +998,6 @@ main() {
 	confirm_flash
 	backup_nand
 	confirm_erase
-	# Close setup while flashing so credentials cannot change during the install.
-	if [ -z "$MAP_FILE" ] && [ -x "$SETUP_SERVICE" ]; then
-		"$SETUP_SERVICE" stop || die "could not stop first-boot setup; NAND has not been changed"
-	fi
 	flash_nand
 	provision_nand_keys
 	sync
