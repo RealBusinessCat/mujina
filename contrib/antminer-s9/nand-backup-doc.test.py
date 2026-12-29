@@ -105,6 +105,9 @@ exec sh "$MOCK_INSTALLER" "$@"
         for key, value in dict(bad_blocks=0, bbt_blocks=0, ecc_failures=0,
                                corrected_bits=0, ecc_strength=4, ecc_step_size=512).items():
             (d / key).write_text(f"{value}\n")
+        # Linux also exposes read-only aliases, which have no ECC counters.
+        (t / f"sys/mtd{i}ro").mkdir()
+        (t / f"dev/mtd{i}ro").symlink_to(t / f"dev/mtd{i}")
 
     # Prepare a small normal installation payload for the initial dry run.
     payload = ("boot.bin", "u-boot.img", "system.bit.gz", "fit.itb", "rootfs.ubi")
@@ -140,9 +143,10 @@ exec sh "$MOCK_INSTALLER" "$@"
 
     first = section("## 1. Prepare", "## 4. Compare")
     initial = blocks(first)
-    initial[0] = initial[0].split('ssh -n "$MINER" /etc/init.d')[0].rstrip()
-    assert initial[0].endswith("&&")
-    initial[0] += " true"
+    setup = initial[0].splitlines()
+    assert setup[-1] == "ssh -n \"$MINER\" 'set -eu; /etc/init.d/mujina-minerd stop'"
+    # Never stop a miner in this offline test.
+    initial[0] = "\n".join(setup[:-1])
     compare = blocks(section("## 4. Compare", "## 6. Prepare"))
     restore = blocks(section("**2. Copy the backup", "**5. Restore only"))
     collect = blocks(section("## 7. Collect", "## 8. Only"))
@@ -299,6 +303,76 @@ R="{t}/remote"
     (backup / "auditor-results.txt").unlink()
     ecc.write_text(old_ecc)
     manifest.write_text(old_manifest)
+
+    # Every snippet must enable fail-closed behavior, with no disabling wrapper.
+    all_blocks = blocks(DOC)
+    assert all_blocks
+    for block in all_blocks:
+        check_block = block
+        if block.startswith("# This check runs on the miner.\n"):
+            check_block = block.splitlines()[1]
+        assert check_block.startswith("set -eu"), block
+        subprocess.run(["bash", "-n", "-c", block], check=True)
+        code = "\n".join(line for line in block.splitlines() if not line.lstrip().startswith("#"))
+        assert not re.search(r"\|\|\s*(true|:)(\s|;|$)", code), block
+        assert not re.search(r"\bset\s+\+[a-zA-Z]*[eu]", code), block
+    print("ok: every snippet enables set -eu")
+
+    expected_ecc = "".join(f"mtd{i} 0 0\n" for i in range(len(names)))
+    r = run("ecc_state")
+    assert r.returncode == 0 and r.stdout == expected_ecc, r.stdout + r.stderr
+    for saved in ("backup-1", "backup-2"):
+        for phase in ("before", "after"):
+            assert (backup / saved / f"ecc-{phase}.txt").read_text() == expected_ecc
+
+    first_boot = blocks(DOC[DOC.index("## First boot from NAND"):])[0]
+    first_boot = patch(first_boot).replace("/tmp/first-nand-dmesg.txt", str(t / "first-nand-dmesg.txt"))
+    r = subprocess.run(["sh", "-c", first_boot], cwd=t, env=env,
+                       text=True, capture_output=True, timeout=30)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "ro failures=" not in r.stdout
+    assert r.stdout.count(" failures=0 ") == len(names), r.stdout
+    print("ok: ECC checks skip read-only mtd aliases")
+
+    # A missing counter on a real partition must still stop the backup.
+    counter = t / "sys/mtd2/ecc_failures"
+    counter.rename(t / "saved-counter")
+    r = failed("set -eu\nbackup_nand backup-missing-ecc\necho SHOULD_NOT_CONTINUE",
+               "missing ECC counter on a primary partition aborts backup")
+    assert "SHOULD_NOT_CONTINUE" not in r.stdout
+    failed_run = backup / "backup-missing-ecc"
+    assert (failed_run / "ecc-before.txt").read_text() == "mtd0 0 0\nmtd1 0 0\n"
+    assert not (failed_run / "dmesg-before.txt").exists()
+    assert not list(failed_run.glob("*.bin"))
+    (t / "saved-counter").rename(counter)
+
+    # Run complete documented snippets without supplying bash -e externally.
+    marker_file = t / "continued"
+    ssh_original = (b / "ssh").read_text()
+    mock("ssh", "#!/bin/sh\nexit 42\n")
+    try:
+        for start, end in (("**2. Copy the backup", "**5. Restore only"),
+                           ("## 8. Only", "## Restoring NAND"),
+                           ("**5. Restore only", "## First boot")):
+            for block in blocks(section(start, end)):
+                command = prefix + patch(block) + f'\necho continued > "{marker_file}"\n'
+                r = subprocess.run(["bash", "-c", command], cwd=t, env=env,
+                                   text=True, capture_output=True, timeout=30)
+                assert r.returncode != 0, block + "\n" + r.stdout + r.stderr
+                assert not marker_file.exists(), "snippet continued after a failure:\n" + block
+    finally:
+        mock("ssh", ssh_original)
+    print("ok: failing remote commands abort backup-related and restore snippets")
+
+    dmesg_original = (b / "dmesg").read_text()
+    mock("dmesg", "#!/bin/sh\nexit 23\n")
+    try:
+        r = subprocess.run(["sh", "-c", first_boot + f'\necho continued > "{marker_file}"\n'],
+                           cwd=t, env=env, text=True, capture_output=True, timeout=30)
+        assert r.returncode != 0 and not marker_file.exists()
+    finally:
+        mock("dmesg", dmesg_original)
+    print("ok: first-boot check aborts when dmesg fails")
 
     assert not (t / "writes.log").exists(), "dry run attempted to write NAND"
     for i in range(len(names)):

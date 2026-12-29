@@ -583,12 +583,28 @@ so the miner boots Mujina without a microSD card inserted.
 On the first boot from NAND, save the kernel log and check UBI, UBIFS and ECC:
 
 ```sh
+# This check runs on the miner.
+set -eu
 dmesg > /tmp/first-nand-dmesg.txt
 grep -i -E 'ubi|ubifs|nand|mtd|ecc|uncorrect' /tmp/first-nand-dmesg.txt
-grep -i -E '(ubi|ubifs|nand|mtd).*(error|fail|corrupt)|uncorrectable|uncorrected|ECC.*error' /tmp/first-nand-dmesg.txt
+# No matching error is the expected result; a grep error stops the check.
+if grep -i -E '(ubi|ubifs|nand|mtd).*(error|fail|corrupt)|uncorrectable|uncorrected|ECC.*error' /tmp/first-nand-dmesg.txt; then
+    echo "NAND or UBIFS error found" >&2
+    exit 1
+else
+    error_status=$?
+    [ "$error_status" -eq 1 ]
+fi
+seen=0
 for d in /sys/class/mtd/mtd[0-9]*; do
-    echo "$d failures=$(cat "$d/ecc_failures") corrected=$(cat "$d/corrected_bits")"
+    case "${d##*/}" in *ro) continue ;; esac
+    failures=$(cat "$d/ecc_failures")
+    corrected=$(cat "$d/corrected_bits")
+    echo "$d failures=$failures corrected=$corrected"
+    [ "$failures" -eq 0 ]
+    seen=$((seen + 1))
 done
+[ "$seen" -gt 0 ]
 ```
 
 This is a required hardware test. UBI must attach and UBIFS must mount.

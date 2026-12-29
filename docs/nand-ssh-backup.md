@@ -2,7 +2,11 @@
 
 Use this procedure before installing Mujina to NAND. It reads NAND and does not
 erase or write it. This procedure has not yet been tested on a miner.
-Run the commands on a Linux computer in Bash. Stop if any command fails.
+Run the commands on a Linux computer in Bash. Every snippet stops on a failing
+command with `set -eu`. Run each snippet as a plain statement: do not append
+`|| true`, do not use `set +e`, and do not put a snippet in an `if`, `&&` or
+`||` condition, because those conditions disable `set -e`.
+If a snippet fails, stop and resolve the failure before continuing.
 
 **The original NAND dump must never be opened or inspected. Check its hashes and
 sizes only.** Never display, extract, list the contents of, or directly compare
@@ -30,27 +34,30 @@ First set `BACKUP_DIR`, for example with `BACKUP_DIR="/path/to/private/nand-back
 Then replace the example miner address and second-disk path below:
 
 ```bash
+set -eu -o pipefail
 umask 077
-set -o pipefail
 MINER=root@192.0.2.10
 SECOND_DISK=/mnt/second-disk
 # BACKUP_DIR must already name the private backup folder.
 R=/tmp/mujina-nand-backup
-(
-    set -eu
-    case "${BACKUP_DIR:-}" in
-        /*) ;;
-        *) echo "STOP: set BACKUP_DIR to an absolute path" >&2; exit 1 ;;
-    esac
-    if [ ! -e "$BACKUP_DIR" ] && [ ! -L "$BACKUP_DIR" ]; then
-        mkdir -m 700 "$BACKUP_DIR"
-    fi
-    [ -d "$BACKUP_DIR" ] && [ ! -L "$BACKUP_DIR" ]
-    [ "$(stat -c %a "$BACKUP_DIR")" = 700 ]
-    # Never overwrite an existing backup.
-    [ -z "$(ls -A "$BACKUP_DIR")" ]
-) && cd "$BACKUP_DIR" && ls -ld "$BACKUP_DIR" && df -h . &&
-ssh -n "$MINER" /etc/init.d/mujina-minerd stop
+case "${BACKUP_DIR:-}" in
+    /*) ;;
+    *) echo "STOP: set BACKUP_DIR to an absolute path" >&2; exit 1 ;;
+esac
+if [ ! -e "$BACKUP_DIR" ] && [ ! -L "$BACKUP_DIR" ]; then
+    mkdir -m 700 "$BACKUP_DIR"
+fi
+[ -d "$BACKUP_DIR" ]
+[ ! -L "$BACKUP_DIR" ]
+[ "$(stat -c %a "$BACKUP_DIR")" = 700 ]
+# Never overwrite an existing backup.
+existing=$(ls -A "$BACKUP_DIR")
+[ -z "$existing" ]
+cd "$BACKUP_DIR"
+ls -ld "$BACKUP_DIR"
+df -h .
+# Stop the miner only after the backup folder checks pass.
+ssh -n "$MINER" 'set -eu; /etc/init.d/mujina-minerd stop'
 ```
 
 The parent directory must already exist. If this setup fails, stop; do not
@@ -61,7 +68,10 @@ needs about 300 MiB. Keep using this same terminal for the remaining steps.
 Run the installer dry run:
 
 ```bash
-cd "$BACKUP_DIR" && ssh -n "$MINER" 'mujina-install-nand --payload-dir /boot/nand --skip-backup --dry-run' 2>&1 | tee "$BACKUP_DIR/dry-run.txt"
+set -eu -o pipefail
+cd "$BACKUP_DIR"
+ssh -n "$MINER" 'set -eu; mujina-install-nand --payload-dir /boot/nand --skip-backup --dry-run' 2>&1 | tee "$BACKUP_DIR/dry-run.txt"
+grep -q 'NAND ECC verified: 4-bit / 512 B' "$BACKUP_DIR/dry-run.txt"
 ```
 
 It must print **NAND ECC verified: 4-bit / 512 B**. If it does not, stop.
@@ -74,6 +84,7 @@ The following reader holds only 16 MiB at a time. `nanddump` skips bad
 blocks by default, matching the installer. Do not use `--noecc` or `-n`.
 
 ```bash
+set -eu -o pipefail
 cat > nand-reader.sh <<'READER'
 #!/bin/sh
 # Numbers 6:24-26 (KJV)
@@ -81,15 +92,18 @@ cat > nand-reader.sh <<'READER'
 # The LORD make his face shine upon thee, and be gracious unto thee:
 # The LORD lift up his countenance upon thee, and give thee peace.
 # Stream one NAND partition through temporary files; never write to NAND.
-set -u
+set -eu
 umask 077
 d=/tmp/mujina-nand-backup
 dev=$1
 rm -f "$d/fifo" "$d/chunk" "$d/done" "$d/status" "$d/ready-"* "$d/ack-"* "$d/nanddump.log" "$d/dd.log"
 mkfifo "$d/fifo" || exit 1
 (
-    nanddump "/dev/$dev" > "$d/fifo" 2> "$d/nanddump.log"
-    echo "$?" > "$d/status"
+    if nanddump "/dev/$dev" > "$d/fifo" 2> "$d/nanddump.log"; then
+        echo 0 > "$d/status"
+    else
+        echo 1 > "$d/status"
+    fi
 ) &
 exec 3< "$d/fifo"
 n=0
@@ -117,7 +131,7 @@ exec 3<&-
 touch "$d/done"
 READER
 
-ssh -n "$MINER" "umask 077; mkdir $R" &&
+ssh -n "$MINER" "set -eu; umask 077; mkdir $R"
 scp -O nand-reader.sh "$MINER:$R/nand-reader.sh"
 ```
 
@@ -131,15 +145,24 @@ and after each run, downloads every chunk with `scp -O`, and checks each
 chunk's size and each partition's expected size.
 
 ```bash
+set -eu -o pipefail
 ecc_state() {
-    ssh -n "$MINER" 'for d in /sys/class/mtd/mtd[0-9]*; do
+    ssh -n "$MINER" 'set -eu
+        seen=0
+        for d in /sys/class/mtd/mtd[0-9]*; do
         m=${d##*/}
+        # Read-only aliases such as mtd0ro have no ECC counters.
+        case "$m" in *ro) continue ;; esac
         if [ ! -r "$d/ecc_failures" ] || [ ! -r "$d/corrected_bits" ]; then
             echo "missing ECC counters for $m" >&2
             exit 1
         fi
-        echo "$m $(cat "$d/ecc_failures") $(cat "$d/corrected_bits")"
-    done'
+        failures=$(cat "$d/ecc_failures")
+        corrected=$(cat "$d/corrected_bits")
+        echo "$m $failures $corrected"
+        seen=$((seen + 1))
+    done
+    [ "$seen" -gt 0 ]'
 }
 
 backup_nand() (
@@ -169,7 +192,7 @@ backup_nand() (
         expected=$((0x$size - ($1 + $2) * 0x$erase))
 
         # Remove markers from the previous partition before starting this one.
-        ssh -n "$MINER" "rm -f $R/done $R/status $R/ready-* $R/ack-* $R/data-* $R/fifo; (sh $R/nand-reader.sh $dev </dev/null >$R/reader.log 2>&1 &)"
+        ssh -n "$MINER" "set -eu; rm -f $R/done $R/status $R/ready-* $R/ack-* $R/data-* $R/fifo; (sh $R/nand-reader.sh $dev </dev/null >$R/reader.log 2>&1 &)"
         : > "$file"
         n=0
         while :; do
@@ -244,12 +267,21 @@ owner decide. Never clear the kernel log to make this check pass.
 ## 4. Compare the two backups
 
 ```bash
+set -eu -o pipefail
 compare_backups() (
     set -eu
     umask 077
     cd "$BACKUP_DIR"
-    (cd backup-1 && sha256sum -c SHA256SUMS)
-    (cd backup-2 && sha256sum -c SHA256SUMS)
+    (
+        set -eu
+        cd backup-1
+        sha256sum -c SHA256SUMS
+    )
+    (
+        set -eu
+        cd backup-2
+        sha256sum -c SHA256SUMS
+    )
     # Compare saved metadata only; never compare or open the dump files.
     for f in HASHES.txt SIZES.txt RESTORE-MAP.txt proc-mtd.txt; do
         diff -u "backup-1/$f" "backup-2/$f"
@@ -269,6 +301,7 @@ Confirm that the second path is a different, mounted disk, then copy the first
 backup there. The second disk must also be kept private.
 
 ```bash
+set -eu -o pipefail
 copy_second_disk() (
     set -eu
     umask 077
@@ -279,7 +312,11 @@ copy_second_disk() (
     cp -a backup-1/. "$SECOND_DISK/mujina-nand-backup/"
     find "$SECOND_DISK/mujina-nand-backup" -type f -exec chmod 600 {} +
     sync
-    (cd "$SECOND_DISK/mujina-nand-backup" && sha256sum -c SHA256SUMS)
+    (
+        set -eu
+        cd "$SECOND_DISK/mujina-nand-backup"
+        sha256sum -c SHA256SUMS
+    )
     cmp backup-1/SHA256SUMS "$SECOND_DISK/mujina-nand-backup/SHA256SUMS"
     echo "SECOND DISK COPY VERIFIED"
 )
@@ -297,6 +334,7 @@ card, check its hashes and sizes, and run the restore installer with
 ## 7. Collect one results package and STOP for Auditor
 
 ```bash
+set -eu -o pipefail
 collect_results() (
     set -eu
     umask 077
@@ -309,7 +347,11 @@ collect_results() (
     diff -u backup-1/HASHES.txt backup-2/HASHES.txt
     diff -u backup-1/SIZES.txt backup-2/SIZES.txt
     for run in backup-1 backup-2; do
-        (cd "$run" && sha256sum -c --status SHA256SUMS)
+        (
+            set -eu
+            cd "$run"
+            sha256sum -c --status SHA256SUMS
+        )
         for f in ecc-before.txt ecc-after.txt SIZES.txt HASHES.txt; do
             [ -s "$run/$f" ]
         done
@@ -385,19 +427,22 @@ check-off.
 After Auditor has approved the results, remove only the temporary reader files:
 
 ```bash
-ssh -n "$MINER" "rm -rf $R"
+set -eu -o pipefail
+ssh -n "$MINER" "set -eu; rm -rf $R"
 ```
 
 Run the dry run again immediately before installing and confirm 4-bit ECC:
 
 ```bash
-ssh -n "$MINER" 'mujina-install-nand --payload-dir /boot/nand --skip-backup --dry-run'
+set -eu -o pipefail
+ssh -n "$MINER" 'set -eu; mujina-install-nand --payload-dir /boot/nand --skip-backup --dry-run'
 ```
 
 Only if that passes, **and** Auditor has checked off the results, run:
 
 ```bash
-ssh "$MINER" 'mujina-install-nand --payload-dir /boot/nand --skip-backup'
+set -eu -o pipefail
+ssh "$MINER" 'set -eu; mujina-install-nand --payload-dir /boot/nand --skip-backup'
 ```
 
 With `--skip-backup`, the installer asks for **YES** and then starts erasing.
@@ -421,6 +466,7 @@ opened or inspected. Check its hashes and sizes only.**
 On the computer, in the folder containing the RC3 images, verify the image:
 
 ```bash
+set -eu -o pipefail
 grep ' mujina-s9-sdcard-rc3b-restore.img$' SHA256SUMS | sha256sum -c -
 ```
 
@@ -435,6 +481,7 @@ the backup.
 The third partition, `/dev/mmcblk0p3`, is not mounted automatically.
 
 ```bash
+set -eu -o pipefail
 mount_restore_partition() {
     ssh -n "$MINER" 'set -eu
         umask 077
@@ -454,11 +501,11 @@ copy_to_restore_card() (
     sha256sum -c SHA256SUMS
     ssh -n "$MINER" cat /proc/mtd | diff -u proc-mtd.txt -
     mount_restore_partition
-    ssh -n "$MINER" 'umask 077; mkdir /mnt/data/nand-orig && chmod 700 /mnt/data/nand-orig'
+    ssh -n "$MINER" 'set -eu; umask 077; mkdir /mnt/data/nand-orig; chmod 700 /mnt/data/nand-orig'
     scp -O proc-mtd.txt RESTORE-MAP.txt SHA256SUMS SIZES.txt HASHES.txt \
         ecc-before.txt ecc-after.txt dmesg-before.txt dmesg-after.txt \
         nanddump-*.log mtd*.bin "$MINER:/mnt/data/nand-orig/"
-    ssh -n "$MINER" 'chmod 600 /mnt/data/nand-orig/* && sync'
+    ssh -n "$MINER" 'set -eu; chmod 600 /mnt/data/nand-orig/*; sync'
 )
 copy_to_restore_card
 ```
@@ -470,6 +517,7 @@ be checked with steps 3 and 4.
 **3. Check the copied files by hashes and sizes only.**
 
 ```bash
+set -eu -o pipefail
 verify_restore_card() (
     set -eu
     cd "$BACKUP_DIR/backup-1"
@@ -477,7 +525,9 @@ verify_restore_card() (
     ssh -n "$MINER" cat /proc/mtd | diff -u proc-mtd.txt -
     ssh -n "$MINER" sha256sum /mnt/data/nand-orig/SHA256SUMS |
         awk '{print $1}' > "$BACKUP_DIR/restore-manifest-check.txt"
-    [ "$(cat "$BACKUP_DIR/restore-manifest-check.txt")" = "$(sha256sum SHA256SUMS | awk '{print $1}')" ]
+    remote_manifest=$(cat "$BACKUP_DIR/restore-manifest-check.txt")
+    local_manifest=$(sha256sum SHA256SUMS | awk '{print $1}')
+    [ "$remote_manifest" = "$local_manifest" ]
     ssh -n "$MINER" 'set -eu
         cd /mnt/data/nand-orig
         sha256sum -c SHA256SUMS
@@ -492,12 +542,13 @@ verify_restore_card
 **4. Run the restore dry run.**
 
 ```bash
+set -eu -o pipefail
 restore_dry_run() (
     set -eu
     umask 077
     cd "$BACKUP_DIR"
     verify_restore_card
-    ssh -n "$MINER" 'mujina-install-nand --payload-dir /mnt/data/nand-orig --map /mnt/data/nand-orig/RESTORE-MAP.txt --skip-backup --dry-run' 2>&1
+    ssh -n "$MINER" 'set -eu; mujina-install-nand --payload-dir /mnt/data/nand-orig --map /mnt/data/nand-orig/RESTORE-MAP.txt --skip-backup --dry-run' 2>&1
     echo "RESTORE DRY RUN COMPLETED"
 )
 check_restore_dry_run() (
@@ -533,6 +584,7 @@ the power stable. Set `MINER` to the miner's address, then mount the saved
 partition and repeat the dry run:
 
 ```bash
+set -eu -o pipefail
 ssh -n "$MINER" 'set -eu
     /etc/init.d/mujina-minerd stop
     mkdir -p /mnt/data
@@ -553,7 +605,8 @@ Confirm that the dry run prints
 Only after those checks pass and Auditor approves the restore, run:
 
 ```bash
-ssh "$MINER" 'mujina-install-nand --payload-dir /mnt/data/nand-orig --map /mnt/data/nand-orig/RESTORE-MAP.txt --skip-backup'
+set -eu -o pipefail
+ssh "$MINER" 'set -eu; mujina-install-nand --payload-dir /mnt/data/nand-orig --map /mnt/data/nand-orig/RESTORE-MAP.txt --skip-backup'
 ```
 
 If the installer finishes successfully, power off, move **JP4** to NAND, remove
@@ -563,6 +616,7 @@ If the restore card must be recreated, write a new one as in step 1 and boot
 it. The second-disk copy can then be sent directly to the miner:
 
 ```bash
+set -eu -o pipefail
 SECOND_DISK=/mnt/second-disk
 (
     set -eu
@@ -580,8 +634,11 @@ SECOND_DISK=/mnt/second-disk
     scp -O proc-mtd.txt RESTORE-MAP.txt SHA256SUMS SIZES.txt HASHES.txt \
         ecc-before.txt ecc-after.txt dmesg-before.txt dmesg-after.txt \
         nanddump-*.log mtd*.bin "$MINER:/mnt/data/nand-orig/"
-    ssh -n "$MINER" 'chmod 600 /mnt/data/nand-orig/* &&
-        sync && cd /mnt/data/nand-orig && sha256sum -c SHA256SUMS'
+    ssh -n "$MINER" 'set -eu
+        chmod 600 /mnt/data/nand-orig/*
+        sync
+        cd /mnt/data/nand-orig
+        sha256sum -c SHA256SUMS'
 )
 ```
 
@@ -592,11 +649,20 @@ Then repeat step 5.
 After a later installation and the first NAND boot, run:
 
 ```bash
+# This check runs on the miner.
+set -eu
 dmesg > /tmp/first-nand-dmesg.txt
 grep -i -E 'ubi|ubifs|nand|mtd|ecc|uncorrect' /tmp/first-nand-dmesg.txt
+seen=0
 for d in /sys/class/mtd/mtd[0-9]*; do
-    echo "$d failures=$(cat "$d/ecc_failures") corrected=$(cat "$d/corrected_bits")"
+    case "${d##*/}" in *ro) continue ;; esac
+    failures=$(cat "$d/ecc_failures")
+    corrected=$(cat "$d/corrected_bits")
+    echo "$d failures=$failures corrected=$corrected"
+    [ "$failures" -eq 0 ]
+    seen=$((seen + 1))
 done
+[ "$seen" -gt 0 ]
 ```
 
 Save the output. The check passes only if there are no UBI or UBIFS errors,
