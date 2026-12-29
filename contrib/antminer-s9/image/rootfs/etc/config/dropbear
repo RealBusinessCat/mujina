@@ -10,4 +10,4 @@ config dropbear main
 	option Port         '22'
 #	option BannerFile   '/etc/banner'
 #	option LocalPortForward 'off'
-#	option RemotePortForward 'off'
+	option RemotePortForward 'off'

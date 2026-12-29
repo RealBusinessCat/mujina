@@ -142,6 +142,15 @@ Release 2026-12-29 uses mujina source commit `14b3f6bc6cc6d24ef4a045f2cc9f9fb7ce
 | Packed `system.bit.gz` | `bd1206a9fcb1258bcbec9b79271f17471fafedb96a449d60bce9bbe6e8fdcfef` |
 | Unpacked `system.bit` | `08e62eac5ebd143a1ce780666ad7ca5a8d9acee38d9c4a9532dd3e5e44138d00` |
 
+## SSH remote forwarding
+
+Dropbear starts with `-k` on both SD and NAND boots, in normal and failsafe
+mode. This disables remote port forwarding, including reverse Unix-domain
+socket forwarding, and mitigates CVE-2026-159627. That vulnerability requires
+an authenticated user, and no fixed upstream Dropbear release was found on
+2026-12-29. Password login on the serial console and over SSH remains enabled
+by default, as does SSH public-key login. Local port forwarding is unchanged.
+
 ## Known limitations
 
 The web UI/API has no login yet; one is planned for a future release.

@@ -317,6 +317,7 @@ make -C contrib/antminer-s9/ssh-keys clean
 make -C contrib/antminer-s9/ssh-keys test CFLAGS='-std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined'
 for t in contrib/antminer-s9/*.test.sh; do sh "$t" || break; done
 python3 contrib/antminer-s9/nand-backup-doc.test.py
+python3 contrib/antminer-s9/image/check-dropbear.py
 ```
 
 The SSH key, login and warning tests run on the build computer and need
@@ -331,7 +332,7 @@ Before a public release, these items remain open:
 - Expand the SBOM to cover the operating system image.
 - Sign `SHA256SUMS` after the owner decides which signing key to use.
 - Run a full CVE scan, including Dropbear 2026.95.
-- Update Dropbear when a release fixes CVE-2026-159627.
+- Update Dropbear when a release fixes CVE-2026-159627. This release mitigates it by starting Dropbear with `-k`, which disables remote forwarding on SD and NAND boots in normal and failsafe mode. See [RELEASE-NOTES.md](RELEASE-NOTES.md#ssh-remote-forwarding).
 
 These guard issues remain open and are unchanged in this release:
 
