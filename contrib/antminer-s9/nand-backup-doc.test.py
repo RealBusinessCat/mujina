@@ -305,7 +305,8 @@ R="{t}/remote"
     manifest.write_text(old_manifest)
 
     # Every snippet must enable fail-closed behavior, with no disabling wrapper.
-    all_blocks = blocks(DOC)
+    # A private copy may have its own header that sets BACKUP_DIR.
+    all_blocks = blocks(DOC[DOC.index("# Backing up NAND over SSH\n"):])
     assert all_blocks
     for block in all_blocks:
         check_block = block
