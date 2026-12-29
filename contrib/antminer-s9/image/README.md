@@ -1,5 +1,36 @@
 # Build the Antminer S9 microSD image
 
+## Security
+
+**SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see [Make the web UI local-only](#make-the-web-ui-local-only) to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.**
+
+### Change the root password
+
+Log in on the serial console or with `ssh root@<miner-ip>`, run `passwd`,
+and enter the new password twice.
+
+### Make the web UI local-only
+
+The image listens on all network interfaces, `MUJINA_API_LISTEN=0.0.0.0:80`,
+by default. To keep the web UI and API on the miner only, edit
+`/boot/mujina.env` on the miner and add the following line, replacing any
+existing `MUJINA_API_LISTEN` line:
+
+```sh
+MUJINA_API_LISTEN=127.0.0.1:80
+```
+
+Restart the miner service to apply the change:
+
+```sh
+/etc/init.d/mujina-minerd restart
+```
+
+You can also add the same line to `mujina.env` on the SD card's FAT boot
+partition from a computer before booting. To open the web UI to the network
+again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
+the service.
+
 This folder builds the bootable Mujina microSD card image for the
 Antminer S9 control board (Zynq-7010) from source. `build-image.sh`
 creates a base SD image. `package-rc.py` adds the FPGA bitstream and
@@ -90,7 +121,7 @@ Sudo is needed to read protected files such as `/etc/shadow`.
 ## Defaults and warnings
 
 - The miner gets its address by DHCP. The hostname is `mujina-s9`.
-- **Default login.** SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.
+- **Default login.** See [Security](#security) for the security warning.
   Log in with `ssh root@mujina-s9` or on the serial console as `root`.
   Optionally, copy your SSH public key to `authorized_keys` at the top of
   the SD card's FAT boot partition before first boot. The miner imports valid
@@ -101,15 +132,12 @@ Sudo is needed to read protected files such as `/etc/shadow`.
   `/etc/dropbear/authorized_keys`, not the SD file. Deleting it only from SD does
   not revoke it; remove it from SD as well so that the next boot does not add it again.
   See [BUILD.md](../../../BUILD.md#first-access).
-- **Local API.** The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 - **No firewall.** The image runs no firewall. Never forward port 22 or 80 to the internet, and never put the miner on a guest, public or shared network.
 - **Web UI and API have no login.** By default the web UI, JSON feed and
-  metrics listen only on `127.0.0.1:80`. Use
-  `ssh -L 8080:127.0.0.1:80 root@mujina-s9` and open
-  http://127.0.0.1:8080. To expose the API on a trusted LAN, set
-  `MUJINA_API_LISTEN=0.0.0.0:80` in `mujina.env` and reboot. Anyone who can
-  reach the port can then change the pool, fans, voltage and tuning, or
-  reboot the miner.
+  metrics listen on `0.0.0.0:80`. To keep them local-only, set
+  `MUJINA_API_LISTEN=127.0.0.1:80` in `/boot/mujina.env` and run
+  `/etc/init.d/mujina-minerd restart`. Anyone who can reach the port can
+  change the pool, fans, voltage and tuning, or reboot the miner.
 - No pool is set. The miner stays idle until a pool is saved.
 - The MAC address is not fixed. On first boot the miner creates
   `mac-address.txt` on the boot partition with a random locally

@@ -1,5 +1,36 @@
 # Antminer S9 (experimental)
 
+## Security
+
+**SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see [Make the web UI local-only](#make-the-web-ui-local-only) to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.**
+
+### Change the root password
+
+Log in on the serial console or with `ssh root@<miner-ip>`, run `passwd`,
+and enter the new password twice.
+
+### Make the web UI local-only
+
+The image listens on all network interfaces, `MUJINA_API_LISTEN=0.0.0.0:80`,
+by default. To keep the web UI and API on the miner only, edit
+`/boot/mujina.env` on the miner and add the following line, replacing any
+existing `MUJINA_API_LISTEN` line:
+
+```sh
+MUJINA_API_LISTEN=127.0.0.1:80
+```
+
+Restart the miner service to apply the change:
+
+```sh
+/etc/init.d/mujina-minerd restart
+```
+
+You can also add the same line to `mujina.env` on the SD card's FAT boot
+partition from a computer before booting. To open the web UI to the network
+again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
+the service.
+
 Mujina can drive all three hashboards (189 BM1387 chips) of an Antminer
 S9 from the S9's own control board (Xilinx Zynq-7010, 32-bit ARMv7). On
 one test S9i at 450 / 375 / 450 MHz and 8.20 V, a 23 h 58 m soak
@@ -48,13 +79,12 @@ UI so a pool can be entered there.
 > - **No login on the web UI or API.** Anyone who can reach the port can
 >   change your pool or reboot the miner; see
 >   [Web UI and live data feeds](#web-ui-and-live-data-feeds).
-> - **Default password.** SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.
+> - **Default password.** See [Security](#security) for the security warning.
 >   You can also copy your public key to `authorized_keys` on the SD boot
 >   partition before or after first boot; see [BUILD.md](../BUILD.md#first-access).
 >   The miner merges new SD keys on every boot and keeps existing keys.
 >   To remove a key, edit the miner's `/etc/dropbear/authorized_keys`, not the
 >   SD file; remove it from SD too if it is still there, or the next boot adds it again.
->   The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 > - **Not affiliated.** Antminer and Bitmain are names of Bitmain
 >   Technologies; Braiins and Braiins OS are names of Braiins Systems.
 >   They are used only to identify compatible hardware and software.
@@ -162,10 +192,9 @@ the existing miner stays installed.
    - every 10 s, `Board status.` with fan RPM, PWM, `hottest_c` and
      `ths`
 
-4. In a second SSH session, check the API (it listens on
-   `127.0.0.1:7785` by default; see
-   [Web UI and live data feeds](#web-ui-and-live-data-feeds) to open it
-   to your LAN):
+4. In a second SSH session, check the API of the manually started daemon
+   above (that command uses `127.0.0.1:7785`; see
+   [Web UI and live data feeds](#web-ui-and-live-data-feeds) for the image service):
 
    ```sh
    curl -s http://127.0.0.1:7785/api/v0/health
@@ -715,7 +744,7 @@ malformed values stop startup with an error instead of being clamped.
 | `MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY` | unset | Base58Check key | Same, for a Stratum V2 fallback pool. |
 | `MUJINA_DUMMY_SOURCE` | `0` | `0`, `1` | `1`: with no pool configured, hash fixed test jobs from a historical block to check the hashing pipeline. Nothing is sent to any pool, and the dashboard shows "Dummy job source active". Ignored when a pool is configured. |
 | `MUJINA_USB_DISABLE` | unset | any value | Skip USB board discovery; set it on the S9. |
-| `MUJINA_API_LISTEN` | `127.0.0.1:7785` | address | Listen address of the REST API and web UI. A bare host gets port 7785. |
+| `MUJINA_API_LISTEN` | `0.0.0.0:80` on the S9 image; `127.0.0.1:7785` when starting the daemon directly | address | Listen address of the REST API and web UI. A bare host gets port 7785. |
 | `MUJINA_CONFIG_PATH` | `/boot/mujina.env` | file path | Environment file the web UI writes pool settings to. |
 | `RUST_LOG` | `warn,mujina_miner=info` | log filter | `debug` adds per-nonce and register details. The contrib init script and example file set `info`. |
 | `MUJINA_STOP_BOSMINER` | `0` | `0`, `1` | Init script only: `1` makes `start` stop `bosminer` first. |
@@ -1206,9 +1235,11 @@ Findings:
 ## Web UI and live data feeds
 
 `mujina-minerd` serves a small status dashboard and live telemetry
-feeds on `MUJINA_API_LISTEN` (default `127.0.0.1:7785`, reachable only
-from the miner itself). Set `MUJINA_API_LISTEN=0.0.0.0:7785` (or
-`0.0.0.0:80` on a dedicated S9 SD or NAND image) to open it to your LAN.
+feeds on `MUJINA_API_LISTEN`. The S9 SD and NAND image listens on all
+network interfaces, `0.0.0.0:80`, by default. To allow only local access,
+set `MUJINA_API_LISTEN=127.0.0.1:80`; to allow network access, set
+`MUJINA_API_LISTEN=0.0.0.0:80`. See [Security](#security).
+Starting the daemon directly without this variable uses `127.0.0.1:7785`.
 
 > **The web UI has no login.** Anyone who can reach the port can change
 > the pool and worker (and so redirect your hashrate), change the fan
@@ -1216,7 +1247,7 @@ from the miner itself). Set `MUJINA_API_LISTEN=0.0.0.0:7785` (or
 > Security controls only stop other websites from doing this through
 > your browser. Expose the port only on a network you trust, for
 > example through an SSH tunnel, and never forward it to the internet.
-> With the default localhost listener, run this on your computer and
+> If you restrict the listener to local access, run this on your computer and
 > then open <http://127.0.0.1:7785/> in your browser:
 >
 > ```sh

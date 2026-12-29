@@ -1,5 +1,36 @@
 # Mujina on the Antminer S9: overview
 
+## Security
+
+**SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see [Make the web UI local-only](#make-the-web-ui-local-only) to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.**
+
+### Change the root password
+
+Log in on the serial console or with `ssh root@<miner-ip>`, run `passwd`,
+and enter the new password twice.
+
+### Make the web UI local-only
+
+The image listens on all network interfaces, `MUJINA_API_LISTEN=0.0.0.0:80`,
+by default. To keep the web UI and API on the miner only, edit
+`/boot/mujina.env` on the miner and add the following line, replacing any
+existing `MUJINA_API_LISTEN` line:
+
+```sh
+MUJINA_API_LISTEN=127.0.0.1:80
+```
+
+Restart the miner service to apply the change:
+
+```sh
+/etc/init.d/mujina-minerd restart
+```
+
+You can also add the same line to `mujina.env` on the SD card's FAT boot
+partition from a computer before booting. To open the web UI to the network
+again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
+the service.
+
 This page explains, in plain language, what the Antminer S9 port of
 Mujina does, how each part works, how it was tested and what is still
 missing. It is written for challenge reviewers and for anyone who wants
@@ -443,7 +474,8 @@ method.
   against a public Stratum V2 pool and record share acceptance.
 - **The web UI and API have no login.** Anyone who can reach the port
   can change the pool, the fans or the tuning, or reboot the miner.
-  The UI listens on localhost by default and has CSRF and DNS-rebinding
+  The S9 image serves the UI on all network interfaces (port 80) by default.
+  It has CSRF and DNS-rebinding
   protection, but that is not access control. Next: add an optional
   password or token.
 - **Power is estimated.** The S9 cannot measure its own power, so the

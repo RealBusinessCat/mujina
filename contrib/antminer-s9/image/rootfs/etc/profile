@@ -48,5 +48,5 @@ if [ -z "$FAILSAFE" ] ; then
 	unset FILE SNIPPET
 fi
 
-# Show the default-password warning in normal and failsafe login sessions.
+# Show the security warning in normal and failsafe login sessions.
 [ -x /usr/libexec/mujina-login-warning ] && /usr/libexec/mujina-login-warning

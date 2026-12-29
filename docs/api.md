@@ -1,7 +1,9 @@
 # REST API
 
 Mujina exposes an HTTP API on port 7785 (ASCII "MU") for
-monitoring and control. It binds to localhost by default. Set
+monitoring and control. When started directly, it listens on
+`127.0.0.1:7785`. The S9 image service instead listens on all network
+interfaces, `0.0.0.0:80`, by default (RC3c and later). Set
 `MUJINA_API_LISTEN` to override the listen address:
 
 ```bash

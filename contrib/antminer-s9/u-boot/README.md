@@ -1,5 +1,36 @@
 # U-Boot for Antminer S9 microSD + NAND boot
 
+## Security
+
+**SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see [Make the web UI local-only](#make-the-web-ui-local-only) to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.**
+
+### Change the root password
+
+Log in on the serial console or with `ssh root@<miner-ip>`, run `passwd`,
+and enter the new password twice.
+
+### Make the web UI local-only
+
+The image listens on all network interfaces, `MUJINA_API_LISTEN=0.0.0.0:80`,
+by default. To keep the web UI and API on the miner only, edit
+`/boot/mujina.env` on the miner and add the following line, replacing any
+existing `MUJINA_API_LISTEN` line:
+
+```sh
+MUJINA_API_LISTEN=127.0.0.1:80
+```
+
+Restart the miner service to apply the change:
+
+```sh
+/etc/init.d/mujina-minerd restart
+```
+
+You can also add the same line to `mujina.env` on the SD card's FAT boot
+partition from a computer before booting. To open the web UI to the network
+again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
+the service.
+
 Files for building the U-Boot SPL (`boot.bin`) and U-Boot (`u-boot.img`)
 that `install-nand.sh` writes to NAND `mtd0` and `mtd1`.
 

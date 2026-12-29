@@ -1,13 +1,40 @@
-# Mujina S9 release notes: RC3
+# Mujina S9 release notes: RC3c
+
+## Security
+
+**SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see [Make the web UI local-only](#make-the-web-ui-local-only) to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.**
+
+### Change the root password
+
+Log in on the serial console or with `ssh root@<miner-ip>`, run `passwd`,
+and enter the new password twice.
+
+### Make the web UI local-only
+
+The image listens on all network interfaces, `MUJINA_API_LISTEN=0.0.0.0:80`,
+by default. To keep the web UI and API on the miner only, edit
+`/boot/mujina.env` on the miner and add the following line, replacing any
+existing `MUJINA_API_LISTEN` line:
+
+```sh
+MUJINA_API_LISTEN=127.0.0.1:80
+```
+
+Restart the miner service to apply the change:
+
+```sh
+/etc/init.d/mujina-minerd restart
+```
+
+You can also add the same line to `mujina.env` on the SD card's FAT boot
+partition from a computer before booting. To open the web UI to the network
+again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
+the service.
 
 ## Login changes
 
 RC3 removes the first-boot setup page from RC2. The serial console and SSH
 accept the default root password, and SSH key login remains available.
-
-**SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.**
-
-The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 
 On every boot, the miner adds valid SD keys to
 `/etc/dropbear/authorized_keys` and keeps all existing keys, including those
@@ -53,6 +80,23 @@ for storing the backup used to restore NAND.
 RC3b (`mujina-s9-sdcard-rc3b.img`) checks the default-password warning by
 hashing the default password with the salt of the current stored password.
 The earlier RC3 images retain their previous login-warning check.
+
+## RC3c web UI and API
+
+Starting with RC3c, the web UI and API listen by default on all network
+interfaces at `0.0.0.0:80`. Use `MUJINA_API_LISTEN=127.0.0.1:80` in
+`/boot/mujina.env` and restart `mujina-minerd` for local-only access.
+The combined security warning appears at every interactive login.
+If the default-password check fails, the login also reports that the default
+password could not be verified.
+
+RC3c images identify their release in `/etc/mujina-release`, the login banners,
+`/etc/openwrt_release` and `/etc/os-release`. The restore-card image for this
+release is `mujina-s9-sdcard-rc3c-restore.img`.
+
+## Known limitations
+
+The web UI/API has no login yet; one is planned for a future release.
 
 ## No warranty
 

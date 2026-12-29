@@ -233,6 +233,7 @@ def package(a, w, image):
     nandfs = w / "nandfs"
     sudo("cp", "-a", fs, nandfs)
     install(HERE / "boot/mujina.env", nandfs / "boot/mujina.env")
+    install(HERE / "boot/README.txt", nandfs / "boot/README.txt")
     run("sudo", "-n", "mkfs.ubifs", "-q", "-r", nandfs, "-m", "2048", "-e", "126976",
         "-c", "1800", "-F", "-x", "zlib", "-o", w / "rootfs.ubifs")
 

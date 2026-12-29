@@ -67,7 +67,9 @@ for line in subprocess.run(["ldd", BIN], text=True, capture_output=True).stdout.
 
 REPO = HERE.parents[2]
 FS = HERE.parent / "image/rootfs"
-WARNING = 'SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.'
+import runpy
+DOCS = runpy.run_path(str(HERE.parent / "image/check-security-docs.py"))
+WARNING = DOCS["MOTD"]
 
 class LoginTest(unittest.TestCase):
     def setUp(self):
@@ -138,10 +140,14 @@ class LoginTest(unittest.TestCase):
 
     def test_warning_default_and_changed(self):
         self.assertEqual(self.warning(), WARNING + "\n")
-        self.assertEqual(self.warning(), WARNING + "\n")
+        expected = DOCS["TEMPLATE"].replace(
+            "[section]", 'the /boot/README.txt section "Make the web UI local-only"')
+        self.assertEqual(self.warning(), expected + "\n")
+        self.assertEqual(DOCS["check_motd"](self.warning(), FS.parent / "boot/README.txt"), [])
         for h in ("$6$changedsalt$changedhash", "!", ""):
             self.set_hash(h)
-            self.assertEqual(self.warning(), "")
+            self.assertEqual(self.cli("--check-default-password").returncode, 1)
+            self.assertEqual(self.warning(), WARNING + "\n")
 
     def test_warning_checks_password_with_different_salts(self):
         lib = ctypes.CDLL(ctypes.util.find_library("crypt"))
@@ -154,15 +160,38 @@ class LoginTest(unittest.TestCase):
                 changed = lib.crypt(b"different", salt.encode()).decode()
                 self.assertNotEqual(default, self.default)
                 self.set_hash(default)
+                self.assertEqual(self.cli("--check-default-password").returncode, 0)
                 self.assertEqual(self.warning(), WARNING + "\n")
                 self.set_hash(changed)
-                self.assertEqual(self.warning(), "")
-        # The warning depends on /etc/shadow, not on the saved initial hash.
+                self.assertEqual(self.cli("--check-default-password").returncode, 1)
+                self.assertEqual(self.warning(), WARNING + "\n")
+        # The password check uses /etc/shadow, not the saved initial hash.
         (self.base / "etc/mujina-default-root-hash").unlink()
         self.set_hash(self.default)
-        self.assertEqual(self.warning(), WARNING + "\n")
+        self.assertEqual(self.cli("--check-default-password").returncode, 0)
         self.set_hash("!" + self.default)
-        self.assertEqual(self.warning(), "")
+        self.assertEqual(self.cli("--check-default-password").returncode, 1)
+
+    def test_warning_reports_password_check_errors(self):
+        shadow = self.base / "etc/shadow"
+        error = WARNING + "\nWARNING: could not verify default password; assume the root password is the default.\n"
+        cases = [b"", b"daemon:*:19000::::::\n", b"root:missing-separator\n",
+                 b"root:$unknown$abc:19000::::::\n", b"root:\x00:19000::::::\n",
+                 b"x" * 16384]
+        for data in cases:
+            with self.subTest(data=data[:30]):
+                shadow.write_bytes(data)
+                self.assertEqual(self.cli("--check-default-password").returncode, 2)
+                self.assertEqual(self.warning(), error)
+        shadow.unlink()
+        self.assertEqual(self.cli("--check-default-password").returncode, 2)
+        self.assertEqual(self.warning(), error)
+        # A missing checker must also warn without preventing login.
+        (self.base / "usr/bin/mujina-s9-keys").unlink()
+        result = subprocess.run(["sh", str(FS / "usr/libexec/mujina-login-warning")],
+                                env=self.env, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, error)
 
     def test_login_profile_includes_warning_in_all_modes(self):
         profile = (FS / "etc/profile").read_text()
@@ -177,17 +206,33 @@ class LoginTest(unittest.TestCase):
             self.assertEqual(out.stdout, WARNING + "\n")
 
     def test_exact_warning_in_documentation(self):
-        for name in ("README.md", "BUILD.md", "RELEASE-NOTES.md",
-                     "contrib/antminer-s9/image/README.md",
-                     "contrib/antminer-s9/image/boot/README.txt", "docs/antminer-s9.md"):
+        expected = 'SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see [section] to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.'
+        self.assertEqual(DOCS["TEMPLATE"], expected)
+        for name in DOCS["RECIPE_DOCS"] + ["BUILD.md", "contrib/antminer-s9/image/boot/README.txt"]:
             with self.subTest(name=name):
-                text = (REPO / name).read_text()
-                self.assertIn(WARNING, text)
-                self.assertIn("The API binds to localhost (127.0.0.1) by default. "
-                              "Exposing it to the network is the user's choice.", text)
+                path = REPO / name
+                text = path.read_text()
+                self.assertEqual(DOCS["check_text"](path), [])
+                if name.endswith(".txt"):
+                    wanted = expected.replace("[section]", 'the section "Make the web UI local-only"')
+                else:
+                    wanted = expected.replace("[section]", "[Make the web UI local-only](#make-the-web-ui-local-only)")
+                    self.assertIn("\n### Make the web UI local-only\n", text)
+                self.assertIn(wanted, text)
         notes = (REPO / "RELEASE-NOTES.md").read_text()
         self.assertIn("15. Disclaimer of Warranty.", notes)
         self.assertIn("16. Limitation of Liability.", notes)
+        for name in ("README.md", "RELEASE-NOTES.md"):
+            self.assertIn("The web UI/API has no login yet; one is planned for a future release.",
+                          (REPO / name).read_text())
+
+        # A changed warning or a missing referenced heading must fail.
+        copy = self.base / "README.md"
+        original = (REPO / "README.md").read_text()
+        for altered in (original.replace("can damage the hardware", "may affect the hardware"),
+                        original.replace("### Make the web UI local-only", "### Other section")):
+            copy.write_text(altered)
+            self.assertTrue(DOCS["check_text"](copy))
 
     def test_dropbear_password_and_key_settings(self):
         config = (FS / "etc/config/dropbear").read_text()

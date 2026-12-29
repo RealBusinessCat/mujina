@@ -173,27 +173,29 @@ static int import_keys(char *keys, size_t cap) {
     return write_file("/etc/dropbear/authorized_keys", keys);
 }
 
-/* Return success only if the stored root hash represents the default password.
+/* Check the stored root password: 0 = default, 1 = not default, 2 = error.
  * crypt() uses the algorithm and salt stored in that hash. */
 static int check_default_password(void) {
     char shadow[16384];
-    if (read_file("/etc/shadow", shadow, sizeof(shadow), NULL)) return 1;
+    if (read_file("/etc/shadow", shadow, sizeof(shadow), NULL)) return 2;
     for (char *line = shadow; line && *line;) {
         char *next = strchr(line, '\n');
         if (next) *next++ = 0;
         if (!strncmp(line, "root:", 5)) {
             char *hash = line + 5;
             char *end = strchr(hash, ':');
-            if (!end) return 1;
+            if (!end) return 2;
             *end = 0;
             /* Locked or empty accounts cannot use the default password. */
             if (!*hash || *hash == '!' || *hash == '*' || !strcmp(hash, "x")) return 1;
             char *calculated = crypt("root", hash);
-            return calculated && !strcmp(calculated, hash) ? 0 : 1;
+            /* Some crypt libraries return *0 or *1 instead of NULL on failure. */
+            if (!calculated || calculated[0] == '*') return 2;
+            return !strcmp(calculated, hash) ? 0 : 1;
         }
         line = next;
     }
-    return 1;
+    return 2;
 }
 
 int main(int argc, char **argv) {

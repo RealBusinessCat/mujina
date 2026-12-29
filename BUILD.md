@@ -7,19 +7,43 @@ the miner from its own checkout.
 
 ## First access
 
-**SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.**
+**SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see [Make the web UI local-only](#make-the-web-ui-local-only) to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.**
+
+### Change the root password
+
+Log in on the serial console or with `ssh root@<miner-ip>`, run `passwd`,
+and enter the new password twice.
+
+### Make the web UI local-only
+
+The image listens on all network interfaces, `MUJINA_API_LISTEN=0.0.0.0:80`,
+by default. To keep the web UI and API on the miner only, edit
+`/boot/mujina.env` on the miner and add the following line, replacing any
+existing `MUJINA_API_LISTEN` line:
+
+```sh
+MUJINA_API_LISTEN=127.0.0.1:80
+```
+
+Restart the miner service to apply the change:
+
+```sh
+/etc/init.d/mujina-minerd restart
+```
+
+You can also add the same line to `mujina.env` on the SD card's FAT boot
+partition from a computer before booting. To open the web UI to the network
+again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
+the service.
 
 The initial username and password are both `root`. The image stores only a
 salted SHA-512 crypt hash of this password. Log in on the serial console or
 with `ssh root@mujina-s9`, using the hostname or the address shown by your
-router, and run `passwd` to change the password. Until it is changed, every
-interactive SSH and console login shows the warning above. The warning does
-not prevent login and disappears after the password changes.
+router, and run `passwd` to change the password. Every interactive SSH and console login shows the warning above, even after
+the password is changed. The warning does not prevent login.
 
 Failsafe mode uses the same saved password and SSH keys. Neither normal boot
 nor failsafe mode opens an unauthenticated shell.
-
-The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 
 ### Optional: import SSH keys from the SD card
 
@@ -70,18 +94,22 @@ physical access to the miner and card under control.
 
 ## Web UI and API
 
-The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
-The web UI, JSON feed and metrics listen only on `127.0.0.1:80`.
-Use an SSH tunnel:
+By default, the web UI, JSON feed and metrics listen on `0.0.0.0:80`.
+Open <http://<miner-ip>/> from the same network. `MUJINA_API_LISTEN` in
+`/boot/mujina.env` overrides this address.
+
+- Network access: `MUJINA_API_LISTEN=0.0.0.0:80`, then open <http://<miner-ip>/>.
+- Local-only access: `MUJINA_API_LISTEN=127.0.0.1:80`.
+
+After changing the setting, run `/etc/init.d/mujina-minerd restart`.
+For local-only access from another computer, use an SSH tunnel:
 
 ```sh
 ssh -L 8080:127.0.0.1:80 root@mujina-s9
 ```
 
-Then open http://127.0.0.1:8080. To make the API available on a trusted
-LAN, add `MUJINA_API_LISTEN=0.0.0.0:80` to `/boot/mujina.env` and reboot.
-The API has no authentication. Remove that line and reboot to return to
-localhost only. No firewall runs on the miner.
+Then open <http://127.0.0.1:8080>. The API has no authentication.
+No firewall runs on the miner.
 
 ## Full build
 
@@ -276,7 +304,6 @@ Before a public release, these items remain open:
 - Sign `SHA256SUMS` after the owner decides which signing key to use.
 - Run a full CVE scan, including Dropbear 2026.95.
 - Update Dropbear when a release fixes CVE-2026-159627.
-
 
 These guard issues remain open and are unchanged in this release:
 

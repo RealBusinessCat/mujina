@@ -35,7 +35,7 @@ fails=0
 ok() { echo "  ok: $*"; }
 bad() { echo "  FAIL: $*"; fails=$((fails + 1)); }
 
-for tool in mdir mcopy unsquashfs dumpimage dtc fsck.fat sha256sum; do
+for tool in mdir mcopy unsquashfs dumpimage dtc fsck.fat sha256sum python3; do
 	command -v "$tool" >/dev/null 2>&1 || { echo "verify-image.sh: missing tool: $tool" >&2; exit 1; }
 done
 [ -f "$IMG" ] || { echo "verify-image.sh: image not found: $IMG" >&2; exit 1; }
@@ -226,12 +226,12 @@ if mdir -i "$WORK/p1.fat" ::setup-code.txt >/dev/null 2>&1 ||
 else
 	ok "boot partition contains no setup code or SSH key"
 fi
-warning='SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.'
+warning=$(python3 -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["MOTD"])' "$HERE/check-security-docs.py")
 mkdir -p "$WORK/login/etc"
 cp "$ROOT/etc/shadow" "$WORK/login/etc/shadow"
 cp "$ROOT/etc/mujina-default-root-hash" "$WORK/login/etc/mujina-default-root-hash"
 if cmp -s "$ROOT/usr/libexec/mujina-login-warning" "$HERE/rootfs/usr/libexec/mujina-login-warning"; then
-	# Build a native helper to exercise the new warning on the verification host.
+	# Build a native helper to exercise the warning on the verification host.
 	mkdir -p "$WORK/login/usr/bin"
 	${CC:-cc} -std=c11 -Wall -Wextra -Werror -DKEYS_TEST -o "$WORK/login/usr/bin/mujina-s9-keys" \
 		"$HERE/../ssh-keys/keys.c" "$HERE/../ssh-keys/validate.c" -lcrypt
@@ -240,11 +240,29 @@ if cmp -s "$ROOT/usr/libexec/mujina-login-warning" "$HERE/rootfs/usr/libexec/muj
 fi
 shown=$(MUJINA_LOGIN_TEST_ROOT="$WORK/login" sh "$ROOT/usr/libexec/mujina-login-warning")
 awk -F: -v OFS=: '$1 == "root" { $2 = "$6$changed$hash" } {print}' "$ROOT/etc/shadow" > "$WORK/login/etc/shadow"
-hidden=$(MUJINA_LOGIN_TEST_ROOT="$WORK/login" sh "$ROOT/usr/libexec/mujina-login-warning")
+changed=$(MUJINA_LOGIN_TEST_ROOT="$WORK/login" sh "$ROOT/usr/libexec/mujina-login-warning")
+rm -f "$WORK/login/etc/shadow"
+unchecked=$(MUJINA_LOGIN_TEST_ROOT="$WORK/login" sh "$ROOT/usr/libexec/mujina-login-warning")
 [ -x "$ROOT/usr/libexec/mujina-login-warning" ] &&
-[ "$shown" = "$warning" ] && [ -z "$hidden" ] &&
-	ok "default-password warning appears only for the default password" ||
-	bad "default-password warning differs"
+[ -n "$warning" ] && [ "$shown" = "$warning" ] && [ "$changed" = "$warning" ] &&
+	ok "security warning appears at login before and after changing the password" ||
+	bad "login security warning differs"
+case "$unchecked" in
+	"$warning
+WARNING: could not verify default password; assume the root password is the default.")
+		ok "login warning reports a failed password check" ;;
+	*) bad "login warning does not report a failed password check" ;;
+esac
+python3 "$HERE/check-security-docs.py" --boot "$WORK/README.txt" &&
+	ok "boot README and repository documentation contain the exact security warning and instructions" ||
+	bad "security documentation differs"
+python3 "$HERE/check-exposure.py" "$ROOT" "$WORK/p2.sqfs" "$WORK/mujina.env" &&
+	ok "no port mapping, outbound tunnel or remote-access service in the image" ||
+	bad "image contains a port-mapping, tunnel or remote-access component"
+for name in etc/openwrt_release usr/lib/os-release etc/banner etc/banner.failsafe etc/mujina-release; do
+	cmp -s "$ROOT/$name" "$HERE/rootfs/$name" && grep -q 'RC3c' "$ROOT/$name" &&
+		ok "/$name identifies RC3c" || bad "/$name does not identify RC3c"
+done
 grep -Fq '/usr/libexec/login.sh' "$ROOT/lib/preinit/99_10_failsafe_login" &&
 	ok "failsafe console requires login" || bad "failsafe console does not require login"
 hostkeys=$(find "$ROOT/etc/dropbear" -name '*host_key*' 2>/dev/null || true)
@@ -252,10 +270,11 @@ hostkeys=$(find "$ROOT/etc/dropbear" -name '*host_key*' 2>/dev/null || true)
 if grep -qE '^MUJINA_API_LISTEN=' "$WORK/mujina.env"; then
 	bad "generic settings override the web UI listen address"
 else
-	ok "web UI uses the init default, localhost port 80"
+	ok "web UI uses the init default, all network interfaces on port 80"
 fi
-grep -q 'MUJINA_API_LISTEN=127.0.0.1:80' "$ROOT/etc/init.d/mujina-minerd" &&
-	ok "init default listen address is 127.0.0.1:80" || bad "init default listen address changed"
+grep -Fq 'set -- "$@" "MUJINA_API_LISTEN=0.0.0.0:80"' "$ROOT/etc/init.d/mujina-minerd" &&
+! grep -Fq 'MUJINA_API_LISTEN=127.0.0.1:80' "$ROOT/etc/init.d/mujina-minerd" &&
+	ok "init default listen address is 0.0.0.0:80" || bad "init default listen address changed"
 if grep -qE '^MUJINA_POOL_URL=.+' "$WORK/mujina.env"; then bad "generic settings contain a pool URL"; else ok "no pool configured"; fi
 
 echo

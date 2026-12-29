@@ -1,5 +1,23 @@
-Mujina for Antminer S9 - SD card
-================================
+Mujina S9 RC3c for Antminer S9 - SD card
+========================================
+
+SECURITY
+--------
+SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see the section "Make the web UI local-only" to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.
+
+Change the root password
+Log in on the serial console or with ssh root@<miner-ip>, run passwd,
+and enter the new password twice.
+
+Make the web UI local-only
+By default the web UI and API listen on 0.0.0.0:80.
+Edit /boot/mujina.env on the miner (or mujina.env on this SD partition),
+and add the following line, replacing any existing MUJINA_API_LISTEN line:
+MUJINA_API_LISTEN=127.0.0.1:80
+Then run /etc/init.d/mujina-minerd restart.
+To allow network access again, set MUJINA_API_LISTEN=0.0.0.0:80 or remove
+the line, and restart the same service.
+The image runs no firewall.
 
 Files you may edit on this partition:
   mujina.env        Pool URL, worker and miner settings (start here).
@@ -28,16 +46,8 @@ Do not edit: boot.bin, u-boot.img, uEnv.txt, fit.itb
 system.bit.gz is the FPGA bitstream. If it is missing, the miner program
 does not start; copy it to this partition.
 
-SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.
-
 Log in with ssh root@mujina-s9 (or the IP your router shows), or use the
 serial console. SSH keys remain supported.
-The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
-The web UI listens only on 127.0.0.1:80. Access it through an SSH tunnel:
-  ssh -L 8080:127.0.0.1:80 root@mujina-s9
-then open http://127.0.0.1:8080. To expose it to a trusted LAN, set
-MUJINA_API_LISTEN=0.0.0.0:80 in mujina.env and reboot. It has no login.
-The image runs no firewall.
 
 Booting from this card needs jumper JP4 (next to the SD slot) moved to
 the SD position. NAND is changed only if you run install-nand.sh.

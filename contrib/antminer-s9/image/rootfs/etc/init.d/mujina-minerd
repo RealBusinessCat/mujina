@@ -9,7 +9,7 @@
 # 2026-12-23: settings list (is_allowed_key, validate_kv) copied from the
 # repo script contrib/antminer-s9/mujina-minerd.init.
 # Passes the autotuner settings and starts the daemon even when no pool is
-# set. The web UI, /api/v1/feed and /metrics listen on localhost by default.
+# set. The web UI, /api/v1/feed and /metrics listen on all network interfaces by default.
 
 START=95
 STOP=05
@@ -152,13 +152,13 @@ start_service() {
 	# used after the next reboot.
 	case "$pool" in
 		""|*example.com*|*YOUR*|*your*)
-			note "MUJINA_POOL_URL is not set in mujina.env: starting mujina-minerd without a pool so the web UI can be used to set one (through an SSH tunnel by default)." ;;
+			note "MUJINA_POOL_URL is not set in mujina.env: starting mujina-minerd without a pool so the web UI can be used to set one (on port 80 of the miner by default)." ;;
 	esac
 
-	# Web UI / JSON feed / metrics: listen on localhost, port 80,
+	# Web UI / JSON feed / metrics: listen on all network interfaces, port 80,
 	# unless mujina.env sets MUJINA_API_LISTEN. The UI settings form saves
 	# to /boot/mujina.env unless MUJINA_CONFIG_PATH says otherwise.
-	[ -n "$api_listen" ] || set -- "$@" "MUJINA_API_LISTEN=127.0.0.1:80"
+	[ -n "$api_listen" ] || set -- "$@" "MUJINA_API_LISTEN=0.0.0.0:80"
 	[ -n "$config_path" ] || set -- "$@" "MUJINA_CONFIG_PATH=/boot/mujina.env"
 
 	local fpga
@@ -172,7 +172,7 @@ start_service() {
 		return 0
 	fi
 
-	note "starting mujina-minerd (pool: ${pool:-none}, web UI: ${api_listen:-127.0.0.1:80})"
+	note "starting mujina-minerd (pool: ${pool:-none}, web UI: ${api_listen:-0.0.0.0:80})"
 	procd_open_instance miner
 	procd_set_param command "$PROG"
 	procd_set_param env "$@" MUJINA_S9_ENABLE=1 MUJINA_USB_DISABLE=1

@@ -186,7 +186,8 @@ the contract isn't stable yet.
 A WebSocket channel for streaming telemetry is on deck, so UIs can
 reflect live changes without polling.
 
-The server binds to localhost by default. There's no authentication,
+The daemon started directly binds to `127.0.0.1:7785`; the S9 image
+service binds to `0.0.0.0:80` by default (RC3c and later). There's no authentication,
 so binding to a public address would be unsafe; the daemon logs a
 warning when started with a non-loopback bind.
 

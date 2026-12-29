@@ -1,5 +1,36 @@
 # mujina-miner
 
+## Security
+
+**SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see [Make the web UI local-only](#make-the-web-ui-local-only) to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.**
+
+### Change the root password
+
+Log in on the serial console or with `ssh root@<miner-ip>`, run `passwd`,
+and enter the new password twice.
+
+### Make the web UI local-only
+
+The image listens on all network interfaces, `MUJINA_API_LISTEN=0.0.0.0:80`,
+by default. To keep the web UI and API on the miner only, edit
+`/boot/mujina.env` on the miner and add the following line, replacing any
+existing `MUJINA_API_LISTEN` line:
+
+```sh
+MUJINA_API_LISTEN=127.0.0.1:80
+```
+
+Restart the miner service to apply the change:
+
+```sh
+/etc/init.d/mujina-minerd restart
+```
+
+You can also add the same line to `mujina.env` on the SD card's FAT boot
+partition from a computer before booting. To open the web UI to the network
+again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
+the service.
+
 Open-source Bitcoin mining firmware.
 
 > **Unofficial fork.** This repository, RealBusinessCat/mujina, is a
@@ -73,10 +104,10 @@ APIs are still moving and parts of the docs lag the code.
 
 ## Antminer S9 first login
 
-**SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.**
+See [Security](#security) for the security warning.
 
 Log in as `root` with the password `root` on the serial console or over SSH,
-then run `passwd`. The warning appears at each interactive login until the
+then run `passwd`. The security warning appears at every interactive login, even after the
 password is changed. Failsafe mode requires the same login.
 
 Optionally, before first boot, copy your public key to `authorized_keys`
@@ -90,8 +121,6 @@ On every boot, the miner adds valid SD keys to
 added later over SSH. To remove a key, edit the miner's
 `/etc/dropbear/authorized_keys`, not the SD file. Deleting it only from SD does
 not revoke it; remove it from SD as well so that the next boot does not add it again.
-
-The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 
 See [BUILD.md](BUILD.md#first-access) and [RELEASE-NOTES.md](RELEASE-NOTES.md).
 
@@ -234,8 +263,9 @@ device events.
 
 ### Using the REST API
 
-Mujina logs the API bind address at startup. By default it's
-`127.0.0.1:7785`; set `MUJINA_API_LISTEN` to change it:
+Mujina logs the API bind address at startup. The S9 image uses
+`0.0.0.0:80` by default. When started directly, the daemon uses
+`127.0.0.1:7785` unless `MUJINA_API_LISTEN` changes it:
 
 ```bash
 # All interfaces, default port
@@ -248,6 +278,10 @@ MUJINA_API_LISTEN="0.0.0.0:9000" cargo run --bin mujina-minerd
 See [REST API](docs/api.md) for endpoints and conventions. The
 `/api/v0/` prefix signals the API is still in flux. Authentication
 is on the roadmap.
+
+## Known limitations
+
+The web UI/API has no login yet; one is planned for a future release.
 
 ## Contributing
 

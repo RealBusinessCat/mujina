@@ -4,17 +4,19 @@
 # The LORD bless thee, and keep thee:
 # The LORD make his face shine upon thee, and be gracious unto thee:
 # The LORD lift up his countenance upon thee, and give thee peace.
-# Warn at login while root still has the default password. Changing it is optional.
-shadow=${MUJINA_LOGIN_TEST_ROOT:-}/etc/shadow
-[ -r "$shadow" ] || exit 0
+# Show the security warning at every login, even after the password changes.
+cat <<'WARNING'
+SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see the /boot/README.txt section "Make the web UI local-only" to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.
+WARNING
+# Keep the warning above at every login and report a failed password check.
 checker=/usr/bin/mujina-s9-keys
 if [ -n "${MUJINA_LOGIN_TEST_ROOT:-}" ]; then
 	checker="$MUJINA_LOGIN_TEST_ROOT/usr/bin/mujina-s9-keys"
 fi
-# Test the password itself, so a new salt does not hide the default password.
-if "$checker" --check-default-password; then
-	cat <<'WARNING'
-SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.
-WARNING
-fi
+status=0
+"$checker" --check-default-password || status=$?
+case "$status" in
+	0|1) ;;
+	*) echo "WARNING: could not verify default password; assume the root password is the default." ;;
+esac
 exit 0
