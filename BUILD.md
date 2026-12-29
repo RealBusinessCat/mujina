@@ -260,6 +260,7 @@ make -C contrib/antminer-s9/ssh-keys test
 make -C contrib/antminer-s9/ssh-keys clean
 make -C contrib/antminer-s9/ssh-keys test CFLAGS='-std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined'
 for t in contrib/antminer-s9/*.test.sh; do sh "$t" || break; done
+python3 contrib/antminer-s9/nand-backup-doc.test.py
 ```
 
 The SSH key, login and warning tests run on the build computer and need

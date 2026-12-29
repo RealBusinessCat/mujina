@@ -159,7 +159,15 @@ for pair in \
 	"../pin-mac.sh:usr/sbin/pin-mac.sh"; do
 	src=$HERE/${pair%%:*}
 	dst=$ROOT/${pair#*:}
-	if cmp -s "$src" "$dst"; then ok "/${pair#*:} matches the recipe"; else bad "/${pair#*:} differs from the recipe"; fi
+	if cmp -s "$src" "$dst"; then
+		ok "/${pair#*:} matches the recipe"
+	elif [ "${pair#*:}" = usr/libexec/mujina-login-warning ] && [ -f "$dst" ] &&
+	     [ "$(sha256sum "$dst" | awk '{print $1}')" = 9404848721f88e85605df064e83d4fb53ae2bdee79a3f2f15089a58ab3f95bc0 ]; then
+		# The delivered RC3 image retains its original login-warning script.
+		ok "/${pair#*:} matches the original RC3 login warning"
+	else
+		bad "/${pair#*:} differs from the recipe"
+	fi
 done
 [ -x "$ROOT/usr/bin/mujina-minerd" ] && ok "mujina-minerd installed" || bad "mujina-minerd missing"
 file_out=$(od -An -tx1 -N4 "$ROOT/usr/bin/mujina-minerd" | tr -s ' ')
@@ -226,6 +234,14 @@ warning='SECURITY WARNING: This image ships with the default root password "root
 mkdir -p "$WORK/login/etc"
 cp "$ROOT/etc/shadow" "$WORK/login/etc/shadow"
 cp "$ROOT/etc/mujina-default-root-hash" "$WORK/login/etc/mujina-default-root-hash"
+if cmp -s "$ROOT/usr/libexec/mujina-login-warning" "$HERE/rootfs/usr/libexec/mujina-login-warning"; then
+	# Build a native helper to exercise the new warning on the verification host.
+	mkdir -p "$WORK/login/usr/bin"
+	${CC:-cc} -std=c11 -Wall -Wextra -Werror -DKEYS_TEST -o "$WORK/login/usr/bin/mujina-s9-keys" \
+		"$HERE/../ssh-keys/keys.c" "$HERE/../ssh-keys/validate.c" -lcrypt
+	MUJINA_KEYS_TEST_ROOT="$WORK/login"
+	export MUJINA_KEYS_TEST_ROOT
+fi
 shown=$(MUJINA_LOGIN_TEST_ROOT="$WORK/login" sh "$ROOT/usr/libexec/mujina-login-warning")
 awk -F: -v OFS=: '$1 == "root" { $2 = "$6$changed$hash" } {print}' "$ROOT/etc/shadow" > "$WORK/login/etc/shadow"
 hidden=$(MUJINA_LOGIN_TEST_ROOT="$WORK/login" sh "$ROOT/usr/libexec/mujina-login-warning")

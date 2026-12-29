@@ -78,6 +78,8 @@ class LoginTest(unittest.TestCase):
         self.default = (FS / "etc/mujina-default-root-hash").read_text().strip()
         (self.base / "etc/mujina-default-root-hash").write_text(self.default + "\n")
         self.set_hash(self.default)
+        (self.base / "usr/bin").mkdir(parents=True)
+        (self.base / "usr/bin/mujina-s9-keys").symlink_to(BIN)
         self.env = dict(os.environ, MUJINA_KEYS_TEST_ROOT=str(self.base),
                         MUJINA_LOGIN_TEST_ROOT=str(self.base),
                         MUJINA_TEST_LOG=str(self.base / "log"), LD_PRELOAD=PRELOAD)
@@ -140,6 +142,27 @@ class LoginTest(unittest.TestCase):
         for h in ("$6$changedsalt$changedhash", "!", ""):
             self.set_hash(h)
             self.assertEqual(self.warning(), "")
+
+    def test_warning_checks_password_with_different_salts(self):
+        lib = ctypes.CDLL(ctypes.util.find_library("crypt"))
+        lib.crypt.restype = ctypes.c_char_p
+        lib.crypt.argtypes = [ctypes.c_char_p, ctypes.c_char_p]
+        for salt in ("$1$othersalt$", "$5$othersalt$", "$6$othersalt$",
+                     "$2b$04$abcdefghijklmnopqrstuu"):
+            with self.subTest(algorithm=salt):
+                default = lib.crypt(b"root", salt.encode()).decode()
+                changed = lib.crypt(b"different", salt.encode()).decode()
+                self.assertNotEqual(default, self.default)
+                self.set_hash(default)
+                self.assertEqual(self.warning(), WARNING + "\n")
+                self.set_hash(changed)
+                self.assertEqual(self.warning(), "")
+        # The warning depends on /etc/shadow, not on the saved initial hash.
+        (self.base / "etc/mujina-default-root-hash").unlink()
+        self.set_hash(self.default)
+        self.assertEqual(self.warning(), WARNING + "\n")
+        self.set_hash("!" + self.default)
+        self.assertEqual(self.warning(), "")
 
     def test_login_profile_includes_warning_in_all_modes(self):
         profile = (FS / "etc/profile").read_text()

@@ -1,0 +1,251 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
+# Run the documented NAND backup and restore dry run locally with mocked devices.
+
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+DOC = (REPO / "docs/nand-ssh-backup.md").read_text()
+
+with tempfile.TemporaryDirectory(prefix="mujina-backup-doc-") as temp:
+    t = Path(temp)
+    for name in ("bin", "sys", "dev", "second", "parent", "boot"):
+        (t / name).mkdir()
+    b = t / "bin"
+    backup = t / "parent/backup"
+    data = t / "data"
+
+    def mock(name, content):
+        p = b / name
+        p.write_text(content)
+        p.chmod(0o755)
+
+    # Support both directions and multiple files, but require scp -O.
+    mock("ssh", """#!/usr/bin/env python3
+import subprocess, sys
+a = sys.argv[1:]
+if a and a[0] == "-n":
+    a = a[1:]
+assert a[0] == "root@192.0.2.10", a
+sys.exit(subprocess.call(["/bin/sh", "-c", " ".join(a[1:])]))
+""")
+    mock("scp", """#!/usr/bin/env python3
+import shutil, sys
+from pathlib import Path
+a = sys.argv[1:]
+assert a.pop(0) == "-O", "scp without -O"
+def local(p):
+    return p.split(":", 1)[1] if p.startswith("root@192.0.2.10:") else p
+dst = Path(local(a[-1]))
+for src in a[:-1]:
+    p = Path(local(src))
+    shutil.copyfile(p, dst / p.name if dst.is_dir() else dst)
+""")
+    mock("nanddump", """#!/bin/sh
+cat "$1"
+echo 'ECC failed: 0' >&2
+""")
+    mock("dmesg", "#!/bin/sh\necho 'mtd: NAND ready'\n")
+    mock("findmnt", "#!/bin/sh\necho mocked second disk\n")
+    mock("mount", """#!/bin/sh
+set -eu
+mkdir -p "$MOCK_T/data"
+echo "/dev/mmcblk0p3 $MOCK_T/data ext4 rw 0 0" >> "$MOCK_T/mounts"
+""")
+    mock("stat", """#!/bin/sh
+# Pretend the second-disk directory is a different device.
+if [ "$#" -eq 3 ] && [ "$1" = -c ] && [ "$2" = %d ]; then
+    if [ "$3" = "$MOCK_T/second" ]; then echo 2; else echo 1; fi
+    exit 0
+fi
+exec /usr/bin/stat "$@"
+""")
+    for name in ("flash_erase", "nandwrite", "ubiattach", "ubidetach"):
+        mock(name, f"""#!/bin/sh
+echo "{name} $*" >> "$MOCK_T/writes.log"
+exit 1
+""")
+    mock("mujina-install-nand", r"""#!/bin/sh
+printf '%s\n' "$*" >> "$MOCK_T/installer.log"
+case " $* " in
+    *" --dry-run "*) ;;
+    *) echo "Test refused a non-dry-run installation" >&2; exit 99 ;;
+esac
+if [ "$1" = --payload-dir ] && [ "$2" = /boot/nand ]; then
+    shift 2
+    set -- --payload-dir "$MOCK_T/boot" "$@"
+fi
+exec sh "$MOCK_INSTALLER" "$@"
+""")
+
+    names = ("boot", "uboot", "u-boot-env", "fpga", "kernel", "rootfs")
+    mtd = "dev: size erasesize name\n" + "".join(
+        f'mtd{i}: 00040000 00020000 "{name}"\n' for i, name in enumerate(names))
+    (t / "mtd").write_text(mtd)
+    (t / "mounts").write_text("/dev/root / squashfs ro,relatime 0 0\n/dev/mmcblk0p1 /boot vfat rw,noatime 0 0\n")
+    (t / "cmdline").write_text("console=ttyPS0 root=/dev/mmcblk0p2 rootwait\n")
+    (t / "compatible").write_bytes(b"bitmain,antminer-s9\0")
+    marker = b"synthetic-private-dump-content"
+    for i in range(len(names)):
+        (t / f"dev/mtd{i}").write_bytes(marker + bytes([i + 65]) * (0x40000 - len(marker)))
+        d = t / f"sys/mtd{i}"
+        d.mkdir()
+        for key, value in dict(bad_blocks=0, bbt_blocks=0, ecc_failures=0,
+                               corrected_bits=0, ecc_strength=4, ecc_step_size=512).items():
+            (d / key).write_text(f"{value}\n")
+
+    # Prepare a small normal installation payload for the initial dry run.
+    payload = ("boot.bin", "u-boot.img", "system.bit.gz", "fit.itb", "rootfs.ubi")
+    for name in payload:
+        (t / "boot" / name).write_bytes(b"synthetic installation payload")
+    (t / "boot/SHA256SUMS").write_text(
+        subprocess.check_output(["sha256sum", *payload], cwd=t / "boot", text=True))
+    cc = os.environ.get("CC", "cc")
+    subprocess.run([cc, "-std=c11", "-Wall", "-Wextra", "-Werror", "-o", str(t / "keys"),
+                    str(HERE / "ssh-keys/keys.c"), str(HERE / "ssh-keys/validate.c"), "-lcrypt"],
+                   check=True)
+
+    def patch(text):
+        pairs = {
+            "/workspace/project-manager/s9-roadmap/nand-backup-hw-112": str(backup),
+            "/tmp/mujina-nand-backup": str(t / "remote"),
+            "/sys/class/mtd": str(t / "sys"),
+            "/proc/mtd": str(t / "mtd"),
+            "/proc/mounts": str(t / "mounts"),
+            "/mnt/data": str(data),
+            "/mnt/second-disk": str(t / "second"),
+        }
+        # Replace original paths in one pass so replacement paths stay unchanged.
+        text = re.sub("|".join(re.escape(x) for x in pairs), lambda m: pairs[m.group(0)], text)
+        return text.replace('"/dev/$dev"', '"' + str(t / "dev") + '/$dev"')
+
+    fence = chr(96) * 3
+    def blocks(text):
+        return re.findall(fence + r"bash\n(.*?)\n" + fence, text, re.S)
+
+    def section(start, end):
+        a = DOC.index(start)
+        return DOC[a:DOC.index(end, a + len(start))]
+
+    first = section("## 1. Prepare", "## 4. Compare")
+    initial = blocks(first)
+    initial[0] = initial[0].split('ssh -n "$MINER" /etc/init.d')[0].rstrip()
+    assert initial[0].endswith("&&")
+    initial[0] += " true"
+    compare = blocks(section("## 4. Compare", "## 6. Prepare"))
+    restore = blocks(section("**2. Copy the backup", "**5. Restore only"))
+    collect = blocks(section("## 7. Collect", "## 8. Only"))
+    assert "### STOP:" in section("## 7. Collect", "## 8. Only")
+
+    # Every documented transfer must use the legacy SCP protocol.
+    for line in DOC.splitlines():
+        if re.match(r"\s*scp\b", line):
+            assert line.strip().startswith("scp -O"), line
+
+    env = dict(os.environ, PATH=str(b) + ":" + os.environ["PATH"],
+               MOCK_T=str(t), MOCK_INSTALLER=str(HERE / "install-nand.sh"),
+               MUJINA_NAND_PROC_MTD=str(t / "mtd"),
+               MUJINA_NAND_PROC_CMDLINE=str(t / "cmdline"),
+               MUJINA_NAND_PROC_MOUNTS=str(t / "mounts"),
+               MUJINA_NAND_DT_COMPAT=str(t / "compatible"),
+               MUJINA_NAND_DEV_DIR=str(t / "dev"),
+               MUJINA_NAND_SYSFS_MTD=str(t / "sys"),
+               MUJINA_NAND_SYSFS_UBI=str(t / "ubi"),
+               MUJINA_NAND_SHADOW=str(t / "no-shadow"),
+               MUJINA_NAND_DEFAULT_HASH=str(HERE / "image/rootfs/etc/mujina-default-root-hash"),
+               MUJINA_NAND_KEY_FALLBACK=str(t / "no-keys"),
+               MUJINA_NAND_KEYS_TOOL=str(t / "keys"))
+
+    # Save the documented functions for the negative checks.
+    script = "\n".join(initial + compare + restore + collect +
+                       [f'declare -f > "{t}/functions.sh"'])
+    result = subprocess.run(["bash", "-e", "-c", patch(script)], cwd=t, env=env,
+                            text=True, capture_output=True, timeout=60)
+    if result.returncode:
+        raise SystemExit(result.stdout + result.stderr)
+
+    package = (backup / "auditor-results.txt").read_text()
+    print((backup / "restore-dry-run.txt").read_text())
+    for line in ("BOTH BACKUPS MATCH", "SECOND DISK COPY VERIFIED", "RESTORE DRY RUN PASSED",
+                 "NAND ECC verified: 4-bit / 512 B"):
+        assert line in package, line
+    for run in ("backup-1", "backup-2"):
+        for name in ("ecc-before.txt", "ecc-after.txt", "SIZES.txt", "HASHES.txt"):
+            assert (backup / run / name).read_text() in package, (run, name)
+        for i in range(len(names)):
+            p = next((backup / run).glob(f"mtd{i}-*.bin"))
+            assert p.read_bytes() == (t / f"dev/mtd{i}").read_bytes()
+    assert marker.decode() not in package
+
+    for p in [backup, *backup.rglob("*")]:
+        assert p.stat().st_mode & 0o777 == (0o700 if p.is_dir() else 0o600), p
+
+    prefix = f"""set -u
+umask 077
+set -o pipefail
+source "{t}/functions.sh"
+B="{backup}"
+MINER=root@192.0.2.10
+SECOND_DISK="{t}/second"
+R="{t}/remote"
+"""
+
+    def run(command):
+        return subprocess.run(["bash", "-c", prefix + command], cwd=t, env=env,
+                              text=True, capture_output=True, timeout=30)
+
+    def failed(command, label):
+        r = run(command)
+        assert r.returncode != 0, f"{label} unexpectedly succeeded\n{r.stdout}\n{r.stderr}"
+        print(f"ok: {label}")
+
+    failed("collect_results", "results package does not overwrite an existing report")
+    (backup / "auditor-results.txt").rename(backup / "saved-auditor-results.txt")
+
+    remote_dump = data / "nand-orig/mtd0-boot.bin"
+    original = remote_dump.read_bytes()
+    remote_dump.write_bytes(b"X" + original[1:])
+    failed("check_restore_dry_run", "restore dry run rejects corrupted backup")
+    assert "RESTORE DRY RUN PASSED" not in (backup / "restore-dry-run.txt").read_text()
+    failed("collect_results", "results package rejects failed restore dry run")
+
+    # The installer must also reject corruption independently.
+    failed(f'"{b}/mujina-install-nand" --payload-dir "{data}/nand-orig" '
+           f'--map "{data}/nand-orig/RESTORE-MAP.txt" --skip-backup --dry-run',
+           "installer rejects corrupted restore payload")
+    remote_dump.write_bytes(original)
+
+    (t / "sys/mtd1/ecc_strength").write_text("1\n")
+    failed("check_restore_dry_run", "restore dry run rejects weak ECC")
+    (t / "sys/mtd1/ecc_strength").write_text("4\n")
+
+    r = run("check_restore_dry_run")
+    assert r.returncode == 0, r.stdout + r.stderr
+    hashes = backup / "backup-2/HASHES.txt"
+    original_hashes = hashes.read_text()
+    hashes.write_text(original_hashes.replace("mtd0-", "different-", 1))
+    failed("compare_backups", "comparison rejects different backup hashes")
+    hashes.write_text(original_hashes)
+
+    before = (backup / "backup-1/HASHES.txt").read_bytes()
+    r = subprocess.run(["bash", "-e", "-c", patch(initial[0])], cwd=t, env=env,
+                       text=True, capture_output=True, timeout=30)
+    assert r.returncode != 0
+    assert (backup / "backup-1/HASHES.txt").read_bytes() == before
+    print("ok: existing backup is not overwritten")
+
+    assert not (t / "writes.log").exists(), "dry run attempted to write NAND"
+    for i in range(len(names)):
+        name = next((backup / "backup-1").glob(f"mtd{i}-*.bin")).name
+        content = (t / f"dev/mtd{i}").read_bytes()
+        assert (data / "nand-orig" / name).read_bytes() == content
+    print("NAND backup documentation and restore dry run: all checks passed")

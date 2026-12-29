@@ -38,8 +38,22 @@ The installer does not copy pool settings or SSH server configuration.
 
 The SSH NAND backup procedure is in [docs/nand-ssh-backup.md](docs/nand-ssh-backup.md).
 The installer's dry run requires 4-bit ECC per 512 bytes on every affected
-NAND partition. See BUILD.md for how the root filesystem is written and for
-the checks to perform on the first NAND boot.
+NAND partition, using the kernel's sysfs ECC settings. The `dmesg` kernel-log
+checks are in the SSH NAND backup procedure
+([docs/nand-ssh-backup.md](docs/nand-ssh-backup.md)) and in the manual check
+after the first NAND boot, **not in `install-nand.sh`**. During the backup,
+the procedure saves the kernel log before and after each run and stops on
+ECC errors. See BUILD.md for how the root filesystem is written.
+
+Before erasing NAND, collect the backup results package and wait for Auditor's
+check-off. A separate restore-card image,
+`mujina-s9-sdcard-rc3-restore.img`, adds an empty 320 MiB partition to RC3
+for storing the backup used to restore NAND.
+
+The source now checks the default-password warning by hashing the default
+password with the salt of the current stored password. This change will be
+included in the next image build; the delivered RC3 image is unchanged and
+retains its earlier login-warning check.
 
 ## No warranty
 

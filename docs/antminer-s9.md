@@ -126,7 +126,7 @@ the existing miner stays installed.
 1. Copy the binary to the miner:
 
    ```sh
-   scp mujina-minerd root@<miner>:/tmp/
+   scp -O mujina-minerd root@<miner>:/tmp/
    ssh root@<miner>
    chmod +x /tmp/mujina-minerd
    ```
@@ -189,9 +189,9 @@ Example files are in [`contrib/antminer-s9/`](../contrib/antminer-s9/):
 an OpenWrt/BusyBox init script and an environment file.
 
 ```sh
-scp mujina-minerd root@<miner>:/usr/local/bin/mujina-minerd
-scp contrib/antminer-s9/mujina-minerd.init root@<miner>:/etc/init.d/mujina-minerd
-scp contrib/antminer-s9/mujina-minerd.env.example root@<miner>:/etc/mujina-minerd.env
+scp -O mujina-minerd root@<miner>:/usr/local/bin/mujina-minerd
+scp -O contrib/antminer-s9/mujina-minerd.init root@<miner>:/etc/init.d/mujina-minerd
+scp -O contrib/antminer-s9/mujina-minerd.env.example root@<miner>:/etc/mujina-minerd.env
 ssh root@<miner>
 chmod 755 /usr/local/bin/mujina-minerd /etc/init.d/mujina-minerd
 chmod 600 /etc/mujina-minerd.env
@@ -514,8 +514,12 @@ so the miner boots Mujina without a microSD card inserted.
    See [Backup and recovery](#backup-and-recovery) for how to add and
    mount such a partition.
 
-3. Run the dry run, then the live install, without the built-in
-   backup:
+3. **STOP before erasing NAND.** Send Auditor the results package prepared by
+   the [SSH NAND backup procedure](nand-ssh-backup.md), and wait for Auditor's
+   check-off. This applies whichever backup method was used. Also prepare the
+   restore card before erasing NAND.
+   Run the dry run, and only after Auditor's check-off run the live install,
+   without the built-in backup:
 
    ```sh
    mujina-install-nand --payload-dir /boot/nand --skip-backup --dry-run
@@ -567,6 +571,14 @@ Then confirm that the expected password or SSH key logs in.
 
 ### Backup and recovery
 
+The prepared restore card is `mujina-s9-sdcard-rc3-restore.img`. For a backup
+taken with the [SSH NAND backup procedure](nand-ssh-backup.md#restoring-nand),
+use that procedure's restore section. The backup belongs in
+`/workspace/project-manager/s9-roadmap/nand-backup-hw-112/` (directory mode 700,
+files mode 600). **The Braiins NAND dump must never be opened or inspected.
+Check its hashes and sizes only.**
+
+
 Keep your backup directory (and its `SHA256SUMS`) on your computer and
 on a second disk. The steps below write the backed-up partitions back.
 They have not yet been tested on hardware, and they do not restore any
@@ -586,7 +598,10 @@ firmware:
    either: it is 64 MiB. The card as shipped has no other partition
    that can hold the backup.
 
-   Use a card with an added partition of at least 300 MiB. Not yet
+   For the prepared restore card, skip the partitioning commands below,
+   put the card in the miner and continue with mounting `/dev/mmcblk0p3`.
+
+   Otherwise, use a card with an added partition of at least 300 MiB. Not yet
    tried on a miner. The image has no tool for changing partitions, so
    add the partition on a Linux computer, with the card holding the
    Mujina image and at least 1 GB in size. Replace `/dev/sdX` with the
@@ -617,12 +632,14 @@ firmware:
 
    ```sh
    ssh root@<miner> "mkdir -p /mnt/data/nand-orig"
-   scp proc-mtd.txt RESTORE-MAP.txt SHA256SUMS mtd*.bin nanddump-mtd*.log root@<miner>:/mnt/data/nand-orig/
+   # Copy exactly the files listed in this backup's checksum manifest.
+   scp -O SHA256SUMS $(awk '{ print $2 }' SHA256SUMS) root@<miner>:/mnt/data/nand-orig/
+   ssh root@<miner> "chmod 700 /mnt/data /mnt/data/nand-orig && chmod 600 /mnt/data/nand-orig/*"
    ssh root@<miner> "cd /mnt/data/nand-orig && sha256sum -c SHA256SUMS"
    ```
 
    If your backup came from the installer itself, copy its whole
-   `nand-backup-*` directory instead: run `scp -r` on that directory
+   `nand-backup-*` directory instead: run `scp -O -r` on that directory
    from the directory that holds it, and put it at
    `/mnt/data/nand-orig`.
 
@@ -642,7 +659,9 @@ firmware:
 
    Check the names against the backup's `proc-mtd.txt`.
 
-3. Check the restore with a dry run first, then re-flash the original
+3. **STOP: restoring erases NAND.** Wait for Auditor's check-off before
+   running the restore without `--dry-run`.
+   Check the restore with a dry run first, then re-flash the original
    dumps using the backup's own `SHA256SUMS`:
 
    ```sh

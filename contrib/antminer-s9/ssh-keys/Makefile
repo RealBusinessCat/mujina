@@ -12,16 +12,16 @@ SRCS = keys.c validate.c
 all: mujina-s9-keys
 
 mujina-s9-keys: $(SRCS) keys.h
-	$(CC) $(CFLAGS) -o $@ $(SRCS)
+	$(CC) $(CFLAGS) -o $@ $(SRCS) -lcrypt
 
 mujina-s9-keys.test: $(SRCS) keys.h
-	$(CC) $(CFLAGS) -DKEYS_TEST -o $@ $(SRCS)
+	$(CC) $(CFLAGS) -DKEYS_TEST -o $@ $(SRCS) -lcrypt
 
 test: mujina-s9-keys.test
 	python3 test-keys.py ./mujina-s9-keys.test
 
 arm: $(SRCS) keys.h
-	$(CROSS) $(CFLAGS) -static -o mujina-s9-keys.arm $(SRCS)
+	$(CROSS) $(CFLAGS) -static -o mujina-s9-keys.arm $(SRCS) -lcrypt
 
 clean:
 	rm -f mujina-s9-keys mujina-s9-keys.test mujina-s9-keys.arm

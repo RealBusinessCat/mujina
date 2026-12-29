@@ -111,8 +111,8 @@ chmod +x "$T/bin/flash_erase" "$T/bin/nandwrite" "$T/bin/nanddump"
 
 # Build host versions of the key importer to test credential transfers.
 CC_TEST=${CC:-cc}
-"$CC_TEST" -std=c11 -Wall -Wextra -Werror -O2 -o "$T/setup" "$HERE"/ssh-keys/*.c || exit 1
-"$CC_TEST" -std=c11 -Wall -Wextra -Werror -O2 -DKEYS_TEST -o "$T/setup-test" "$HERE"/ssh-keys/*.c || exit 1
+"$CC_TEST" -std=c11 -Wall -Wextra -Werror -O2 -o "$T/setup" "$HERE"/ssh-keys/*.c -lcrypt || exit 1
+"$CC_TEST" -std=c11 -Wall -Wextra -Werror -O2 -DKEYS_TEST -o "$T/setup-test" "$HERE"/ssh-keys/*.c -lcrypt || exit 1
 DEFAULT_FILE="$HERE/image/rootfs/etc/mujina-default-root-hash"
 DEFAULT_HASH=$(cat "$DEFAULT_FILE")
 # Direct test invocations must not inspect the build computer's credentials.
