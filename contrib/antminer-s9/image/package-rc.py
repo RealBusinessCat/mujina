@@ -8,7 +8,7 @@
 #
 # Package a complete SD + NAND image by patching an existing SD image.
 # This avoids rebuilding all of OpenWrt. Needs sudo to preserve file ownership.
-import argparse, hashlib, os, re, shutil, struct, subprocess, tempfile
+import argparse, hashlib, importlib.util, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -85,6 +85,10 @@ def main():
     ap = argparse.ArgumentParser(description="Package an SD image with NAND installation payloads.")
     for name in ("base", "miner", "guard", "kernel", "fpga", "nand-boot", "mtd-tools", "out", "ssh-keys"):
         ap.add_argument("--" + name, required=True, type=lambda p: Path(p).resolve())
+    ap.add_argument("--busybox", type=lambda p: Path(p).resolve(),
+                    help="replacement stripped BusyBox executable")
+    ap.add_argument("--kernel-modules", type=lambda p: Path(p).resolve(),
+                    help="flat folder of stripped kernel modules; removes USB packages")
     ap.add_argument("--work", required=True, type=lambda p: Path(p).resolve(),
                     help="existing folder for temporary files")
     ap.add_argument("--name", default="mujina-s9-release-20261229.img",
@@ -178,6 +182,13 @@ def package(a, w, image):
     sudo("rm", "-f", fs / "etc/shadow-", fs / "etc/dropbear/authorized_keys",
          fs / "etc/mujina-setup-done", fs / "boot/setup-code.txt", fs / "boot/authorized_keys",
          fs / "tmp/mujina-setup-started")
+
+    # Import beside this script without leaving bytecode in the source tree.
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("package_components", HERE / "package-components.py")
+    components = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(components)
+    components.install_components(a, w, fs, install, sudo)
 
     # Reuse or replace the kernel, and update its device tree.
     run("mcopy", "-o", "-i", fat, "::fit.itb", w / "old.itb")

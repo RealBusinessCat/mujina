@@ -26,7 +26,7 @@ diff --git a/target/linux/zynq/config-6.18 b/target/linux/zynq/config-6.18
 index 29f3e7af64..b52f04df53 100644
 --- a/target/linux/zynq/config-6.18
 +++ b/target/linux/zynq/config-6.18
-@@ -543,3 +543,27 @@ CONFIG_ZBOOT_ROM_BSS=0x0
+@@ -543,3 +543,41 @@ CONFIG_ZBOOT_ROM_BSS=0x0
  CONFIG_ZBOOT_ROM_TEXT=0x0
  CONFIG_ZLIB_DEFLATE=y
  CONFIG_ZLIB_INFLATE=y
@@ -54,6 +54,20 @@ index 29f3e7af64..b52f04df53 100644
 +CONFIG_ZSTD_COMMON=y
 +CONFIG_ZSTD_COMPRESS=y
 +CONFIG_ZSTD_DECOMPRESS=y
++# Disable features that the Antminer S9 does not use.
++# CONFIG_IP_MROUTE is not set
++# CONFIG_IPV6_MROUTE is not set
++# CONFIG_MPTCP is not set
++# CONFIG_USB_SUPPORT is not set
++# CONFIG_XFRM is not set
++# CONFIG_XFRM_USER is not set
++# CONFIG_NET_KEY is not set
++# CONFIG_INET_AH is not set
++# CONFIG_INET_ESP is not set
++# CONFIG_INET_IPCOMP is not set
++# CONFIG_INET6_AH is not set
++# CONFIG_INET6_ESP is not set
++# CONFIG_INET6_IPCOMP is not set
 diff --git a/target/linux/zynq/image/Makefile b/target/linux/zynq/image/Makefile
 index 41fe7325de..932f7a871c 100644
 --- a/target/linux/zynq/image/Makefile
@@ -87,3 +101,23 @@ diff --git a/package/utils/mtd-utils/Makefile b/package/utils/mtd-utils/Makefile
  endef
  
  define Package/ubi-utils
+diff --git a/target/linux/zynq/Makefile b/target/linux/zynq/Makefile
+--- a/target/linux/zynq/Makefile
++++ b/target/linux/zynq/Makefile
+@@ -7,7 +7,7 @@
+ ARCH:=arm
+ BOARD:=zynq
+ BOARDNAME:=Xilinx Zynq 7000 SoCs
+-FEATURES:=fpu gpio rtc usb usbgadget boot-part rootfs-part squashfs
++FEATURES:=fpu gpio rtc boot-part rootfs-part squashfs
+ CPU_TYPE:=cortex-a9
+ CPU_SUBTYPE:=neon
+ SUBTARGETS:=generic
+@@ -25,6 +25,6 @@
+ KERNELNAME:=Image dtbs
+ 
+ DEFAULT_PACKAGES += uboot-envtools mkf2fs e2fsprogs \
+-	kmod-usb-storage kmod-fs-msdos
++	kmod-fs-msdos
+ 
+ $(eval $(call BuildTarget))
