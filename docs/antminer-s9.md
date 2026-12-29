@@ -49,12 +49,10 @@ UI so a pool can be entered there.
 >   change your pool or reboot the miner; see
 >   [Web UI and live data feeds](#web-ui-and-live-data-feeds).
 > - **Secure SSH access.** The steps below log in as `root` over SSH.
->   Before you expose the miner on a network, set a root password
->   (`passwd`) or install your SSH public key, if the image does not
->   already do so. On the
->   [SD card image](../contrib/antminer-s9/image/README.md#defaults-and-warnings),
->   password login stays on with the published password until you change
->   that password, even after you add a key.
+>   The
+>   [SD card image](../contrib/antminer-s9/image/README.md#defaults-and-warnings)
+>   has no default password and accepts only SSH public keys. Copy your
+>   public key to `authorized_keys` on the SD boot partition before first boot.
 > - **Not affiliated.** Antminer and Bitmain are names of Bitmain
 >   Technologies; Braiins and Braiins OS are names of Braiins Systems.
 >   They are used only to identify compatible hardware and software.
@@ -105,8 +103,8 @@ UI so a pool can be entered there.
   this project is offered for download. The scripts that build the
   microSD image are in
   [`contrib/antminer-s9/image/`](../contrib/antminer-s9/image/README.md).
-  They do not build a NAND image, and they do not include the FPGA
-  bitstream, which the image needs before the miner program can start.
+  See [BUILD.md](../BUILD.md) for packaging a complete image with the FPGA
+  bitstream and NAND installation payloads.
   An image built from that recipe has
   not been booted on a miner. The persistent install below puts Mujina
   on a running Braiins OS instead.

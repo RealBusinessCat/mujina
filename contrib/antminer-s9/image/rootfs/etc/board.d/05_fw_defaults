@@ -1,0 +1,5 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Do not import passwords, SSH keys or other settings from a saved
+# bootloader environment on either SD or NAND.
+exit 0

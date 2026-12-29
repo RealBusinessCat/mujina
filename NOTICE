@@ -1,0 +1,73 @@
+Mujina S9 image - NOTICE
+
+Mujina S9 and the image recipe are distributed under GPL-3.0-or-later;
+see LICENSE. OpenWrt, Linux, U-Boot and the other operating system
+packages retain their own licenses; their license information is stored
+in the image's package database and in /usr/share/licenses.
+The NAND tools flash_erase, nandwrite, nanddump, ubiattach and ubidetach
+are from mtd-utils 2.3.1, GPL-2.0-or-later.
+
+Modified OpenWrt files in the recipe overlay:
+etc/init.d/dropbear, etc/config/dropbear,
+lib/preinit/99_10_failsafe_dropbear, lib/preinit/99_10_failsafe_login, usr/libexec/login.sh,
+etc/board.d/05_fw_defaults and etc/init.d/sysntpd.
+The authentication scripts were modified on 2026-12-29 to disable
+password-based SSH access, automatic serial login and import of
+bootloader settings.
+
+The following notice applies to the FPGA bitstream. Paths in it are
+relative to the mujina-s9-fpga source archive.
+
+Mujina S9 FPGA bitstream - NOTICE
+
+1. BM13xx v1.0 FPGA design ("zynq-io-am1-s9")
+   Copyright (C) 2019-2020 Braiins Systems s.r.o.
+   License: GPL-3.0-or-later (full text: zynq-io-am1-s9/LICENSE).
+   As published by Braiins: github.com/braiins/braiins, tag
+   firmware_2020-06-16-0-d3608188-20.06, commit
+   d3608188a3e5ac5d7ad6f32c57dcb71536315208, path open/hw/zynq-io-am1-s9
+   (archived: swh:1:dir:670df4175abeb553d3f23d0951a54f33a208c101).
+   Modified by RealBusinessCat and Mujina contributors; see the dated
+   notices in the changed files.
+   fpga-io/map.svd carries "All rights reserved" together with "GPL";
+   it was published by Braiins in its GPL-3.0 folder and we distribute
+   it under GPL-3.0-or-later on that basis.
+
+2. design/system_build.tcl and design/system_init.tcl also contain work
+   Copyright (c) 2016 Andreas Olofsson (OH! project,
+   github.com/aolofsson/oh; earlier OH! license versions named
+   Adapteva, Inc. (2015) and the Parallella Foundation (2016)),
+   used under the MIT License:
+The MIT License (MIT)
+
+Copyright (c) 2016 Andreas Olofsson
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+3. AMD/Xilinx Vivado 2017.4 IP contained in the bitstream (not open
+   source): processing_system7 5.5, axi_interconnect 2.1, axi_gpio 2.0,
+   axi_iic 2.0, proc_sys_reset 5.0, xlconcat 2.1, xlconstant 1.1,
+   xlslice 1.0. Copyright AMD/Xilinx. Distributed only in bitstream form,
+   only for use to program an AMD/Xilinx device.
+
+No warranty. Not affiliated with or endorsed by Braiins Systems s.r.o.
+
+4. Files added by RealBusinessCat and Mujina contributors (BUILD.md and
+   sim/) are Copyright (C) 2026 RealBusinessCat and Mujina contributors,
+   GPL-3.0-or-later.

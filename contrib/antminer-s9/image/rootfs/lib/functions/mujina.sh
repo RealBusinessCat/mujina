@@ -6,8 +6,16 @@ MUJINA_BOOT_DEV=/dev/mmcblk0p1
 
 # Mount the FAT32 BOOT partition of the SD card at /boot (idempotent).
 mujina_mount_boot() {
-	grep -q " $MUJINA_BOOT " /proc/mounts && return 0
 	mkdir -p "$MUJINA_BOOT"
+	# NAND boots use only /boot in the writable NAND filesystem, even if
+	# an SD card is inserted.
+	local arg=""
+	for arg in $(cat /proc/cmdline); do
+		case "$arg" in
+			ubi.mtd=*|root=ubi*|root=/dev/mtdblock*) return 0 ;;
+		esac
+	done
+	grep -q " $MUJINA_BOOT " /proc/mounts && return 0
 	local i=0
 	while [ "$i" -lt 15 ]; do
 		if [ -b "$MUJINA_BOOT_DEV" ]; then

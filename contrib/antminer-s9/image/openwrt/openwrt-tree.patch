@@ -26,7 +26,7 @@ diff --git a/target/linux/zynq/config-6.18 b/target/linux/zynq/config-6.18
 index 29f3e7af64..b52f04df53 100644
 --- a/target/linux/zynq/config-6.18
 +++ b/target/linux/zynq/config-6.18
-@@ -543,3 +543,8 @@ CONFIG_ZBOOT_ROM_BSS=0x0
+@@ -543,3 +543,27 @@ CONFIG_ZBOOT_ROM_BSS=0x0
  CONFIG_ZBOOT_ROM_TEXT=0x0
  CONFIG_ZLIB_DEFLATE=y
  CONFIG_ZLIB_INFLATE=y
@@ -35,6 +35,25 @@ index 29f3e7af64..b52f04df53 100644
 +CONFIG_GPIO_SYSFS_LEGACY=y
 +CONFIG_GPIO_XILINX=y
 +CONFIG_I2C_XILINX=y
++CONFIG_MTD_UBI=y
++CONFIG_UBIFS_FS=y
++CONFIG_MTD_UBI_WL_THRESHOLD=4096
++CONFIG_MTD_UBI_BEB_LIMIT=20
++CONFIG_UBIFS_FS_LZO=y
++CONFIG_UBIFS_FS_ZLIB=y
++CONFIG_UBIFS_FS_ZSTD=y
++CONFIG_UBIFS_FS_XATTR=y
++CONFIG_UBIFS_FS_SECURITY=y
++CONFIG_CRYPTO_DEFLATE=y
++CONFIG_CRYPTO_LZO=y
++CONFIG_CRYPTO_ZSTD=y
++CONFIG_CRYPTO_HASH_INFO=y
++CONFIG_XXHASH=y
++CONFIG_LZO_COMPRESS=y
++CONFIG_LZO_DECOMPRESS=y
++CONFIG_ZSTD_COMMON=y
++CONFIG_ZSTD_COMPRESS=y
++CONFIG_ZSTD_DECOMPRESS=y
 diff --git a/target/linux/zynq/image/Makefile b/target/linux/zynq/image/Makefile
 index 41fe7325de..932f7a871c 100644
 --- a/target/linux/zynq/image/Makefile
@@ -47,3 +66,24 @@ index 41fe7325de..932f7a871c 100644
  	./gen_zynq_sdcard_img.sh $@ \
  		$@.boot \
  		$(IMAGE_ROOTFS) \
+diff --git a/package/base-files/files/etc/shadow b/package/base-files/files/etc/shadow
+--- a/package/base-files/files/etc/shadow
++++ b/package/base-files/files/etc/shadow
+@@ -1,4 +1,4 @@
+-root:::0:99999:7:::
++root:!:0:99999:7:::
+ daemon:*:0:0:99999:7:::
+ network:*:0:0:99999:7:::
+ nobody:*:0:0:99999:7:::
+diff --git a/package/utils/mtd-utils/Makefile b/package/utils/mtd-utils/Makefile
+--- a/package/utils/mtd-utils/Makefile
++++ b/package/utils/mtd-utils/Makefile
+@@ -38,7 +38,7 @@
+   SECTION:=utils
+   CATEGORY:=Utilities
+   URL:=http://www.linux-mtd.infradead.org/
+-  DEPENDS:=@NAND_SUPPORT
++  DEPENDS:=
+ endef
+ 
+ define Package/ubi-utils

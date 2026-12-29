@@ -1,6 +1,14 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 RealBusinessCat and Mujina contributors
- *
+ */
+
+/* Numbers 6:24-26 (KJV)
+ * The LORD bless thee, and keep thee:
+ * The LORD make his face shine upon thee, and be gracious unto thee:
+ * The LORD lift up his countenance upon thee, and give thee peace.
+ */
+
+/*
  * Host unit test for the PIC disable frame and the byte retry limit.
  * The PIC frame has no checksum: 0x55 0xAA 0x15 0x00.
  */

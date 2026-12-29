@@ -7,6 +7,7 @@
 #
 # Usage:
 #   sh contrib/antminer-s9/image/verify-image.sh IMAGE
+#   sh contrib/antminer-s9/image/verify-image.sh --with-nand IMAGE
 #
 # Needs mtools, squashfs-tools, device-tree-compiler, u-boot-tools and
 # dosfstools. Read-only: the image is never changed.
@@ -16,7 +17,9 @@ set -eu
 PATH=$PATH:/usr/local/sbin:/usr/sbin:/sbin
 export PATH
 
-[ $# -eq 1 ] || { echo "usage: sh verify-image.sh IMAGE" >&2; exit 2; }
+WITH_NAND=0
+if [ "${1:-}" = "--with-nand" ]; then WITH_NAND=1; shift; fi
+[ $# -eq 1 ] || { echo "usage: sh verify-image.sh [--with-nand] IMAGE" >&2; exit 2; }
 IMG=$1
 HERE=$(cd "$(dirname "$0")" && pwd)
 
@@ -40,8 +43,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-dd if="$IMG" bs=1 skip=$P1_OFFSET count=$P1_SIZE of="$WORK/p1.fat" status=none
-dd if="$IMG" bs=1 skip=$P2_OFFSET of="$WORK/p2.sqfs" status=none
+dd if="$IMG" bs=512 skip=$((P1_OFFSET / 512)) count=$((P1_SIZE / 512)) of="$WORK/p1.fat" status=none
+dd if="$IMG" bs=512 skip=$((P2_OFFSET / 512)) of="$WORK/p2.sqfs" status=none
 
 echo "Partition table"
 # MBR: partition 1 type 0x0c at LBA 2048, 131072 sectors; partition 2 type 0x83 at LBA 135168, 524288 sectors.
@@ -60,7 +63,11 @@ sig=$(mbr 510 2)
 
 echo "Boot partition"
 files=$(mdir -/ -b -i "$WORK/p1.fat" :: | sed 's#^::/##' | sort | tr '\n' ' ')
-[ "$files" = "README.txt boot.bin fit.itb mujina.env u-boot.img uEnv.txt " ] &&
+expected_files="README.txt boot.bin fit.itb mujina.env u-boot.img uEnv.txt "
+if [ "$WITH_NAND" -eq 1 ]; then
+	expected_files="README.txt boot.bin fit.itb mujina.env nand/ nand/SHA256SUMS nand/boot.bin nand/fit.itb nand/rootfs.ubi nand/system.bit.gz nand/u-boot.img system.bit.gz u-boot.img uEnv.txt "
+fi
+[ "$files" = "$expected_files" ] &&
 	ok "boot files: $files" || bad "unexpected boot files: $files"
 fsck.fat -n "$WORK/p1.fat" >/dev/null 2>&1 && ok "fsck.fat -n clean" || bad "fsck.fat -n reported problems"
 for f in README.txt mujina.env uEnv.txt; do
@@ -70,7 +77,20 @@ cmp -s "$WORK/README.txt" "$HERE/boot/README.txt" && ok "README.txt matches the 
 cmp -s "$WORK/mujina.env" "$HERE/boot/mujina.env" && ok "mujina.env is the generic settings file" || bad "mujina.env differs from the generic settings"
 cmp -s "$WORK/uEnv.txt" "$HERE/openwrt/files-uboot/uEnv-mujina.txt" && ok "uEnv.txt matches the recipe" || bad "uEnv.txt differs"
 if grep -qiE '^[[:space:]]*ethaddr=' "$WORK/uEnv.txt"; then bad "uEnv.txt sets a fixed MAC address"; else ok "uEnv.txt sets no MAC address"; fi
-if mdir -i "$WORK/p1.fat" ::system.bit.gz >/dev/null 2>&1; then
+if [ "$WITH_NAND" -eq 1 ]; then
+	mkdir "$WORK/nand"
+	mcopy -o -i "$WORK/p1.fat" ::nand/* "$WORK/nand/"
+	mcopy -o -i "$WORK/p1.fat" ::system.bit.gz "$WORK/system.bit.gz"
+	mcopy -o -i "$WORK/p1.fat" ::fit.itb "$WORK/sd-fit.itb"
+	(cd "$WORK/nand" && sha256sum -c SHA256SUMS >/dev/null 2>&1) &&
+		ok "NAND payload checksums" || bad "NAND payload checksums differ"
+	cmp -s "$WORK/system.bit.gz" "$WORK/nand/system.bit.gz" &&
+		ok "SD and NAND use the same FPGA bitstream" || bad "SD and NAND FPGA bitstreams differ"
+	cmp -s "$WORK/sd-fit.itb" "$WORK/nand/fit.itb" &&
+		ok "SD and NAND use the same kernel" || bad "SD and NAND kernels differ"
+	[ "$(dd if="$WORK/nand/rootfs.ubi" bs=4 count=1 2>/dev/null)" = "UBI#" ] &&
+		ok "NAND root filesystem is a UBI image" || bad "NAND root filesystem is not a UBI image"
+elif mdir -i "$WORK/p1.fat" ::system.bit.gz >/dev/null 2>&1; then
 	bad "the image contains an FPGA bitstream"
 else
 	ok "no FPGA bitstream in the image (system.bit.gz is not included)"
@@ -102,7 +122,10 @@ grep -q 'linux,uio-name = "fan-control"' "$WORK/board.dts" && grep -q 'linux,uio
 grep -q 'openwrt,gpio-base' "$WORK/board.dts" && ok "device tree sets the fixed GPIO bases" || bad "device tree lacks openwrt,gpio-base"
 if grep -qE '(local-)?mac-address' "$WORK/board.dts"; then bad "device tree sets a MAC address"; else ok "device tree sets no MAC address"; fi
 nand_status=$(awk '/nand-controller@/ {f=1} f && /status = / {print; exit}' "$WORK/board.dts")
-echo "$nand_status" | grep -q disabled && ok "NAND controller disabled (SD-only image)" || bad "NAND controller is not disabled: $nand_status"
+echo "$nand_status" | grep -q okay && grep -q 'label = "u-boot-env"' "$WORK/board.dts" &&
+	ok "NAND controller enabled with the S9 partition layout" || bad "NAND controller or partition layout differs: $nand_status"
+grep -qE 'fclk-enable = <0x0?3>;' "$WORK/board.dts" &&
+	ok "device tree keeps FCLK0 and FCLK1 enabled" || bad "device tree does not enable FCLK0 and FCLK1"
 
 echo "Root filesystem"
 unsquashfs -s "$WORK/p2.sqfs" > "$WORK/sqfs.txt" 2>&1 || bad "partition 2 is not SquashFS"
@@ -119,6 +142,12 @@ for pair in \
 	"rootfs/etc/init.d/mujina-minerd:etc/init.d/mujina-minerd" \
 	"rootfs/etc/init.d/sysntpd:etc/init.d/sysntpd" \
 	"rootfs/etc/uci-defaults/99-mujina-s9:etc/uci-defaults/99-mujina-s9" \
+	"rootfs/etc/init.d/dropbear:etc/init.d/dropbear" \
+	"rootfs/etc/config/dropbear:etc/config/dropbear" \
+"rootfs/lib/preinit/99_10_failsafe_login:lib/preinit/99_10_failsafe_login" \
+		"rootfs/lib/preinit/99_10_failsafe_dropbear:lib/preinit/99_10_failsafe_dropbear" \
+	"rootfs/usr/libexec/login.sh:usr/libexec/login.sh" \
+	"rootfs/etc/board.d/05_fw_defaults:etc/board.d/05_fw_defaults" \
 	"../pin-mac.sh:usr/sbin/pin-mac.sh"; do
 	src=$HERE/${pair%%:*}
 	dst=$ROOT/${pair#*:}
@@ -127,28 +156,35 @@ done
 [ -x "$ROOT/usr/bin/mujina-minerd" ] && ok "mujina-minerd installed" || bad "mujina-minerd missing"
 file_out=$(od -An -tx1 -N4 "$ROOT/usr/bin/mujina-minerd" | tr -s ' ')
 echo "$file_out" | grep -q "7f 45 4c 46" && ok "mujina-minerd is an ELF binary" || bad "mujina-minerd is not ELF"
-# The image matches the earlier SD setup: first boot sets the published
-# default root password and allows SSH password login.
-grep -q "PasswordAuth='on'" "$ROOT/etc/uci-defaults/99-mujina-s9" &&
-	ok "first boot allows SSH password login (published default password)" ||
-	bad "first boot SSH settings differ from the recipe"
+# The image locks root and allows only public-key SSH.
+grep -q "PasswordAuth='off'" "$ROOT/etc/uci-defaults/99-mujina-s9" &&
+grep -q "RootPasswordAuth='off'" "$ROOT/etc/uci-defaults/99-mujina-s9" &&
+grep -q "option PasswordAuth 'off'" "$ROOT/etc/config/dropbear" &&
+grep -q "option RootPasswordAuth 'off'" "$ROOT/etc/config/dropbear" &&
+grep -Fq -- '-F -P "$pid_file" -s -g' "$ROOT/etc/init.d/dropbear" &&
+grep -q 'dropbear -s -g' "$ROOT/lib/preinit/99_10_failsafe_dropbear" &&
+	ok "SSH accepts public keys only" || bad "SSH password settings differ from the recipe"
 root_hash=$(awk -F: '$1 == "root" {print $2}' "$ROOT/etc/shadow")
-[ -z "$root_hash" ] && ok "root password empty in the image (set on first boot)" || bad "root has a password hash in the image"
+[ "$root_hash" = "!" ] && ok "root password is locked in the image" || bad "root password is not locked in the image"
+grep -q 'login -f' "$ROOT/usr/libexec/login.sh" && bad "serial console logs in automatically" || ok "serial console requires authentication"
 [ -e "$ROOT/etc/dropbear/authorized_keys" ] && bad "image contains an SSH key" || ok "no SSH key baked in"
-if [ -e "$ROOT/usr/sbin/install-nand.sh" ]; then
-	bad "install-nand.sh is in the image, but this SD image disables NAND"
-else
-	ok "install-nand.sh is not in the image"
-fi
+cmp -s "$HERE/../install-nand.sh" "$ROOT/usr/sbin/install-nand.sh" &&
+	ok "NAND installer matches the recipe" || bad "NAND installer missing or differs"
+[ -x "$ROOT/usr/bin/mujina-s9-guard" ] &&
+grep -qx 'PROG=/usr/bin/mujina-s9-guard' "$ROOT/etc/init.d/mujina-minerd" &&
+	ok "miner starts through mujina-s9-guard" || bad "guard missing or not used by the miner service"
+for tool in flash_erase nandwrite nanddump ubiattach ubidetach; do
+	[ -x "$ROOT/usr/sbin/$tool" ] || bad "$tool missing"
+done
 hostkeys=$(find "$ROOT/etc/dropbear" -name '*host_key*' 2>/dev/null || true)
 [ -z "$hostkeys" ] && ok "no SSH host keys baked in" || bad "image contains SSH host keys"
 if grep -qE '^MUJINA_API_LISTEN=' "$WORK/mujina.env"; then
 	bad "generic settings override the web UI listen address"
 else
-	ok "web UI uses the init default, all interfaces port 80 (no login)"
+	ok "web UI uses the init default, localhost port 80"
 fi
-grep -q 'MUJINA_API_LISTEN=0.0.0.0:80' "$ROOT/etc/init.d/mujina-minerd" &&
-	ok "init default listen address is 0.0.0.0:80" || bad "init default listen address changed"
+grep -q 'MUJINA_API_LISTEN=127.0.0.1:80' "$ROOT/etc/init.d/mujina-minerd" &&
+	ok "init default listen address is 127.0.0.1:80" || bad "init default listen address changed"
 if grep -qE '^MUJINA_POOL_URL=.+' "$WORK/mujina.env"; then bad "generic settings contain a pool URL"; else ok "no pool configured"; fi
 
 echo

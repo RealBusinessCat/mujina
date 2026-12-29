@@ -21,7 +21,8 @@
 #      and /boot/mujina.env if present) with SHA256SUMS and a restore map,
 #      stopping on any uncorrectable ECC read.
 #   7. Print how to copy the backup off and check it, then ask for ERASE.
-#   8. Erase and flash each partition (flash_erase + nandwrite -p), then
+#   8. On a default install, first erase all other NAND partitions (including
+#      u-boot-env and any separate settings partitions), then erase and flash each partition (flash_erase + nandwrite -p), then
 #      read back and verify SHA-256 unless --no-verify is passed. Any
 #      erase error or uncorrectable ECC read stops the install.
 
@@ -39,6 +40,8 @@ PROC_MOUNTS=${MUJINA_NAND_PROC_MOUNTS:-/proc/mounts}
 DT_COMPAT=${MUJINA_NAND_DT_COMPAT:-/proc/device-tree/compatible}
 DEV_DIR=${MUJINA_NAND_DEV_DIR:-/dev}
 SYSFS_MTD_DIR=${MUJINA_NAND_SYSFS_MTD:-/sys/class/mtd}
+SYSFS_UBI_DIR=${MUJINA_NAND_SYSFS_UBI:-/sys/class/ubi}
+KEY_FALLBACK=${MUJINA_NAND_KEY_FALLBACK:-/etc/dropbear/authorized_keys}
 
 # Defaults.
 PAYLOAD_DIR=/boot/nand
@@ -100,6 +103,9 @@ Options:
                           fpga:system.bit.gz
                           kernel:fit.itb
                           rootfs:rootfs.ubi
+                        The default install erases all other NAND
+                        partitions. --map writes only the listed
+                        partitions, which allows restoring a backup.
   --boot-dir <dir>      Mounted SD BOOT partition for default backups and
                         preserving mac-address.txt / mujina.env
                         (default: /boot).
@@ -492,6 +498,79 @@ build_and_verify_plan() {
 	if [ "$plan_count" -eq 0 ]; then
 		die "partition map produced zero partitions to flash"
 	fi
+	build_wipe_plan
+}
+
+build_wipe_plan() {
+	wipe_tsv="$TMPDIR_WORK/wipe.tsv"
+	: > "$wipe_tsv"
+	[ -z "$MAP_FILE" ] || return 0
+
+	awk -F '\t' '$4 == "u-boot-env" { found=1 } END { exit !found }' "$TMPDIR_WORK/mtd.tsv" ||
+		die "expected MTD partition 'u-boot-env' not found; cannot guarantee a clean install"
+
+	# An attached UBI device could write old data back after the erase.
+	for candidate in "$BOOT_DIR/authorized_keys" "$KEY_FALLBACK"; do
+		if [ -s "$candidate" ]; then
+			for cmd in ubiattach ubidetach mount umount; do
+				command -v "$cmd" >/dev/null 2>&1 || die "missing required tool for copying SSH keys to NAND: $cmd"
+			done
+			break
+		fi
+	done
+
+	for ubi in "$SYSFS_UBI_DIR"/ubi[0-9]*; do
+		[ ! -e "$ubi" ] || die "a UBI device is attached ($ubi); detach it before installing to NAND"
+	done
+
+	while IFS="$(printf '\t')" read -r mtd_dev part_size erase_size part_name; do
+		if awk -F '\t' -v d="$mtd_dev" '$1 == d { found=1 } END { exit !found }' "$TMPDIR_WORK/plan.tsv"; then
+			continue
+		fi
+		if [ "$DEV_DIR" = "/dev" ]; then
+			[ -c "$DEV_DIR/$mtd_dev" ] || die "MTD character device missing: $DEV_DIR/$mtd_dev"
+		else
+			[ -e "$DEV_DIR/$mtd_dev" ] || die "MTD device node missing: $DEV_DIR/$mtd_dev"
+		fi
+		printf '%s\t%s\t%s\t%s\n' "$mtd_dev" "$part_size" "$erase_size" "$part_name" >> "$wipe_tsv"
+	done < "$TMPDIR_WORK/mtd.tsv"
+}
+
+# Erase saved settings that the new installation will not rewrite.
+wipe_saved_settings() {
+	while IFS="$(printf '\t')" read -r mtd_dev part_size erase_size part_name; do
+		dev_path="$DEV_DIR/$mtd_dev"
+		bbt_blocks=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/bbt_blocks")
+		erase_count=$((part_size / erase_size - ${bbt_blocks:-0}))
+		[ "$erase_count" -gt 0 ] || fail_flash "no usable eraseblocks on $dev_path ($part_name)"
+		info "erasing saved settings on $dev_path ($part_name): $erase_count blocks ..."
+		erase_log="$TMPDIR_WORK/erase-$mtd_dev.log"
+		if ! flash_erase -q "$dev_path" 0 "$erase_count" </dev/null 2>"$erase_log" ||
+			grep -qi 'error' "$erase_log"; then
+			cat "$erase_log" >&2
+			fail_flash "flash_erase failed on $dev_path ($part_name)"
+		fi
+		if [ "$NO_VERIFY" -eq 0 ]; then
+			verify_log="$TMPDIR_WORK/verify-$mtd_dev.log"
+			verify_status="$TMPDIR_WORK/verify-$mtd_dev.status"
+			# Count bytes that are not erased (0xff), reading the whole stream.
+			remaining=$(
+				{
+					if nanddump "$dev_path" </dev/null 2>"$verify_log"; then
+						echo 0 > "$verify_status"
+					else
+						echo 1 > "$verify_status"
+					fi
+				} | tr -d '\377' | wc -c | tr -d ' '
+			)
+			if [ "$(cat "$verify_status" 2>/dev/null)" != "0" ] || [ "$remaining" != "0" ]; then
+				cat "$verify_log" >&2
+				fail_flash "erase verification failed on $dev_path ($part_name)"
+			fi
+			info "  verified $dev_path ($part_name) is erased"
+		fi
+		FLASH_DONE="$FLASH_DONE $mtd_dev"
+	done < "$TMPDIR_WORK/wipe.tsv"
 }
 
 print_plan() {
@@ -513,6 +592,13 @@ print_plan() {
 		printf '  %-6s %-12s %10s  %-20s %10s  %s\n' \
 			"$mtd_dev" "$part_name" "$part_size" "$fname" "$payload_size" "$expected_sha"
 	done < "$TMPDIR_WORK/plan.tsv"
+	if [ -s "$TMPDIR_WORK/wipe.tsv" ]; then
+		printf '\nPlanned NAND erasures (saved settings):\n'
+		while IFS="$(printf '\t')" read -r mtd_dev part_size erase_size part_name; do
+			printf '  %-6s %-12s %10s  erase only\n' "$mtd_dev" "$part_name" "$part_size"
+		done < "$TMPDIR_WORK/wipe.tsv"
+		printf 'Every partition listed for writing is also erased completely before it is written.\n'
+	fi
 	printf '\n'
 }
 
@@ -742,6 +828,7 @@ fail_flash() {
 
 # Step 8: Erase, flash, and optionally verify each partition.
 flash_nand() {
+	wipe_saved_settings
 	while IFS="$(printf '\t')" read -r mtd_dev part_name part_size erase_size fname payload_path payload_size expected_sha; do
 		dev_path="$DEV_DIR/$mtd_dev"
 		# Always pass an explicit block count: it keeps the kernel's BBT
@@ -807,6 +894,50 @@ flash_nand() {
 	done < "$TMPDIR_WORK/plan.tsv"
 }
 
+# Copy only the current owner's SSH public keys into the newly installed
+# NAND filesystem, so the owner can log in after booting from NAND.
+# Pool settings and all other SD settings are not copied.
+provision_nand_keys() {
+	[ -z "$MAP_FILE" ] || return 0
+	key_src=""
+	for candidate in "$BOOT_DIR/authorized_keys" "$KEY_FALLBACK"; do
+		if [ -f "$candidate" ] && [ ! -L "$candidate" ] && [ -s "$candidate" ]; then
+			key_src="$candidate"
+			break
+		fi
+	done
+	if [ -z "$key_src" ]; then
+		warn "no SSH public key found on the SD card; NAND will have no SSH login key"
+		return 0
+	fi
+	root_dev=$(awk -F '\t' '$4 == "rootfs" { print $1 }' "$TMPDIR_WORK/mtd.tsv")
+	root_num=${root_dev#mtd}
+	key_mnt="$TMPDIR_WORK/nand-root"
+	mkdir -p "$key_mnt"
+	if ! ubiattach -m "$root_num" -d 7 "$DEV_DIR/ubi_ctrl"; then
+		die "NAND was written, but attaching it to copy SSH keys failed; keep booting from SD"
+	fi
+	key_ok=1
+	if mount -t ubifs -o rw "$DEV_DIR/ubi7_0" "$key_mnt"; then
+		if [ -d "$key_mnt/boot" ] && [ ! -L "$key_mnt/boot" ] && [ ! -L "$key_mnt/boot/authorized_keys" ]; then
+			(
+				umask 077
+				cp "$key_src" "$key_mnt/boot/authorized_keys" &&
+				chmod 600 "$key_mnt/boot/authorized_keys"
+			) || key_ok=0
+		else
+			key_ok=0
+		fi
+		sync
+		umount "$key_mnt" || key_ok=0
+	else
+		key_ok=0
+	fi
+	ubidetach -d 7 "$DEV_DIR/ubi_ctrl" || key_ok=0
+	[ "$key_ok" -eq 1 ] || die "NAND was written, but copying SSH keys failed; keep booting from SD"
+	info "copied current SSH public keys to NAND"
+}
+
 main() {
 	parse_args "$@"
 	TMPDIR_WORK=$(mktemp -d)
@@ -827,6 +958,7 @@ main() {
 	backup_nand
 	confirm_erase
 	flash_nand
+	provision_nand_keys
 	sync
 
 	info "NAND installation complete!"

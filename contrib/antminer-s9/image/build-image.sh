@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 RealBusinessCat and Mujina contributors
 #
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
+#
 # build-image.sh: build the Mujina Antminer S9 microSD card image.
 #
 # Usage:
@@ -144,11 +149,27 @@ cp "$HERE/boot/README.txt" "$HERE/boot/mujina.env" "$TREE/mujina-boot/"
 echo "Building mujina-minerd for $TARGET"
 export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=armv7l-linux-musleabihf-gcc
 export CC_armv7_unknown_linux_musleabihf=armv7l-linux-musleabihf-gcc
-(cd "$REPO" && cargo build --release --locked -j 2 --target "$TARGET" --bin mujina-minerd \
+# Replace local build folders in the binary with neutral names.
+CARGO_HOME_DIR=${CARGO_HOME:-$HOME/.cargo}
+[ ! -d "$CARGO_HOME_DIR" ] || CARGO_HOME_DIR=$(cd "$CARGO_HOME_DIR" && pwd)
+RUST_SYSROOT=$(rustc --print sysroot)
+RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$RUST_SYSROOT=/rust --remap-path-prefix=$CARGO_HOME_DIR=/cargo --remap-path-prefix=$REPO=/src --remap-path-prefix=$WORK=/build"
+C_PREFIX_FLAGS="-ffile-prefix-map=$CARGO_HOME_DIR=/cargo -ffile-prefix-map=$REPO=/src -ffile-prefix-map=$WORK=/build"
+export RUSTFLAGS
+export CFLAGS_armv7_unknown_linux_musleabihf="${CFLAGS_armv7_unknown_linux_musleabihf:-} $C_PREFIX_FLAGS"
+export CXXFLAGS_armv7_unknown_linux_musleabihf="${CXXFLAGS_armv7_unknown_linux_musleabihf:-} $C_PREFIX_FLAGS"
+(cd "$REPO" && CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0 cargo build --release --locked -j 2 --target "$TARGET" --bin mujina-minerd \
 	--target-dir "$WORK/cargo-target")
 BIN=$WORK/cargo-target/$TARGET/release/mujina-minerd
 [ -f "$BIN" ] || die "mujina-minerd was not built"
 armv7l-linux-musleabihf-strip -o "$WORK/mujina-minerd" "$BIN"
+
+# --- Guard program -------------------------------------------------------
+echo "Building mujina-s9-guard for $TARGET"
+mkdir -p "$WORK/guard"
+cp "$CONTRIB/guard/Makefile" "$CONTRIB/guard/mujina-s9-guard.c" "$WORK/guard/"
+make -C "$WORK/guard" arm CROSS="armv7l-linux-musleabihf-gcc -ffile-prefix-map=$WORK=/build"
+armv7l-linux-musleabihf-strip "$WORK/guard/mujina-s9-guard.arm"
 
 # --- Root filesystem overlay --------------------------------------------
 echo "Adding the Mujina files to the root filesystem"
@@ -159,10 +180,19 @@ mkdir -p "$TREE/files"
 done
 mkdir -p "$TREE/files/usr/bin" "$TREE/files/usr/sbin"
 install -m 0755 "$WORK/mujina-minerd" "$TREE/files/usr/bin/mujina-minerd"
+install -m 0755 "$WORK/guard/mujina-s9-guard.arm" "$TREE/files/usr/bin/mujina-s9-guard"
 install -m 0755 "$CONTRIB/pin-mac.sh" "$TREE/files/usr/sbin/pin-mac.sh"
+# Git does not preserve this private configuration file's mode.
+chmod 0600 "$TREE/files/etc/config/dropbear"
+install -m 0755 "$CONTRIB/install-nand.sh" "$TREE/files/usr/sbin/install-nand.sh"
+mkdir -p "$TREE/files/usr/share/licenses/mujina-s9"
+install -m 0644 "$REPO/NOTICE" "$REPO/LICENSE" "$TREE/files/usr/share/licenses/mujina-s9/"
+ln -sf install-nand.sh "$TREE/files/usr/sbin/mujina-install-nand"
 
 # --- OpenWrt build -------------------------------------------------------
 echo "Building OpenWrt (this takes a while)"
+# Use neutral names in the kernel version banner.
+export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=buildhost
 cd "$TREE"
 make -j"$JOBS" || {
 	echo "OpenWrt build failed; retrying with one job and full output" >&2
@@ -171,6 +201,10 @@ make -j"$JOBS" || {
 IMG=$(find "$TREE/bin/targets/zynq/generic" -maxdepth 1 -name "*antminer-s9*sdcard.img.gz" | sort | head -n 1)
 [ -n "$IMG" ] || die "OpenWrt did not produce the S9 SD card image"
 gzip -dc "$IMG" > "$OUT.partial"
+# Overwrite the start of any old overlay left on a reused SD card.
+# OpenWrt creates its overlay at the next 64 KiB boundary after SquashFS.
+dd if=/dev/zero bs=1M count=1 >> "$OUT.partial" 2>/dev/null
+chmod 600 "$OUT.partial"
 mv "$OUT.partial" "$OUT"
 
 echo "Image: $OUT ($(wc -c < "$OUT") bytes)"

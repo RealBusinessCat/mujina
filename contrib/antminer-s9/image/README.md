@@ -1,15 +1,15 @@
 # Build the Antminer S9 microSD image
 
 This folder builds the bootable Mujina microSD card image for the
-Antminer S9 control board (Zynq-7010) from source. It covers the SD
-card image only. It does not build a NAND image; the NAND installer in
-[`../install-nand.sh`](../install-nand.sh) is a separate tool, and the
-payloads it writes to NAND are not built here.
+Antminer S9 control board (Zynq-7010) from source. `build-image.sh`
+creates a base SD image. `package-rc.py` adds the FPGA bitstream and
+NAND installation payloads, as described in [`BUILD.md`](../../../BUILD.md).
 
 An image built from this recipe has not been booted on a miner.
 
-**The image needs an FPGA bitstream that is not included.** The build
-does not put `system.bit.gz` on the boot partition. Without that file,
+**The base image needs an FPGA bitstream.** `build-image.sh`
+does not put `system.bit.gz` on the boot partition; `package-rc.py` does.
+Without that file,
 U-Boot cannot program the FPGA, and the miner program does not start.
 An image built here is therefore not a mining image on its own.
 If you have the bitstream, copy it to the root of the boot partition
@@ -53,8 +53,8 @@ The script:
    `openwrt/files-uboot/uEnv-mujina.txt` and `openwrt/openwrt.config`;
 4. builds `mujina-minerd` from this checkout for
    `armv7-unknown-linux-musleabihf` and strips it;
-5. adds the root filesystem files in `rootfs/`, plus `../pin-mac.sh`,
-   and the boot partition files in `boot/`;
+5. builds the guard and adds the root filesystem files in `rootfs/`, plus
+   `../pin-mac.sh`, `../install-nand.sh` and the boot partition files in `boot/`;
 6. builds OpenWrt and writes the uncompressed image.
 
 Options: `--work DIR`, `--openwrt DIR`, `--jobs N`, `--out FILE`, `--force`, `--allow-dirty`.
@@ -70,6 +70,11 @@ example Raspberry Pi Imager or balenaEtcher). If you use `dd`, run
 to the wrong disk destroys its data. Never write to the disk your
 system runs from.
 
+The image appends zeros after the root filesystem to clear the beginning
+of any old saved overlay. For a complete reset of a reused card, overwrite
+the whole card before writing the image. The SD system does not read saved
+settings from NAND.
+
 ## Check the image
 
 ```sh
@@ -78,19 +83,28 @@ sh contrib/antminer-s9/image/verify-image.sh /path/outside/repo/build/mujina-s9-
 
 It checks the partition table, the boot files, that no bitstream is
 included, the kernel version, the device tree, the root filesystem
-files and the login and web UI defaults.
+files and the login and web UI defaults. For a complete packaged image,
+run the same command with sudo and put `--with-nand` before the image path.
+Sudo is needed to read protected files such as `/etc/shadow`.
 
 ## Defaults and warnings
 
 - The miner gets its address by DHCP. The hostname is `mujina-s9`.
-- **Default root password: change it first.** On first boot the image turns on SSH password login for root on all network interfaces, with the published default password `mujina`. Anyone who can reach the miner can log in as root with it. Connect the miner only to a trusted wired network, log in, and run `passwd` before anything else. Adding a key to `authorized_keys` on the boot partition does **not** turn password login off; once your key works, turn it off with `uci set dropbear.@dropbear[0].PasswordAuth='off'; uci set dropbear.@dropbear[0].RootPasswordAuth='off'; uci commit dropbear; /etc/init.d/dropbear restart`.
-  - After adding your key to `authorized_keys`, reboot the miner (the key is copied in at boot).
-  - Before turning password login off, keep your current SSH session open and check in a second terminal that `ssh -o PasswordAuthentication=no root@mujina-s9` logs in with the key.
-  - If you lock yourself out, power the miner off, correct `authorized_keys` on the card's boot partition from a computer, and boot again.
-  - Flashing the image again may not reset the password or the login settings: the image file ends before the area of the card that holds saved settings. For a full reset, copy `mujina.env` and `mac-address.txt` off the card, overwrite the whole card with zeros (a quick format is not enough), then flash it. That brings back the default password and password login. A different image can also bring back the default password, and old SSH keys may remain, so check both after every flash.
-  - These steps match the image's files and settings but have not yet been run on a miner.
+- **SSH keys only.** Root has no default password and is locked. Before
+  first boot, copy your SSH public key to `authorized_keys` at the top of
+  the SD card's FAT boot partition. Then connect with
+  `ssh root@mujina-s9`. Password login over SSH is disabled, including in
+  failsafe mode, and the serial console does not log in automatically.
+  If you lose access, power off and correct `authorized_keys` on the card
+  from a computer.
 - **No firewall.** The image runs no firewall. Never forward port 22 or 80 to the internet, and never put the miner on a guest, public or shared network.
-- **Web UI and API have no login.** The web UI, JSON feed and metrics listen on all interfaces, port 80 (`0.0.0.0:80`), over plain HTTP. Anyone who can reach the port can, without a password, change the pool (and so who gets paid), the fans, voltage and tuning, or reboot the miner, and pool settings travel unencrypted. Use it only on a network you trust. Set `MUJINA_API_LISTEN=127.0.0.1:80` in `mujina.env` to limit it to the miner itself (then set the pool in `mujina.env`).
+- **Web UI and API have no login.** By default the web UI, JSON feed and
+  metrics listen only on `127.0.0.1:80`. Use
+  `ssh -L 8080:127.0.0.1:80 root@mujina-s9` and open
+  http://127.0.0.1:8080. To expose the API on a trusted LAN, set
+  `MUJINA_API_LISTEN=0.0.0.0:80` in `mujina.env` and reboot. Anyone who can
+  reach the port can then change the pool, fans, voltage and tuning, or
+  reboot the miner.
 - No pool is set. The miner stays idle until a pool is saved.
 - The MAC address is not fixed. On first boot the miner creates
   `mac-address.txt` on the boot partition with a random locally
@@ -129,16 +143,18 @@ unbootable.
 
 | File | Purpose | Licence |
 |------|---------|---------|
-| `build-image.sh` | Builds the image. | GPL-3.0-or-later |
+| `build-image.sh` | Builds the base image. | GPL-3.0-or-later |
+| `package-rc.py` | Adds the FPGA bitstream and NAND payloads to a base image. | GPL-3.0-or-later |
 | `verify-image.sh` | Checks a built image. | GPL-3.0-or-later |
 | `openwrt/openwrt.config` | OpenWrt `.config` for the S9 image. | GPL-2.0-only |
 | `openwrt/openwrt-tree.patch` | Changes to OpenWrt's zynq U-Boot package, kernel config and image recipe. | GPL-2.0-only |
-| `openwrt/patches-linux/0010-dts-antminer-s9-mujina-fpga.patch` | S9 device tree: FPGA UIO devices, GPIO, I2C, NAND disabled. | GPL-2.0-only |
+| `openwrt/patches-linux/0010-dts-antminer-s9-mujina-fpga.patch` | S9 device tree: FPGA UIO devices, GPIO, I2C, NAND. | GPL-2.0-only |
 | `openwrt/patches-linux/0011-gpio-xilinx-optional-fixed-base.patch` | Linux Xilinx GPIO driver: optional fixed GPIO base. | GPL-2.0-only |
+| `openwrt/patches-linux/0012-mtd-micron-pl35x-nand.patch` | Linux Micron NAND: on-die ECC and raw writes. | GPL-2.0-only |
 | `openwrt/patches-uboot/130-antminer-s9-512mb-ram.patch` | U-Boot device tree: declare the real 512 MiB of RAM. | GPL-2.0-only |
 | `openwrt/files-uboot/uEnv-mujina.txt` | U-Boot environment: FPGA clocks, bitstream load, kernel command line. | GPL-2.0-only |
 | `boot/README.txt`, `boot/mujina.env` | Files placed on the boot partition. | GPL-3.0-or-later |
-| `rootfs/` | Files placed in the root filesystem. | GPL-3.0-or-later, except `etc/init.d/sysntpd` (GPL-2.0-only, from OpenWrt) |
+| `rootfs/` | Files placed in the root filesystem. | GPL-3.0-or-later, except files adapted from OpenWrt, listed in [`NOTICE`](../../../NOTICE) |
 
 Pinned versions: OpenWrt `b46cd5b9d451a27891431e1f0dbfa0abb2313943`
 (r39455), Linux 6.18.67 (SHA-256

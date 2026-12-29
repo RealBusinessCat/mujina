@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Enables reliable NAND reads and writes on the Antminer S9.
+--- a/drivers/mtd/nand/raw/nand_micron.c	2026-12-05 19:09:31.000000000 -0500
++++ b/drivers/mtd/nand/raw/nand_micron.c	2026-12-22 14:13:00.499784402 -0500
+@@ -60,6 +60,14 @@
+ 	bool forced;
+ 	bool enabled;
+ 	void *rawbuf;
++	/*
++	 * Raw page write hook used to program a page while the on-die ECC
++	 * engine is enabled. Saved before ->write_page_raw() may be replaced
++	 * by nand_write_page_raw_notsupp() so that controllers which only
++	 * support monolithic page programs (e.g. pl35x) keep working.
++	 */
++	int (*write_page_raw)(struct nand_chip *chip, const u8 *buf,
++			      int oob_required, int page);
+ };
+ 
+ struct micron_nand {
+@@ -369,13 +377,14 @@
+ micron_nand_write_page_on_die_ecc(struct nand_chip *chip, const uint8_t *buf,
+ 				  int oob_required, int page)
+ {
++	struct micron_nand *micron = nand_get_manufacturer_data(chip);
+ 	int ret;
+ 
+ 	ret = micron_nand_on_die_ecc_setup(chip, true);
+ 	if (ret)
+ 		return ret;
+ 
+-	ret = nand_write_page_raw(chip, buf, oob_required, page);
++	ret = micron->ecc.write_page_raw(chip, buf, oob_required, page);
+ 	micron_nand_on_die_ecc_setup(chip, false);
+ 
+ 	return ret;
+@@ -552,6 +561,15 @@
+ 		chip->ecc.read_page = micron_nand_read_page_on_die_ecc;
+ 		chip->ecc.write_page = micron_nand_write_page_on_die_ecc;
+ 
++		/*
++		 * Program pages through the controller-provided raw hook (if
++		 * any) rather than calling nand_write_page_raw() directly: the
++		 * latter splits the program into several operations, which
++		 * controllers such as pl35x cannot execute (-ENOTSUPP).
++		 */
++		micron->ecc.write_page_raw = chip->ecc.write_page_raw ?:
++					     nand_write_page_raw;
++
+ 		if (ondie == MICRON_ON_DIE_MANDATORY) {
+ 			chip->ecc.read_page_raw = nand_read_page_raw_notsupp;
+ 			chip->ecc.write_page_raw = nand_write_page_raw_notsupp;
+--- a/drivers/mtd/nand/raw/pl35x-nand-controller.c	2026-12-05 19:09:31.000000000 -0500
++++ b/drivers/mtd/nand/raw/pl35x-nand-controller.c	2026-12-22 14:13:00.499784402 -0500
+@@ -749,9 +749,16 @@
+ 	return 0;
+ }
+ 
++/*
++ * Every subop executed by pl35x_nand_exec_op() starts with a command phase,
++ * so a subop without a leading CMD instruction (a data-only read or a bare
++ * WAITRDY) would emit a spurious 0x00 (READ0) command cycle on the bus.
++ * Make the leading CMD mandatory so the core falls back to explicit
++ * sequences (e.g. CHANGE READ COLUMN) instead of data-only reads.
++ */
+ static const struct nand_op_parser pl35x_nandc_op_parser = NAND_OP_PARSER(
+ 	NAND_OP_PARSER_PATTERN(pl35x_nand_exec_op,
+-			       NAND_OP_PARSER_PAT_CMD_ELEM(true),
++			       NAND_OP_PARSER_PAT_CMD_ELEM(false),
+ 			       NAND_OP_PARSER_PAT_ADDR_ELEM(true, 7),
+ 			       NAND_OP_PARSER_PAT_CMD_ELEM(true),
+ 			       NAND_OP_PARSER_PAT_WAITRDY_ELEM(true),

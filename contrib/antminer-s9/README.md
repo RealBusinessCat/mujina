@@ -13,7 +13,7 @@
 | `openwrt-files/etc/init.d/sysntpd` | OpenWrt `sysntpd` init script for the S9 rootfs overlay, installed as `/etc/init.d/sysntpd`. It only runs `ntpd` inside a `ujail` sandbox when the kernel has PID namespaces, so `ntpd` still starts (and the clock syncs) on kernels built without namespace support. |
 | `sysntpd.test.sh` | Off-target tests for the `sysntpd` overlay: `sh contrib/antminer-s9/sysntpd.test.sh`. |
 | `tools/zynq-spl-nand-emu.py` | Off-rig emulator that runs `boot.bin` + `u-boot.img` through a NAND boot to the kernel entry. |
-| `image/` | Builds the bootable microSD card image from source (SD image only, not a NAND image). See [`image/README.md`](image/README.md). |
+| `image/` | Builds the bootable microSD card image and NAND installation payloads from source. See [`image/README.md`](image/README.md). |
 
 See [docs/antminer-s9.md](../../docs/antminer-s9.md) for installation,
 [the configuration reference](../../docs/antminer-s9.md#configuration-reference),

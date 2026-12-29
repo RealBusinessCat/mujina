@@ -29,7 +29,12 @@ dev=$1
 if [ -n "${MOCK_ERASE_ERROR:-}" ]; then
 	printf 'libmtd: error!: MEMERASE64 ioctl failed for eraseblock 0 (mtd5)\n        error 5 (I/O error)\n' >&2
 fi
-: > "$dev"
+# Settings partitions are only erased; erased NAND reads as 0xff.
+case "$(basename "$dev")" in
+	mtd2|mtd6|mtd7)
+		if [ -n "${MOCK_WIPE_REMNANT:-}" ]; then printf 'OLD' > "$dev"; else printf '\377\377\377\377' > "$dev"; fi ;;
+	*) : > "$dev" ;;
+esac
 EOF
 
 cat > "$T/bin/nandwrite" <<'EOF'
@@ -163,6 +168,8 @@ run_inst() {
 	MUJINA_NAND_PROC_MOUNTS="$envdir/proc/mounts" \
 	MUJINA_NAND_DT_COMPAT="$envdir/proc/compatible" \
 	MUJINA_NAND_DEV_DIR="$envdir/dev" \
+	MUJINA_NAND_SYSFS_UBI="$envdir/ubi" \
+	MUJINA_NAND_KEY_FALLBACK="$envdir/no-key" \
 	sh "$INST" --payload-dir "$envdir/boot/nand" --boot-dir "$envdir/boot" "$@"
 }
 
@@ -183,11 +190,11 @@ cmp -s "$E/boot/bak/mujina.env" "$E/boot/mujina.env" && ok || bad "mujina.env no
 cmp -s "$E/boot/bak/proc-mtd.txt" "$E/proc/mtd" && ok || bad "proc-mtd.txt not preserved"
 cmp -s "$E/dev/mtd0" "$E/boot/nand/boot.bin" && ok || bad "mtd0 not flashed"
 cmp -s "$E/dev/mtd1" "$E/boot/nand/u-boot.img" && ok || bad "mtd1 not flashed"
-cmp -s "$E/dev/mtd2" "$E/orig/mtd2" && ok || bad "u-boot-env (mtd2) was changed"
+[ -s "$E/dev/mtd2" ] && [ -z "$(tr -d '\377' < "$E/dev/mtd2")" ] && ok || bad "u-boot-env (mtd2) was not erased"
 cmp -s "$E/dev/mtd3" "$E/boot/nand/system.bit.gz" && ok || bad "mtd3 not flashed"
 cmp -s "$E/dev/mtd4" "$E/boot/nand/fit.itb" && ok || bad "mtd4 not flashed"
 cmp -s "$E/dev/mtd5" "$E/boot/nand/rootfs.ubi" && ok || bad "mtd5 not flashed"
-[ "$(grep -c '^flash_erase ' "$E/mock.log")" -eq 5 ] && ok || bad "expected 5 flash_erase calls"
+[ "$(grep -c '^flash_erase ' "$E/mock.log")" -eq 6 ] && ok || bad "expected 6 flash_erase calls"
 [ "$(grep -c '^nandwrite ' "$E/mock.log")" -eq 5 ] && ok || bad "expected 5 nandwrite calls"
 
 # 2. Rollback from backup using --map + backup's own SHA256SUMS
@@ -199,7 +206,7 @@ if PATH="$T/bin:$PATH" \
 	MUJINA_NAND_DT_COMPAT="$E/proc/compatible" \
 	MUJINA_NAND_DEV_DIR="$E/dev" \
 	sh "$INST" --payload-dir "$E/boot/bak" --map "$E/boot/bak/RESTORE-MAP.txt" --skip-backup --yes >"$E/rb.out" 2>"$E/rb.err"; then ok; else bad "rollback failed: $(cat "$E/rb.err")"; fi
-cmp -s "$E/dev/mtd0" "$E/orig/mtd0" && cmp -s "$E/dev/mtd5" "$E/orig/mtd5" && ok || bad "rollback content mismatch"
+cmp -s "$E/dev/mtd0" "$E/orig/mtd0" && cmp -s "$E/dev/mtd2" "$E/orig/mtd2" && cmp -s "$E/dev/mtd5" "$E/orig/mtd5" && ok || bad "rollback content mismatch"
 
 # 3. --dry-run: zero destructive writes, no backup dir created
 E=$(setup_env dryrun)
@@ -456,7 +463,7 @@ mkdir -p "$E/eccbin"
 cat > "$E/eccbin/nanddump" <<EOF
 #!/bin/sh
 set -eu
-printf '1\n' > "$E/sys/mtd0/ecc_failures"
+case " \$@" in *" $E/dev/mtd0"*) printf '1\n' > "$E/sys/mtd0/ecc_failures" ;; esac
 exec "$T/bin/nanddump" "\$@"
 EOF
 chmod +x "$E/eccbin/nanddump"
@@ -567,6 +574,67 @@ if TMPDIR="$E/tmp" MOCK_TMP_LIST="$E/tmplist" run_inst "$E" --backup-dir "$E/boo
 else
 	bad "notmp run failed: $(cat "$E/err")"
 fi
+
+
+# Fresh install also erases separate overlay and configuration partitions.
+E=$(setup_env extrasettings)
+printf 'mtd6: 00100000 00020000 "rootfs_data"\n' >> "$E/proc/mtd"
+printf 'mtd7: 00100000 00020000 "config"\n' >> "$E/proc/mtd"
+printf 'OLD_OVERLAY' > "$E/dev/mtd6"
+printf 'OLD_CONFIG' > "$E/dev/mtd7"
+if run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then ok; else bad "extra settings wipe failed: $(cat "$E/err")"; fi
+for n in 2 6 7; do
+	[ -z "$(tr -d '\377' < "$E/dev/mtd$n")" ] && ok || bad "saved settings remain on mtd$n"
+done
+
+# If erased settings can still be read, stop before writing the new system.
+E=$(setup_env wipefail)
+if MOCK_WIPE_REMNANT=1 run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+	bad "failed settings wipe was reported as success"
+else
+	grep -q 'erase verification failed' "$E/err" && ! grep -q '^nandwrite ' "$E/mock.log" &&
+		ok || bad "failed settings wipe did not stop the install: $(cat "$E/err")"
+fi
+
+# An attached UBI device must stop the install before any erase.
+E=$(setup_env attached)
+mkdir -p "$E/ubi/ubi0"
+if run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then bad "attached UBI accepted"; else
+	[ ! -s "$E/mock.log" ] && ok || bad "attached UBI test changed NAND"
+fi
+
+# The default install transfers only the owner's current SSH public keys to NAND.
+E=$(setup_env nandkeys)
+mkdir -p "$E/nand-root/boot" "$E/nand-root/etc"
+printf 'ssh-ed25519 TESTKEY test\n' > "$E/boot/authorized_keys"
+cat > "$T/bin/ubiattach" <<'MOCK'
+[ "$#" -eq 7 ] && [ "$1" = -m ] && [ "$3" = -d ] && [ "$5" = -U ] && exit 1
+[ "$#" -eq 5 ] || exit 1
+case "$5" in */ubi_ctrl) ;; *) exit 1 ;; esac
+printf 'ubiattach %s\n' "$*" >> "$MOCK_LOG"
+MOCK
+cat > "$T/bin/ubidetach" <<'MOCK'
+#!/bin/sh
+[ "$#" -eq 3 ] || exit 1
+case "$3" in */ubi_ctrl) ;; *) exit 1 ;; esac
+printf 'ubidetach %s\n' "$*" >> "$MOCK_LOG"
+MOCK
+cat > "$T/bin/mount" <<'MOCK'
+#!/bin/sh
+# Represent the mounted NAND filesystem with a symlink for this test.
+for last do :; done
+rmdir "$last"
+ln -s "$MOCK_NAND_ROOT" "$last"
+MOCK
+cat > "$T/bin/umount" <<'MOCK'
+#!/bin/sh
+rm "$1"
+MOCK
+chmod +x "$T/bin/ubiattach" "$T/bin/ubidetach" "$T/bin/mount" "$T/bin/umount"
+if MOCK_NAND_ROOT="$E/nand-root" run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then ok; else bad "NAND key transfer failed: $(cat "$E/err")"; fi
+cmp -s "$E/boot/authorized_keys" "$E/nand-root/boot/authorized_keys" && ok || bad "SSH keys not transferred to NAND"
+[ ! -e "$E/nand-root/boot/mujina.env" ] && ok || bad "SD pool settings were copied to NAND"
+rm -f "$T/bin/ubiattach" "$T/bin/ubidetach" "$T/bin/mount" "$T/bin/umount"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]
