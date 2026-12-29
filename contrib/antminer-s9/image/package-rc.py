@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 RealBusinessCat and Mujina contributors
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 #
 # Package a complete SD + NAND image by patching an existing SD image.
 # This avoids rebuilding all of OpenWrt. Needs sudo to preserve file ownership.

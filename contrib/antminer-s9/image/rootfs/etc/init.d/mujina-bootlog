@@ -1,6 +1,10 @@
 #!/bin/sh /etc/rc.common
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 RealBusinessCat and Mujina contributors
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 # mujina-s9: mount the SD BOOT partition at /boot, apply the persistent
 # MAC address and SSH keys from it, and write /boot/boot.log so the boot
 # can be diagnosed without a serial cable (pull the card, read the file).
@@ -42,7 +46,7 @@ setup_mac() {
 }
 
 setup_keys() {
-	# Validate and import only supported SSH public keys.
+	# On every boot, add valid supported SSH public keys and keep existing keys.
 	/usr/bin/mujina-s9-keys --import
 }
 

@@ -1,6 +1,10 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 RealBusinessCat and Mujina contributors
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 # mujina-s9 first-boot defaults: headless DHCP client, no DHCP server,
 # SSH with a password or public keys.
 set -eu
@@ -39,12 +43,18 @@ uci -q commit dropbear
 
 # The image ships the default root password as a hash.
 # Preserve any existing password, including a password transferred to NAND.
-current_hash=$(awk -F: '$1 == "root" { print $2 }' /etc/shadow)
-if [ -z "$current_hash" ]; then
+current_hash=""
+if [ -f /etc/shadow ]; then
+	current_hash=$(awk -F: '$1 == "root" { print $2 }' /etc/shadow)
+else
+	: > /etc/shadow
+fi
+if [ -z "$current_hash" ] || [ "$current_hash" = x ]; then
 	IFS= read -r default_hash < /etc/mujina-default-root-hash
 	awk -F: -v OFS=: 'NR == FNR { h = $0; next }
-		$1 == "root" { $2 = h }
-		{ print }' /etc/mujina-default-root-hash /etc/shadow > /etc/shadow.mujina
+		$1 == "root" { $2 = h; found = 1 }
+		{ print }
+		END { if (!found) print "root:" h ":0:0:99999:7:::" }' 		/etc/mujina-default-root-hash /etc/shadow > /etc/shadow.mujina
 	chmod 600 /etc/shadow.mujina
 	mv /etc/shadow.mujina /etc/shadow
 fi

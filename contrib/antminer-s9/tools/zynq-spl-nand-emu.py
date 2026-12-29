@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 """Minimal Zynq-7010 + Micron MT29F2G08ABAEA (on-die ECC) model for running the
 U-Boot SPL NAND boot path in Unicorn, without hardware.
 

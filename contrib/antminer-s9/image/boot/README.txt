@@ -6,6 +6,12 @@ Files you may edit on this partition:
   authorized_keys   Optional way to set up SSH: put your SSH public key(s)
                     here before first boot. Valid Ed25519, RSA (2048+ bits)
                     and ECDSA keys are imported; invalid keys are ignored.
+                    Every boot adds new keys to /etc/dropbear/authorized_keys
+                    and keeps existing keys, including keys added over SSH.
+                    To remove a key, edit the miner's
+                    /etc/dropbear/authorized_keys, not this SD file. Deleting
+                    it only here does not revoke it. Remove it here too, or
+                    the next boot will add it again.
   mac-address.txt   Created on first boot: the miner's Ethernet MAC
                     address. Edit it to use a different address.
 

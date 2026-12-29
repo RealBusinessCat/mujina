@@ -1,4 +1,8 @@
 #!/bin/sh
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 # Tests for pin-mac.sh. Run: sh pin-mac.test.sh [path/to/pin-mac.sh]
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)

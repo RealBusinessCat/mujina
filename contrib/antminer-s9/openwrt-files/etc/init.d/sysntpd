@@ -1,6 +1,10 @@
 #!/bin/sh /etc/rc.common
 # Copyright (C) 2011 OpenWrt.org
 # SPDX-License-Identifier: GPL-2.0-only
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 # From OpenWrt package/utils/busybox/files/sysntpd. Modified 2026-12 for the
 # Mujina S9 rootfs overlay: jail ntpd only when the kernel has PID namespaces,
 # and always drop privileges.

@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 # Tests for SSH key import and login settings. All files are redirected to a temporary directory.
 import base64, ctypes, ctypes.util, os, struct, subprocess, sys, tempfile
 import unittest
@@ -54,6 +58,12 @@ void __syslog_chk(int priority, int flag, const char *fmt, ...) {
 }
 """)
 subprocess.run(["cc", "-shared", "-fPIC", "-o", str(WORK / "log.so"), str(hook)], check=True)
+# AddressSanitizer's runtime must be first in the loaded library list.
+PRELOAD = str(WORK / "log.so")
+for line in subprocess.run(["ldd", BIN], text=True, capture_output=True).stdout.splitlines():
+    parts = line.split()
+    if len(parts) >= 3 and parts[0].startswith("libasan.so") and parts[1] == "=>":
+        PRELOAD = parts[2] + ":" + PRELOAD
 
 REPO = HERE.parents[2]
 FS = HERE.parent / "image/rootfs"
@@ -70,7 +80,7 @@ class LoginTest(unittest.TestCase):
         self.set_hash(self.default)
         self.env = dict(os.environ, MUJINA_KEYS_TEST_ROOT=str(self.base),
                         MUJINA_LOGIN_TEST_ROOT=str(self.base),
-                        MUJINA_TEST_LOG=str(self.base / "log"), LD_PRELOAD=str(WORK / "log.so"))
+                        MUJINA_TEST_LOG=str(self.base / "log"), LD_PRELOAD=PRELOAD)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -115,6 +125,14 @@ class LoginTest(unittest.TestCase):
         self.assertEqual((self.base / "etc/shadow").read_text().split(":")[1], self.default)
         self.assertEqual((self.base / "etc/shadow").stat().st_mode & 0o777, 0o600)
         self.assertIn("daemon:*:", (self.base / "etc/shadow").read_text())
+        (self.base / "etc/shadow").unlink()
+        self.defaults()
+        self.assertEqual((self.base / "etc/shadow").read_text().split(":")[1], self.default)
+        (self.base / "etc/shadow").write_text("daemon:*:19000::::::\n")
+        self.defaults()
+        shadow = (self.base / "etc/shadow").read_text()
+        self.assertIn("daemon:*:", shadow)
+        self.assertIn("root:" + self.default + ":", shadow)
 
     def test_warning_default_and_changed(self):
         self.assertEqual(self.warning(), WARNING + "\n")
@@ -219,10 +237,91 @@ failsafe_shell || true
         self.assertEqual((self.base / "etc/dropbear/authorized_keys").stat().st_mode & 0o777, 0o600)
         self.assertEqual((self.base / "etc/shadow").read_text(), before)
         self.assertEqual(self.warning(), WARNING + "\n")
-        # A later SD file containing valid keys replaces the imported list.
+        # A later SD file adds its valid keys and keeps previously imported keys.
         (self.base / "boot/authorized_keys").write_text(ED2 + "\n")
         self.assertEqual(self.cli("--import").returncode, 0)
-        self.assertEqual(self.installed(), ED2 + "\n")
+        self.assertEqual(self.installed(), ED1 + "\n" + RSA + "\n" + EC + "\n" + ED2 + "\n")
+
+    def test_every_boot_merges_and_preserves_installed_keys(self):
+        installed = self.base / "etc/dropbear/authorized_keys"
+        sd = self.base / "boot/authorized_keys"
+        existing = "# added over SSH\n" + ED2 + " laptop"
+        installed.write_bytes(existing.encode())
+        sd.write_text(ED1 + " first\ninvalid\n" + ED1 + " duplicate\n" + ED2 + " other comment\n")
+        self.assertEqual(self.cli("--import").returncode, 0)
+        expected = existing + "\n" + ED1 + "\n"
+        self.assertEqual(installed.read_bytes(), expected.encode())
+        inode = installed.stat().st_ino
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(installed.read_bytes(), expected.encode())
+        self.assertEqual(installed.stat().st_ino, inode)
+
+        # A key added over SSH survives another boot, even with the original SD file.
+        installed.write_text(expected + EC + "\n")
+        sd.write_text(RSA + "\n")
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(installed.read_text(), expected + EC + "\n" + RSA + "\n")
+        sd.unlink()
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(installed.read_text(), expected + EC + "\n" + RSA + "\n")
+
+        # Removing a key requires editing the installed file on the miner.
+        installed.write_text(EC + "\n")
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(installed.read_text(), EC + "\n")
+        boot = (FS / "etc/init.d/mujina-bootlog").read_text()
+        section = boot[boot.index("\nboot() {"):boot.index("\nstart() {")]
+        self.assertIn("setup_keys", section)
+        self.assertIn("/usr/bin/mujina-s9-keys --import", boot)
+
+    def test_restricted_installed_key_stays_restricted(self):
+        existing = 'from="192.0.2.1" ' + ED1 + " restricted\n"
+        installed = self.base / "etc/dropbear/authorized_keys"
+        installed.write_text(existing)
+        (self.base / "boot/authorized_keys").write_text(ED1 + "\n")
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(installed.read_text(), existing)
+
+    def test_large_merged_key_files(self):
+        first = [public_key("ssh-ed25519", i.to_bytes(32, "big")) for i in range(200)]
+        second = [public_key("ssh-ed25519", i.to_bytes(32, "big")) for i in range(200, 400)]
+        sd = self.base / "boot/authorized_keys"
+        sd.write_text("\n".join(first) + "\n")
+        self.assertEqual(self.cli("--import").returncode, 0)
+        sd.write_text("\n".join(second) + "\n")
+        self.assertEqual(self.cli("--import").returncode, 0)
+        expected = "\n".join(first + second) + "\n"
+        self.assertGreater(len(expected), 16384)
+        self.assertEqual(self.installed(), expected)
+        self.assertEqual(self.cli("--import").returncode, 0)
+        self.assertEqual(self.installed(), expected)
+        result = self.cli("--merge-keys")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, expected)
+
+        installed = self.base / "etc/dropbear/authorized_keys"
+        full = "#" + "a" * (128 * 1024 - 20) + "\n"
+        installed.write_text(full)
+        sd.write_text(ED1 + "\n")
+        self.assertEqual(self.cli("--import").returncode, 1)
+        self.assertEqual(installed.read_text(), full)
+        result = self.cli("--merge-keys")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+
+    def test_unreadable_installed_keys_are_not_overwritten(self):
+        installed = self.base / "etc/dropbear/authorized_keys"
+        (self.base / "boot/authorized_keys").write_text(ED1 + "\n")
+        installed.write_bytes(ED2.encode() + b"\x00\n")
+        self.assertEqual(self.cli("--import").returncode, 1)
+        self.assertEqual(installed.read_bytes(), ED2.encode() + b"\x00\n")
+        installed.unlink()
+        other = self.base / "other"
+        other.write_text(ED2 + "\n")
+        installed.symlink_to(other)
+        self.assertEqual(self.cli("--import").returncode, 1)
+        self.assertTrue(installed.is_symlink())
+        self.assertEqual(other.read_text(), ED2 + "\n")
 
     def test_generated_openssh_key(self):
         path = self.base / "generated"
@@ -269,6 +368,15 @@ failsafe_shell || true
         self.assertEqual(self.cli().returncode, 2)
         self.assertFalse((FS / "etc/init.d/mujina-setup").exists())
         self.assertFalse((HERE.parent / "setup").exists())
+
+    def test_merge_documented(self):
+        for name in ("README.md", "BUILD.md", "RELEASE-NOTES.md",
+                     "contrib/antminer-s9/image/README.md",
+                     "contrib/antminer-s9/image/boot/README.txt", "docs/antminer-s9.md"):
+            with self.subTest(name=name):
+                text = " ".join((REPO / name).read_text().replace(">", " ").split())
+                self.assertIn("/etc/dropbear/authorized_keys", text)
+                self.assertRegex(text.lower(), r"every boot")
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

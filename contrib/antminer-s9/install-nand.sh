@@ -1,5 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 #
 # install-nand.sh: permanent microSD-to-NAND installer for Mujina on the
 # Antminer S9 (Zynq-7010 control board).
@@ -512,18 +516,7 @@ build_wipe_plan() {
 	awk -F '\t' '$4 == "u-boot-env" { found=1 } END { exit !found }' "$TMPDIR_WORK/mtd.tsv" ||
 		die "expected MTD partition 'u-boot-env' not found; cannot guarantee a clean install"
 
-	# Check transfer tools before erasing anything.
-	if [ -z "$MAP_FILE" ] && [ -e "$SHADOW_FILE" ]; then
-		[ -r "$SHADOW_FILE" ] && [ -r "$DEFAULT_HASH_FILE" ] ||
-			die "cannot read the current password or default password hash; NAND has not been changed"
-	fi
 	# An attached UBI device could write old data back after the erase.
-	if [ -s "$BOOT_DIR/authorized_keys" ] || [ -s "$KEY_FALLBACK" ] || has_current_password; then
-		for cmd in ubiattach ubidetach mount umount "$SETUP_TOOL"; do
-			command -v "$cmd" >/dev/null 2>&1 || die "missing required tool for copying credentials to NAND: $cmd"
-		done
-	fi
-
 	for ubi in "$SYSFS_UBI_DIR"/ubi[0-9]*; do
 		[ ! -e "$ubi" ] || die "a UBI device is attached ($ubi); detach it before installing to NAND"
 	done
@@ -742,7 +735,7 @@ confirm_erase() {
 	printf 'ECC during backup: %s uncorrectable, %s corrected bitflip(s) (nanddump-*.log).\n' \
 		"$BACKUP_UNCORRECTABLE" "$BACKUP_CORRECTED"
 	printf 'Copy it to your computer and check it before NAND is erased, for example:\n'
-	printf '  scp -r root@<miner>:%s ./%s\n' "$BACKUP_DIR" "$backup_name"
+	printf '  scp -O -r root@<miner>:%s ./%s\n' "$BACKUP_DIR" "$backup_name"
 	printf '  cd %s && sha256sum -c SHA256SUMS\n' "$backup_name"
 	printf 'RESTORE-MAP.txt in the backup lists which file belongs to which partition.\n\n'
 	if [ "$ASSUME_YES" -eq 1 ]; then
@@ -791,28 +784,32 @@ read_sysfs_uint() {
 	fi
 }
 
-# Verify kernel NAND ECC strength (Antminer S9 Micron NAND requires 4-bit/512B
-# on-die ECC so BootROM, U-Boot SPL, U-Boot, and Linux all agree on OOB layout).
+# Require 4-bit ECC per 512 bytes on every partition that will be written or erased.
+check_ecc_partition() {
+	ecc_dev=$1
+	ecc_name=$2
+	ecc_str=$(read_sysfs_uint "$SYSFS_MTD_DIR/$ecc_dev/ecc_strength")
+	ecc_step=$(read_sysfs_uint "$SYSFS_MTD_DIR/$ecc_dev/ecc_step_size")
+	if [ "$ecc_str" != "4" ] || [ "$ecc_step" != "512" ]; then
+		if [ "$ALLOW_WEAK_ECC" -eq 1 ]; then
+			warn "$ecc_dev ($ecc_name): NAND ECC is '${ecc_str:-unknown}'-bit / ${ecc_step:-unknown} B; continuing only because --allow-weak-ecc was given"
+			ecc_unverified=1
+		else
+			die "kernel reports ${ecc_str:-unknown}-bit NAND ECC per ${ecc_step:-unknown} B on $ecc_dev ($ecc_name); Antminer S9 requires 4-bit on-die ECC per 512 B (enable nand-ecc-mode = \"on-die\" in DTB, or pass --allow-weak-ecc to override)"
+		fi
+	fi
+}
+
 check_nand_ecc() {
-	ecc_logged=0
+	ecc_unverified=0
 	while IFS="$(printf '\t')" read -r mtd_dev part_name part_size erase_size fname payload_path payload_size expected_sha; do
-		ecc_str=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_strength")
-		[ -n "$ecc_str" ] || continue
-		ecc_step=$(read_sysfs_uint "$SYSFS_MTD_DIR/$mtd_dev/ecc_step_size")
-		if [ "$ecc_str" -lt 4 ] && [ "$ALLOW_WEAK_ECC" -eq 0 ]; then
-			die "kernel reports ${ecc_str}-bit NAND ECC on $mtd_dev ($part_name); Antminer S9 requires 4-bit on-die ECC (enable nand-ecc-mode = \"on-die\" in DTB, or pass --allow-weak-ecc to override)"
-		fi
-		if [ "$ecc_logged" -eq 0 ]; then
-			if [ -n "$ecc_step" ]; then
-				info "NAND ECC verified: ${ecc_str}-bit / ${ecc_step} B"
-			else
-				info "NAND ECC verified: ${ecc_str}-bit"
-			fi
-			ecc_logged=1
-		fi
+		check_ecc_partition "$mtd_dev" "$part_name"
 	done < "$TMPDIR_WORK/plan.tsv"
-	if [ "$ecc_logged" -eq 0 ]; then
-		warn "the kernel does not report NAND ECC strength in $SYSFS_MTD_DIR; cannot confirm 4-bit ECC"
+	while IFS="$(printf '\t')" read -r mtd_dev part_size erase_size part_name; do
+		check_ecc_partition "$mtd_dev" "$part_name"
+	done < "$TMPDIR_WORK/wipe.tsv"
+	if [ "$ecc_unverified" -eq 0 ]; then
+		info "NAND ECC verified: 4-bit / 512 B"
 	fi
 }
 
@@ -899,38 +896,143 @@ flash_nand() {
 	done < "$TMPDIR_WORK/plan.tsv"
 }
 
-# Return a changed password hash or an explicit password lock.
-# The default password needs no transfer because the new NAND image has it.
-current_password_hash() {
-	[ -r "$SHADOW_FILE" ] || return 0
-	[ -r "$DEFAULT_HASH_FILE" ] || return 1
-	awk -F: 'NR == FNR { d = $0; next }
-		$1 == "root" {
-			h = $2
-			if (h != "" && h != "x" && h != d) print h
-		}' "$DEFAULT_HASH_FILE" "$SHADOW_FILE"
+write_credential_awk() {
+cat > "$TMPDIR_WORK/credentials.awk" <<'AWK'
+# Only accept password hash formats supported by the image's login programs.
+function cryptchars(v, n, min,    i) {
+	if (length(v) < min || (n > 0 && length(v) > n)) return 0
+	for (i = 1; i <= length(v); i++)
+		if (index("./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz", substr(v, i, 1)) == 0)
+			return 0
+	return 1
+}
+function valid_hash(h,    a, n, salt, digest, first) {
+	if (substr(h, 1, 1) != "$") return cryptchars(h, 13, 13)
+	# Use a literal separator for compatibility with different awk versions.
+	normalized = h
+	gsub(/[$]/, "#", normalized)
+	n = split(normalized, a, "#")
+	first = 3
+	if (n < 4 || a[1] != "") return 0
+	if ((a[2] == "5" || a[2] == "6") && n == 5) {
+		if (a[3] !~ /^rounds=[0-9]+$/) return 0
+		first = 4
+	} else if (a[2] == "2a" || a[2] == "2b" || a[2] == "2x" || a[2] == "2y") {
+		return n == 4 && a[3] ~ /^[0-9][0-9]$/ && cryptchars(a[4], 53, 53)
+	} else if (n != 4) return 0
+	salt = a[first]
+	digest = a[first + 1]
+	if (a[2] == "1") return cryptchars(salt, 8, 0) && cryptchars(digest, 22, 22)
+	if (a[2] == "5") return cryptchars(salt, 16, 0) && cryptchars(digest, 43, 43)
+	if (a[2] == "6") return cryptchars(salt, 16, 0) && cryptchars(digest, 86, 86)
+	return 0
+}
+function locked_hash(h) {
+	return h == "!" || h == "!!" || h == "*" || (substr(h, 1, 1) == "!" && valid_hash(substr(h, 2)))
+}
+BEGIN { FS = ":" }
+$1 == "root" {
+	count++
+	if (NF < 2 || NF > 9) bad = 1
+	h = $2
+}
+END {
+	if (count != 1 || bad) print "corrupt"
+	else if (valid_hash(h)) print "password:" h
+	else if (locked_hash(h)) print "locked:" h
+	else if (h == "" || h == "x") print "empty"
+	else print "corrupt"
+}
+AWK
 }
 
-# Carry only the owner's current login credentials into the new NAND system.
-# Keys on the SD card and keys already installed are validated and merged.
-# With no changed password or keys, NAND keeps the image's default password.
+# Classify a shadow file. Output contains the hash and must only be captured.
+classify_shadow() {
+	if [ ! -f "$1" ] || [ ! -r "$1" ]; then
+		printf 'corrupt\n'
+		return 0
+	fi
+	original_size=$(wc -c < "$1")
+	clean_size=$(tr -d '\000\001-\010\013\014\016-\037\177' < "$1" | wc -c)
+	if [ "$original_size" -ne "$clean_size" ]; then
+		printf 'corrupt\n'
+		return 0
+	fi
+	awk -f "$TMPDIR_WORK/credentials.awk" "$1"
+}
+
+# Decide which credentials NAND will receive before erasing anything.
+prepare_nand_credentials() {
+	[ -z "$MAP_FILE" ] || return 0
+	for cmd in ubiattach ubidetach mount umount awk tr cmp "$SETUP_TOOL"; do
+		command -v "$cmd" >/dev/null 2>&1 || die "missing required tool for copying credentials to NAND: $cmd"
+	done
+	write_credential_awk
+	key_src="$TMPDIR_WORK/nand-keys"
+	hash_file="$TMPDIR_WORK/nand-password"
+	(
+		umask 077
+		: > "$key_src"
+		: > "$hash_file"
+	)
+	default_login=""
+	if [ -f "$DEFAULT_HASH_FILE" ] && [ -r "$DEFAULT_HASH_FILE" ]; then
+		IFS= read -r default_login < "$DEFAULT_HASH_FILE" || :
+	fi
+	(umask 077; printf 'root:%s:0:0:99999:7:::\n' "$default_login" > "$TMPDIR_WORK/default-shadow")
+	case "$(classify_shadow "$TMPDIR_WORK/default-shadow")" in
+		password:*) ;;
+		*) die "the default password hash file $DEFAULT_HASH_FILE is missing or invalid; NAND has not been changed" ;;
+	esac
+
+	"$SETUP_TOOL" --merge-keys "$BOOT_DIR/authorized_keys" "$KEY_FALLBACK" > "$key_src" ||
+		die "cannot read or merge the installed SSH keys; no existing keys were removed and NAND has not been changed"
+
+	source_class=$(classify_shadow "$SHADOW_FILE")
+	selected=$default_login
+	case "$source_class" in
+		password:*)
+			selected=${source_class#password:}
+			if [ "$selected" = "$default_login" ]; then
+				credential_note="NAND uses the default root password"
+			else
+				credential_note="NAND keeps the changed root password"
+			fi
+			;;
+		locked:*)
+			if [ -s "$key_src" ]; then
+				selected=${source_class#locked:}
+				credential_note="NAND keeps password login locked and uses the transferred SSH keys"
+			else
+				credential_note="NAND uses the default root password because the current password is locked and no valid SSH key exists"
+			fi
+			;;
+		empty)
+			credential_note="NAND uses the default root password because the current password is empty" ;;
+		*)
+			credential_note="NAND uses the default root password because the current shadow file is missing or corrupt" ;;
+	esac
+	(umask 077; printf '%s\n' "$selected" > "$hash_file")
+}
+
+announce_nand_credentials() {
+	if [ -n "$MAP_FILE" ]; then
+		warn "custom --map writes partitions exactly as supplied; it preserves the credentials inside those payloads and does not transfer current credentials"
+		return 0
+	fi
+	if [ "$(cat "$TMPDIR_WORK/nand-password")" = "$default_login" ]; then
+		warn "$credential_note"
+		printf '%s\n' 'SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.' >&2
+	else
+		info "$credential_note"
+	fi
+}
+
+# Write the selected credentials to every default NAND installation and verify them.
 provision_nand_keys() {
 	[ -z "$MAP_FILE" ] || return 0
 	key_src="$TMPDIR_WORK/nand-keys"
 	hash_file="$TMPDIR_WORK/nand-password"
-	: > "$key_src"
-	current_password_hash > "$hash_file" ||
-		die "NAND was written, but reading the current password failed; keep booting from SD"
-
-	if [ -s "$BOOT_DIR/authorized_keys" ] || [ -s "$KEY_FALLBACK" ]; then
-		"$SETUP_TOOL" --merge-keys "$BOOT_DIR/authorized_keys" "$KEY_FALLBACK" > "$key_src" ||
-			die "NAND was written, but reading SSH keys failed; keep booting from SD"
-	fi
-	if [ ! -s "$key_src" ] && [ ! -s "$hash_file" ]; then
-		info "no SSH key or changed password found; NAND uses the default root password"
-		return 0
-	fi
-
 	root_dev=$(awk -F '\t' '$4 == "rootfs" { print $1 }' "$TMPDIR_WORK/mtd.tsv")
 	root_num=${root_dev#mtd}
 	key_mnt="$TMPDIR_WORK/nand-root"
@@ -940,30 +1042,69 @@ provision_nand_keys() {
 	fi
 	key_ok=1
 	if mount -t ubifs -o rw "$DEV_DIR/ubi7_0" "$key_mnt"; then
-		if [ -d "$key_mnt/boot" ] && [ ! -L "$key_mnt/boot" ] &&
-		   [ -d "$key_mnt/etc" ] && [ ! -L "$key_mnt/etc" ] &&
-		   [ ! -L "$key_mnt/boot/authorized_keys" ] &&
-		   [ ! -L "$key_mnt/etc/dropbear" ] &&
-		   [ ! -L "$key_mnt/etc/dropbear/authorized_keys" ] &&
-		   [ -f "$key_mnt/etc/shadow" ] && [ ! -L "$key_mnt/etc/shadow" ] ; then
+		if [ -d "$key_mnt/etc" ] && [ ! -L "$key_mnt/etc" ] &&
+		   [ ! -L "$key_mnt/etc/shadow" ] &&
+		   { [ ! -e "$key_mnt/etc/shadow" ] || [ -f "$key_mnt/etc/shadow" ]; } &&
+		   [ ! -L "$key_mnt/etc/dropbear" ]; then
 			(
 				# The shell ignores set -e here because this subshell is in a conditional.
 				umask 077
+				target_class=$(classify_shadow "$key_mnt/etc/shadow") || exit 1
+				case "$target_class" in
+					password:*) ;;
+					locked:*)
+						case "$(cat "$hash_file")" in
+							'!'*|'*') ;;
+							*) warn "repairing the missing or unusable root password entry in the NAND shadow file" ;;
+						esac ;;
+					*) warn "repairing the missing or unusable root password entry in the NAND shadow file" ;;
+				esac
+				if [ -f "$key_mnt/etc/shadow" ] && [ -r "$key_mnt/etc/shadow" ]; then
+					tr -d '\000\001-\010\013\014\016-\037\177' < "$key_mnt/etc/shadow" > "$TMPDIR_WORK/target-shadow" || exit 1
+					echo >> "$TMPDIR_WORK/target-shadow" || exit 1
+				else
+					: > "$TMPDIR_WORK/target-shadow" || exit 1
+				fi
+				# Read hashes from files so they never appear in a command line.
+				awk -F: 'NR == FNR { h = $0; next }
+					$1 != "root" && NF == 9 { print }
+					END { print "root:" h ":0:0:99999:7:::" }' \
+					"$hash_file" "$TMPDIR_WORK/target-shadow" > "$TMPDIR_WORK/new-shadow" || exit 1
+				rm -f "$key_mnt/etc/shadow.setup" || exit 1
+				cp "$TMPDIR_WORK/new-shadow" "$key_mnt/etc/shadow.setup" &&
+				chmod 600 "$key_mnt/etc/shadow.setup" &&
+				mv -f "$key_mnt/etc/shadow.setup" "$key_mnt/etc/shadow" || exit 1
+
+				target_keys="$key_mnt/etc/dropbear/authorized_keys"
+				[ ! -L "$target_keys" ] || exit 1
 				if [ -s "$key_src" ]; then
 					mkdir -p "$key_mnt/etc/dropbear" &&
-					chmod 700 "$key_mnt/etc/dropbear" &&
-					cp "$key_src" "$key_mnt/boot/authorized_keys" &&
-					cp "$key_src" "$key_mnt/etc/dropbear/authorized_keys" &&
-					chmod 600 "$key_mnt/boot/authorized_keys" "$key_mnt/etc/dropbear/authorized_keys" || exit 1
+					chmod 700 "$key_mnt/etc/dropbear" || exit 1
+					# Keep any entries already present on the target filesystem.
+					: > "$TMPDIR_WORK/target-keys" || exit 1
+					if [ -e "$target_keys" ]; then
+						[ -f "$target_keys" ] || exit 1
+						cat "$target_keys" > "$TMPDIR_WORK/target-keys" || exit 1
+						if [ -s "$target_keys" ] && [ "$(tail -c 1 "$target_keys" | wc -l)" -eq 0 ]; then
+							echo >> "$TMPDIR_WORK/target-keys" || exit 1
+						fi
+					fi
+					cat "$key_src" >> "$TMPDIR_WORK/target-keys" || exit 1
+					rm -f "$key_mnt/etc/dropbear/authorized_keys.setup" || exit 1
+					cp "$TMPDIR_WORK/target-keys" "$key_mnt/etc/dropbear/authorized_keys.setup" &&
+					chmod 600 "$key_mnt/etc/dropbear/authorized_keys.setup" &&
+					mv -f "$key_mnt/etc/dropbear/authorized_keys.setup" "$target_keys" || exit 1
+					cmp -s "$TMPDIR_WORK/target-keys" "$target_keys" || exit 1
 				fi
-				if [ -s "$hash_file" ]; then
-					# Read the hash from a file so it never appears in a command line.
-					awk -F: -v OFS=: 'NR == FNR { h = $0; next }
-						$1 == "root" { $2 = h }
-						{ print }' "$hash_file" "$key_mnt/etc/shadow" > "$key_mnt/etc/shadow.setup" &&
-					chmod 600 "$key_mnt/etc/shadow.setup" &&
-					mv "$key_mnt/etc/shadow.setup" "$key_mnt/etc/shadow" || exit 1
-				fi
+
+				final_class=$(classify_shadow "$key_mnt/etc/shadow") || exit 1
+				cmp -s "$TMPDIR_WORK/new-shadow" "$key_mnt/etc/shadow" || exit 1
+				case "$final_class" in
+					password:*) ;;
+					locked:*) [ -s "$target_keys" ] || exit 1 ;;
+					*) exit 1 ;;
+				esac
+				exit 0
 			) || key_ok=0
 		else
 			key_ok=0
@@ -974,9 +1115,8 @@ provision_nand_keys() {
 		key_ok=0
 	fi
 	ubidetach -d 7 "$DEV_DIR/ubi_ctrl" || key_ok=0
-	rm -f "$key_src" "$hash_file"
 	[ "$key_ok" -eq 1 ] || die "NAND was written, but copying credentials failed; keep booting from SD"
-	info "copied current login credentials to NAND"
+	info "copied and verified login credentials on NAND"
 }
 
 main() {
@@ -987,8 +1127,10 @@ main() {
 	parse_proc_mtd
 	build_and_verify_plan
 	check_nand_ecc
+	prepare_nand_credentials
 	check_backup_target
 	print_plan
+	announce_nand_credentials
 
 	if [ "$DRY_RUN" -eq 1 ]; then
 		info "DRY RUN: no backups were written and no NAND blocks were erased or flashed."

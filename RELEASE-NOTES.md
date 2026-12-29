@@ -9,8 +9,37 @@ accept the default root password, and SSH key login remains available.
 
 The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 
-Optional SD-card SSH key import works as in RC2. Installing to NAND carries
-over a changed password hash and any SSH keys.
+On every boot, the miner adds valid SD keys to
+`/etc/dropbear/authorized_keys` and keeps all existing keys, including those
+added later over SSH. To remove a key, edit the miner's
+`/etc/dropbear/authorized_keys`, not the SD file. Deleting it only from SD does
+not revoke it; remove it from SD as well so that the next boot does not add it again.
+
+Every default NAND installation mounts the new NAND filesystem, writes the
+login credentials and checks the result:
+
+| Current SD password | NAND password |
+|---|---|
+| A valid changed password hash | The same changed password hash |
+| The default password | The default password, with a warning |
+| Locked, with at least one valid SSH key | Locked; the transferred SSH keys provide access |
+| Locked, with no valid SSH key | The default password, with a warning |
+| Empty, missing, unreadable or corrupt shadow file | The default password, with a warning |
+
+Installed keys and new valid SD keys are merged into NAND
+`/etc/dropbear/authorized_keys` in every case. A missing or corrupt NAND
+`/etc/shadow` is recreated with the selected password. If the default password
+hash file is missing or invalid, or the installed SSH keys cannot be read,
+the installer stops before erasing NAND. If writing or verifying NAND
+credentials fails, the installer reports failure; keep booting from SD.
+A custom `--map` restore writes its payloads exactly as supplied and keeps
+the credentials stored in those backup payloads.
+The installer does not copy pool settings or SSH server configuration.
+
+The SSH NAND backup procedure is in [docs/nand-ssh-backup.md](docs/nand-ssh-backup.md).
+The installer's dry run requires 4-bit ECC per 512 bytes on every affected
+NAND partition. See BUILD.md for how the root filesystem is written and for
+the checks to perform on the first NAND boot.
 
 ## No warranty
 

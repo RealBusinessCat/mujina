@@ -85,6 +85,12 @@ Ed25519, RSA (2048 bits or more) and ECDSA keys. Invalid keys are ignored
 and logged without their contents. Installing to NAND carries over a changed
 password hash and any SSH keys; if neither exists, NAND uses the same default.
 
+On every boot, the miner adds valid SD keys to
+`/etc/dropbear/authorized_keys` and keeps all existing keys, including those
+added later over SSH. To remove a key, edit the miner's
+`/etc/dropbear/authorized_keys`, not the SD file. Deleting it only from SD does
+not revoke it; remove it from SD as well so that the next boot does not add it again.
+
 The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 
 See [BUILD.md](BUILD.md#first-access) and [RELEASE-NOTES.md](RELEASE-NOTES.md).

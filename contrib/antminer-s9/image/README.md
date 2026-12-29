@@ -95,6 +95,11 @@ Sudo is needed to read protected files such as `/etc/shadow`.
   Optionally, copy your SSH public key to `authorized_keys` at the top of
   the SD card's FAT boot partition before first boot. The miner imports valid
   Ed25519, RSA (2048 bits or more) and ECDSA keys and ignores invalid ones.
+  On every boot, the miner adds valid SD keys to
+  `/etc/dropbear/authorized_keys` and keeps all existing keys, including those
+  added later over SSH. To remove a key, edit the miner's
+  `/etc/dropbear/authorized_keys`, not the SD file. Deleting it only from SD does
+  not revoke it; remove it from SD as well so that the next boot does not add it again.
   See [BUILD.md](../../../BUILD.md#first-access).
 - **Local API.** The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 - **No firewall.** The image runs no firewall. Never forward port 22 or 80 to the internet, and never put the miner on a guest, public or shared network.

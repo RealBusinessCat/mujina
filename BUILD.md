@@ -31,7 +31,16 @@ The API binds to localhost (127.0.0.1) by default. Exposing it to the network is
    Put one key on each line if you want several keys.
 3. Boot the miner and connect with `ssh root@mujina-s9`.
 
-The miner imports valid keys from `/boot/authorized_keys` before SSH starts.
+On every boot, before SSH starts, the miner adds valid keys from
+`/boot/authorized_keys` to `/etc/dropbear/authorized_keys` that are not already
+there. Existing entries, including keys added later over SSH, are preserved.
+If the merged installed file would exceed 128 KiB, or the installed file cannot
+be read, the import fails and leaves the installed file unchanged.
+
+To remove a key, edit the miner's `/etc/dropbear/authorized_keys`, not the SD
+file. Deleting a key only from the SD card does not revoke it. If the same key
+remains on the SD card, the next boot adds it again, so remove it from both
+files to revoke it permanently.
 It accepts OpenSSH Ed25519, RSA (2048 bits or more) and ECDSA
 (P-256, P-384, P-521) public keys. Key options such as `command=` are not
 supported, and key comments are discarded. Invalid keys are logged by line
@@ -52,13 +61,10 @@ The serial console still requires the root password.
 Edit `mujina.env` on the SD boot partition to set your pool. The shipped
 pool URL and user are empty, so the miner does not mine until you set them.
 
-If you lose access to SSH, power off and replace `authorized_keys` on the SD
-card from a computer, then boot from that card. At SD boot, a file containing
-valid keys replaces the previously imported SSH keys. Include every key you
-still want to use.
-To remove an SSH key completely, edit both `/boot/authorized_keys` and
-`/etc/dropbear/authorized_keys`; the NAND installer combines valid keys
-from both files.
+If you lose access to SSH, power off and add a new public key to
+`authorized_keys` on the SD card from a computer, then boot from that card.
+The new key is added without removing existing keys.
+
 The boot partition is FAT and anyone holding the card can change it, so keep
 physical access to the miner and card under control.
 
@@ -170,6 +176,8 @@ reboot before starting the miner again.
 Boot from SD and log in over SSH. Read the NAND installation and backup
 instructions in
 [docs/antminer-s9.md](docs/antminer-s9.md#permanent-nand-installation).
+For a backup copied to another computer, follow
+[the SSH NAND backup procedure](docs/nand-ssh-backup.md).
 The default backup needs an additional partition with at least 300 MiB
 free because NAND is 256 MiB.
 
@@ -182,10 +190,25 @@ The default installer erases every NAND partition, including
 `u-boot-env` and any separate saved-settings or overlay partition, before
 writing the new system. U-Boot then uses its built-in default environment.
 NAND starts with a fresh UBIFS filesystem and no pool configuration.
-The installer validates and combines the SSH public keys on the SD card with
-the keys already installed on the miner. It also copies a changed root
-password hash or a password lock. If there is no changed password and no key,
-NAND uses the default root account described above.
+Every default NAND installation mounts the new NAND filesystem, writes the
+login credentials and checks the result:
+
+| Current SD password | NAND password |
+|---|---|
+| A valid changed password hash | The same changed password hash |
+| The default password | The default password, with a warning |
+| Locked, with at least one valid SSH key | Locked; the transferred SSH keys provide access |
+| Locked, with no valid SSH key | The default password, with a warning |
+| Empty, missing, unreadable or corrupt shadow file | The default password, with a warning |
+
+Installed keys and new valid SD keys are merged into NAND
+`/etc/dropbear/authorized_keys` in every case. A missing or corrupt NAND
+`/etc/shadow` is recreated with the selected password. If the default password
+hash file is missing or invalid, or the installed SSH keys cannot be read,
+the installer stops before erasing NAND. If writing or verifying NAND
+credentials fails, the installer reports failure; keep booting from SD.
+A custom `--map` restore writes its payloads exactly as supplied and keeps
+the credentials stored in those backup payloads.
 The installer does not copy pool settings or SSH server configuration.
 
 The explicit `--map` option writes only the listed partitions and is
@@ -198,11 +221,44 @@ The SD image ends with 1 MiB of zeros after SquashFS, clearing the start
 of an old overlay. For a complete reset of a reused SD card, overwrite the
 whole card before writing the image.
 
+### Writing the UBI root filesystem
+
+The root filesystem is a complete UBI image made by `ubinize`: every used
+eraseblock already contains its UBI erase-counter and volume headers.
+`nandwrite -p` copies those bytes and pads the final page to 2048 bytes.
+Because the written bytes are unchanged, readback can be checked against the
+payload's SHA-256. This uses the same tools and procedure as the other
+NAND partitions.
+
+- **Erase counters:** this is a clean replacement of the NAND system.
+  `flash_erase` erases the partition first, and the new UBI image starts with
+  the counters stored by `ubinize` (normally zero). UBI reads those counters
+  when attaching, assigns the mean counter to remaining erased blocks, and
+  increments counters as it erases blocks later. Losing the previous counters
+  does not prevent attachment or later wear leveling, but it does lose the
+  history of earlier wear. `ubiformat` preserves that history; however, it
+  changes the written headers, preventing an exact SHA-256 readback comparison,
+  and would require adding another tool to the image. The simpler verified
+  write is retained for this reason.
+- **Bad blocks:** before erasing, the installer checks that each payload fits
+  in the space remaining after known bad blocks and bad-block-table blocks.
+  It does not erase the bad-block-table blocks at the end of the chip.
+  `flash_erase` skips bad blocks. `nandwrite` skips them by default and
+  `nanddump` skips the same blocks during readback. UBI also skips bad blocks
+  and maps logical eraseblocks to good physical blocks. A write error stops
+  the installation; `nandwrite` is not run with `--markbad`, so a newly failing
+  block stops the install rather than being marked bad automatically.
+- The first NAND boot must include the kernel-log check in
+  [docs/antminer-s9.md](docs/antminer-s9.md#first-nand-boot-check).
+  Cold boot from NAND has not yet been tested on hardware.
+
 ## Tests
 
 ```sh
 make -C contrib/antminer-s9/guard test
 make -C contrib/antminer-s9/ssh-keys test
+make -C contrib/antminer-s9/ssh-keys clean
+make -C contrib/antminer-s9/ssh-keys test CFLAGS='-std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined'
 for t in contrib/antminer-s9/*.test.sh; do sh "$t" || break; done
 ```
 
@@ -211,6 +267,15 @@ Python 3, a C compiler, libcrypt and ssh-keygen. Python is not installed on
 the miner. NAND installer tests also run the key importer on the build computer.
 
 ## Open issues
+
+Before a public release, these items remain open:
+
+- Prove that a full kernel and image build from the recipe reproduces the release image.
+- Expand the SBOM to cover the operating system image.
+- Sign `SHA256SUMS` after the owner decides which signing key to use.
+- Run a full CVE scan, including Dropbear 2026.95.
+- Update Dropbear when a release fixes CVE-2026-159627.
+
 
 These guard issues remain open and are unchanged in this release:
 

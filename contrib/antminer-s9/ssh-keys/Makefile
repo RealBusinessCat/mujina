@@ -1,4 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 # Build the SSH key importer for host tests or for ARMv7.
 CC ?= cc
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O2

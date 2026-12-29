@@ -1,5 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 # Tests for install-nand.sh. Run: sh install-nand.test.sh [path/to/install-nand.sh]
 set -u
 
@@ -114,9 +118,50 @@ DEFAULT_HASH=$(cat "$DEFAULT_FILE")
 # Direct test invocations must not inspect the build computer's credentials.
 export MUJINA_NAND_DEFAULT_HASH="$DEFAULT_FILE"
 export MUJINA_NAND_SHADOW="$T/no-shadow"
+export MUJINA_NAND_KEYS_TOOL="$T/setup"
 # Two structurally valid Ed25519 public keys, used only as test data.
 K1='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g'
 K2='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/'
+
+# Every installation checks ECC and mounts NAND to verify login credentials.
+for m in 0 1 2 3 4 5 6 7 8 9; do
+ mkdir -p "$T/sys/mtd$m"
+ printf '4\n' > "$T/sys/mtd$m/ecc_strength"
+ printf '512\n' > "$T/sys/mtd$m/ecc_step_size"
+done
+export MUJINA_NAND_SYSFS_MTD="$T/sys"
+
+cat > "$T/bin/ubiattach" <<'MOCK'
+#!/bin/sh
+[ "$#" -eq 5 ] || exit 1
+case "$5" in */ubi_ctrl) ;; *) exit 1 ;; esac
+printf 'ubiattach %s\n' "$*" >> "${MOCK_LOG%/*}/ubi.log"
+MOCK
+cat > "$T/bin/ubidetach" <<'MOCK'
+#!/bin/sh
+[ "$#" -eq 3 ] || exit 1
+case "$3" in */ubi_ctrl) ;; *) exit 1 ;; esac
+printf 'ubidetach %s\n' "$*" >> "${MOCK_LOG%/*}/ubi.log"
+MOCK
+cat > "$T/bin/mount" <<'MOCK'
+#!/bin/sh
+# Represent the mounted NAND filesystem with a symlink for this test.
+for last do :; done
+[ -z "${MOCK_MOUNT_FAIL:-}" ] || exit 1
+env=$(dirname "$MOCK_LOG")
+target=${MOCK_NAND_ROOT:-$env/nand-root}
+if [ ! -d "$target" ]; then
+ mkdir -p "$target/boot" "$target/etc"
+ printf 'root:%s:0:0:99999:7:::\n' "$(cat "$MUJINA_NAND_DEFAULT_HASH")" > "$target/etc/shadow"
+fi
+rmdir "$last"
+ln -s "$target" "$last"
+MOCK
+cat > "$T/bin/umount" <<'MOCK'
+#!/bin/sh
+rm "$1"
+MOCK
+chmod +x "$T/bin/ubiattach" "$T/bin/ubidetach" "$T/bin/mount" "$T/bin/umount"
 
 # Helper to build a fresh mock S9 SD-booted environment in $T/env_<name>.
 setup_env() {
@@ -168,6 +213,8 @@ EOF
 		sha256sum boot.bin u-boot.img system.bit.gz fit.itb rootfs.ubi > SHA256SUMS
 	)
 
+	# Individual tests may override parts of this environment's ECC information.
+	cp -a "$T/sys" "$envdir/sys"
 	: > "$envdir/mock.log"
 	printf '%s\n' "$envdir"
 }
@@ -621,31 +668,6 @@ if run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then bad "attached UB
 fi
 
 # Default installs transfer current credentials to NAND.
-cat > "$T/bin/ubiattach" <<'MOCK'
-#!/bin/sh
-[ "$#" -eq 5 ] || exit 1
-case "$5" in */ubi_ctrl) ;; *) exit 1 ;; esac
-printf 'ubiattach %s\n' "$*" >> "$MOCK_LOG"
-MOCK
-cat > "$T/bin/ubidetach" <<'MOCK'
-#!/bin/sh
-[ "$#" -eq 3 ] || exit 1
-case "$3" in */ubi_ctrl) ;; *) exit 1 ;; esac
-printf 'ubidetach %s\n' "$*" >> "$MOCK_LOG"
-MOCK
-cat > "$T/bin/mount" <<'MOCK'
-#!/bin/sh
-# Represent the mounted NAND filesystem with a symlink for this test.
-for last do :; done
-rmdir "$last"
-ln -s "$MOCK_NAND_ROOT" "$last"
-MOCK
-cat > "$T/bin/umount" <<'MOCK'
-#!/bin/sh
-rm "$1"
-MOCK
-chmod +x "$T/bin/ubiattach" "$T/bin/ubidetach" "$T/bin/mount" "$T/bin/umount"
-
 prep_nand() {
 	E=$(setup_env "$1")
 	mkdir -p "$E/nand-root/boot" "$E/nand-root/etc"
@@ -662,7 +684,7 @@ install_to_mock_nand() {
 
 check_nand_keys() {
 	printf '%s' "$2" > "$E/expected-keys"
-	cmp -s "$E/expected-keys" "$E/nand-root/boot/authorized_keys" &&
+	[ ! -e "$E/nand-root/boot/authorized_keys" ] &&
 	cmp -s "$E/expected-keys" "$E/nand-root/etc/dropbear/authorized_keys" &&
 		ok || bad "$1: SSH keys not transferred to NAND"
 }
@@ -694,11 +716,14 @@ printf '%s\n' "$K1" > "$E/boot/authorized_keys"
 mkdir -p "$E/etc/dropbear"
 printf '%s\n' "$K2" > "$E/etc/dropbear/authorized_keys"
 install_to_mock_nand "distinct keys"
-check_nand_keys "distinct keys" "$K1
-$K2
+check_nand_keys "distinct keys" "$K2
+$K1
 "
 
-CHANGED_HASH='$6$changedsalt$abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
+CHANGED_HASH='$6$changedsalt$uI8uM/I7b9CdkfYWcpL4S6OM42drfp9.c9r7VvZyyhteIbLDxPvSw6rcylG8LjrJeQ0Su4ILbM.1H0/qblzeR1'
+SHA256_HASH='$5$changedsalt$Illb2XxRaqBAhDgTqKLbQFFnQWZGg7MKUhAAZYTRq72'
+ROUNDS_HASH='$6$rounds=10000$changedsalt$IC327n0PIXjvWpBWzmRPjDSjlwDxWBwl2t6XUSXMGXudgs0eHGDLOmVEeIpNRJaVe47Q/rl6pppm2H1q4qnmD1'
+MD5_HASH='$1$changeds$E0I/NeURFccNjAZwFGKcT/'
 prep_nand nandpassword
 printf 'root:%s:19000:0:99999:7:::\n' "$CHANGED_HASH" > "$E/etc/shadow"
 install_to_mock_nand "password"
@@ -716,7 +741,7 @@ check_nand_keys "password and key" "$K1
 prep_nand nandlocked
 printf 'root:!:19000:0:99999:7:::\n' > "$E/etc/shadow"
 install_to_mock_nand "locked password"
-check_nand_password "locked password" '!'
+check_nand_password "locked password" "$DEFAULT_HASH"
 
 for scenario in nandfresh nandinvalid nandempty; do
 	prep_nand "$scenario"
@@ -728,7 +753,143 @@ for scenario in nandfresh nandinvalid nandempty; do
 		ok || bad "$scenario: fresh NAND unexpectedly contains SSH keys"
 	check_nand_password "$scenario" "$DEFAULT_HASH"
 done
-rm -f "$T/bin/ubiattach" "$T/bin/ubidetach" "$T/bin/mount" "$T/bin/umount"
+
+
+# Every source-password branch, with and without SSH keys.
+for scenario in default missing emptyfile corrupt truncated duplicate no_root directory locked sha256 rounds md5 literal yescrypt; do
+ for withkeys in no yes; do
+  prep_nand "branch-$scenario-$withkeys"
+  case "$scenario" in
+   missing) rm -f "$E/etc/shadow" ;;
+   emptyfile) : > "$E/etc/shadow" ;;
+   corrupt) printf 'garbage\000\377\n' > "$E/etc/shadow" ;;
+   truncated) printf 'root:$6$salt$short:0:0:99999:7:::\n' > "$E/etc/shadow" ;;
+   duplicate) printf 'root:%s:0:0:99999:7:::\nroot:%s:0:0:99999:7:::\n' "$CHANGED_HASH" "$DEFAULT_HASH" > "$E/etc/shadow" ;;
+   no_root) printf 'daemon:*:0:0:99999:7:::\n' > "$E/etc/shadow" ;;
+   directory) rm -f "$E/etc/shadow"; mkdir "$E/etc/shadow" ;;
+   locked) printf 'root:*:0:0:99999:7:::\n' > "$E/etc/shadow" ;;
+   sha256|rounds|md5)
+     case "$scenario" in sha256) h=$SHA256_HASH ;; rounds) h=$ROUNDS_HASH ;; md5) h=$MD5_HASH ;; esac
+     printf 'root:%s:0:0:99999:7:::\n' "$h" > "$E/etc/shadow" ;;
+   literal) printf 'root:plaintextpassword:0:0:99999:7:::\n' > "$E/etc/shadow" ;;
+   yescrypt) printf 'root:$y$j9T$salt$unsupported:0:0:99999:7:::\n' > "$E/etc/shadow" ;;
+   default) : ;;
+  esac
+  if [ "$withkeys" = yes ]; then printf '%s\n' "$K1" > "$E/boot/authorized_keys"; fi
+  expected=$DEFAULT_HASH
+  case "$scenario" in
+   sha256) expected=$SHA256_HASH ;;
+   rounds) expected=$ROUNDS_HASH ;;
+   md5) expected=$MD5_HASH ;;
+   locked) if [ "$withkeys" = yes ]; then expected='*'; fi ;;
+  esac
+  install_to_mock_nand "$scenario/$withkeys"
+  check_nand_password "$scenario/$withkeys" "$expected"
+  if [ "$withkeys" = yes ]; then
+   check_nand_keys "$scenario/$withkeys" "$K1
+"
+  else
+   [ ! -e "$E/nand-root/etc/dropbear/authorized_keys" ] && ok || bad "$scenario: unexpected keys"
+  fi
+  if [ "$expected" = "$DEFAULT_HASH" ]; then
+   grep -q 'SECURITY WARNING: This image ships with the default root password' "$E/err" && ok || bad "$scenario: default password warning missing"
+  else
+   ! grep -q 'SECURITY WARNING:' "$E/err" && ok || bad "$scenario: unexpected default password warning"
+  fi
+  if grep -Fq -e "$CHANGED_HASH" -e "$DEFAULT_HASH" "$E/out" "$E/err"; then
+   bad "$scenario: password hash printed"
+  else ok; fi
+ done
+done
+
+# Repair a missing or corrupt NAND shadow, with either source password.
+for scenario in missing empty corrupt duplicate locked; do
+ for source in default changed; do
+  prep_nand "target-$scenario-$source"
+  printf 'daemon:*:0:0:99999:7:::\n' > "$E/nand-root/etc/shadow"
+  case "$scenario" in
+   missing) rm -f "$E/nand-root/etc/shadow" ;;
+   empty) : > "$E/nand-root/etc/shadow" ;;
+   corrupt) printf 'root:broken:0:0:99999:7:::\ndaemon:*:0:0:99999:7:::\n' > "$E/nand-root/etc/shadow" ;;
+   duplicate) printf 'root:%s:0:0:99999:7:::\nroot:!:0:0:99999:7:::\n' "$CHANGED_HASH" >> "$E/nand-root/etc/shadow" ;;
+   locked) printf 'root:!:0:0:99999:7:::\n' >> "$E/nand-root/etc/shadow" ;;
+  esac
+  expected=$DEFAULT_HASH
+  if [ "$source" = changed ]; then
+   expected=$CHANGED_HASH
+   printf 'root:%s:0:0:99999:7:::\n' "$CHANGED_HASH" > "$E/etc/shadow"
+  fi
+  install_to_mock_nand "target $scenario/$source"
+  check_nand_password "target $scenario/$source" "$expected"
+  [ "$(stat -c '%a' "$E/nand-root/etc/shadow")" = 600 ] && ok || bad "target $scenario: shadow permissions"
+  grep -q 'repairing' "$E/err" && ok || bad "target $scenario: repair warning missing"
+  if [ "$scenario" = corrupt ]; then
+   grep -q '^daemon:[*]:' "$E/nand-root/etc/shadow" && ok || bad "other shadow account lost"
+  fi
+ done
+done
+
+# Invalid defaults and unreadable installed keys stop before any erase.
+for scenario in missing_default corrupt_default corrupt_keys; do
+ prep_nand "$scenario"
+ cp "$DEFAULT_FILE" "$T/default-test"
+ case "$scenario" in
+  missing_default) rm -f "$T/default-test" ;;
+  corrupt_default) printf 'invalid\n' > "$T/default-test" ;;
+  corrupt_keys) mkdir -p "$E/etc/dropbear"; printf 'bad\000data\n' > "$E/etc/dropbear/authorized_keys" ;;
+ esac
+ saved_default=$DEFAULT_FILE
+ DEFAULT_FILE=$T/default-test
+ if run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+  bad "$scenario: installation accepted"
+ else
+  [ ! -s "$E/mock.log" ] && grep -q 'NAND has not been changed' "$E/err" && ok || bad "$scenario: did not stop before erasing: $(cat "$E/err")"
+ fi
+ DEFAULT_FILE=$saved_default
+done
+
+# If the target cannot be written, fail without reporting a successful install.
+for scenario in mount symlink directory; do
+ prep_nand "failure-$scenario"
+ MOCK_MOUNT_FAIL=
+ unset MOCK_MOUNT_FAIL
+ case "$scenario" in
+  mount) MOCK_MOUNT_FAIL=1; export MOCK_MOUNT_FAIL ;;
+  symlink) mv "$E/nand-root/etc/shadow" "$E/other-shadow"; ln -s "$E/other-shadow" "$E/nand-root/etc/shadow" ;;
+  directory) rm "$E/nand-root/etc/shadow"; mkdir "$E/nand-root/etc/shadow" ;;
+ esac
+ if run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+  bad "$scenario: failed credential write reported success"
+ else
+  grep -q 'keep booting from SD' "$E/err" && ! grep -q 'installation complete' "$E/out" && ok || bad "$scenario: wrong failure: $(cat "$E/err")"
+ fi
+ unset MOCK_MOUNT_FAIL
+done
+
+# Custom-map restores remain byte-for-byte restores and say so.
+grep -q 'custom --map writes partitions exactly' "$T/env_happy/rb.err" && ok || bad "restore warning missing"
+
+# A dry run must confirm 4-bit/512-byte ECC for every affected partition.
+E=$(setup_env eccdry)
+if run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then
+ grep -q 'NAND ECC verified: 4-bit / 512 B' "$E/out" && [ ! -s "$E/mock.log" ] && ok || bad "dry run did not confirm ECC"
+else bad "ECC dry run failed: $(cat "$E/err")"; fi
+for scenario in missing later_missing weak stronger step wiped; do
+ E=$(setup_env "ecc-$scenario")
+ case "$scenario" in
+  missing) for m in 0 1 2 3 4 5; do rm -f "$E/sys/mtd$m/ecc_strength"; done ;;
+  later_missing) rm -f "$E/sys/mtd5/ecc_strength" ;;
+  weak) echo 1 > "$E/sys/mtd5/ecc_strength" ;;
+  stronger) echo 8 > "$E/sys/mtd5/ecc_strength" ;;
+  step) echo 1024 > "$E/sys/mtd5/ecc_step_size" ;;
+  wiped) echo 1 > "$E/sys/mtd2/ecc_strength" ;;
+ esac
+ if MUJINA_NAND_SYSFS_MTD="$E/sys" run_inst "$E" --dry-run >"$E/out" 2>"$E/err"; then
+  bad "ECC $scenario accepted"
+ else
+  grep -q 'requires 4-bit on-die ECC' "$E/err" && [ ! -s "$E/mock.log" ] && ok || bad "ECC $scenario: wrong error: $(cat "$E/err")"
+ fi
+done
 
 printf '%d passed, %d failed\n' "$pass" "$fail"
 [ "$fail" -eq 0 ]

@@ -50,7 +50,10 @@ UI so a pool can be entered there.
 >   [Web UI and live data feeds](#web-ui-and-live-data-feeds).
 > - **Default password.** SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.
 >   You can also copy your public key to `authorized_keys` on the SD boot
->   partition before first boot; see [BUILD.md](../BUILD.md#first-access).
+>   partition before or after first boot; see [BUILD.md](../BUILD.md#first-access).
+>   The miner merges new SD keys on every boot and keeps existing keys.
+>   To remove a key, edit the miner's `/etc/dropbear/authorized_keys`, not the
+>   SD file; remove it from SD too if it is still there, or the next boot adds it again.
 >   The API binds to localhost (127.0.0.1) by default. Exposing it to the network is the user's choice.
 > - **Not affiliated.** Antminer and Bitmain are names of Bitmain
 >   Technologies; Braiins and Braiins OS are names of Braiins Systems.
@@ -381,7 +384,7 @@ so the miner boots Mujina without a microSD card inserted.
    rootfs as `/usr/sbin/mujina-install-nand`):
 
    ```sh
-   scp contrib/antminer-s9/install-nand.sh root@<miner>:/usr/sbin/mujina-install-nand
+   scp -O contrib/antminer-s9/install-nand.sh root@<miner>:/usr/sbin/mujina-install-nand
    ssh root@<miner>
    chmod 755 /usr/sbin/mujina-install-nand
    ```
@@ -400,7 +403,11 @@ so the miner boots Mujina without a microSD card inserted.
    the backup. That kernel would read NAND with the wrong ECC and could
    silently change bits in the dumps.
 
-2. Back up NAND to your computer over SSH. The SD card cannot hold the
+2. Back up NAND to your computer over SSH. Use the step-by-step
+   [SSH NAND backup procedure](nand-ssh-backup.md), which copies files with
+   `scp -O`. After completing that procedure, continue with step 3 below.
+
+   The following alternative streams the dumps through SSH. The SD card cannot hold the
    built-in backup. Its BOOT partition is 64 MiB, with about 40 MiB
    free on our image, and a full backup needs about 257 MiB (270 MB).
    The card has no other partition big enough. So the default run, and
@@ -537,6 +544,26 @@ so the miner boots Mujina without a microSD card inserted.
       unplug the PSU).
    2. Move jumper **JP4** back to the NAND position.
    3. Remove the microSD card and power the miner on.
+
+### First NAND boot check
+
+On the first boot from NAND, save the kernel log and check UBI, UBIFS and ECC:
+
+```sh
+dmesg > /tmp/first-nand-dmesg.txt
+grep -i -E 'ubi|ubifs|nand|mtd|ecc|uncorrect' /tmp/first-nand-dmesg.txt
+grep -i -E '(ubi|ubifs|nand|mtd).*(error|fail|corrupt)|uncorrectable|uncorrected|ECC.*error' /tmp/first-nand-dmesg.txt
+for d in /sys/class/mtd/mtd[0-9]*; do
+    echo "$d failures=$(cat "$d/ecc_failures") corrected=$(cat "$d/corrected_bits")"
+done
+```
+
+This is a required hardware test. UBI must attach and UBIFS must mount.
+The filtered error search must return no errors, and every
+`ecc_failures` counter must be 0.
+Record corrected bit flips as well. If UBI or UBIFS reports an error or an
+uncorrectable ECC read occurs, return to SD boot and investigate.
+Then confirm that the expected password or SSH key logs in.
 
 ### Backup and recovery
 

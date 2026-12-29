@@ -1,4 +1,8 @@
 #!/bin/sh
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 
 db_key_quiet() { dropbearkey "$@" </dev/null >/dev/null 2>&1 ; }
 db_key_types_int() {

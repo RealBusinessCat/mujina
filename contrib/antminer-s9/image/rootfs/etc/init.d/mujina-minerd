@@ -1,6 +1,10 @@
 #!/bin/sh /etc/rc.common
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 RealBusinessCat and Mujina contributors
+# Numbers 6:24-26 (KJV)
+# The LORD bless thee, and keep thee:
+# The LORD make his face shine upon thee, and be gracious unto thee:
+# The LORD lift up his countenance upon thee, and give thee peace.
 # mujina-s9: start mujina-minerd with the settings in /boot/mujina.env.
 # 2026-12-23: settings list (is_allowed_key, validate_kv) copied from the
 # repo script contrib/antminer-s9/mujina-minerd.init.
