@@ -89,8 +89,22 @@ Verify any installed copy with `sha256sum` and compare it with this table.
   7 bytes of the version string in `boot.bin`, and in `u-boot.img` the same string plus the
   image header's timestamp and its two CRCs (18 bytes). Code, default environment, load and
   entry address (`0x4000000`) and sizes are identical.
-- The SD card's own `boot.bin` and `u-boot.img` come from OpenWrt's `uboot-zynq` package,
-  which the full build already compiles from source.
+- Safety check: the NAND boot stage writes NAND `mtd0` and `mtd1`, so a faulty build could
+  leave the miner unbootable. Apart from the build-date string, the image header's timestamp
+  and its two CRCs, the source-built files are byte-for-byte the hardware-tested stage.
+
+## SD boot stage (boot.bin and u-boot.img on the SD card)
+
+- Source: U-Boot v2026.04 from OpenWrt's `uboot-zynq` package (`antminer-s9` variant) at the
+  pinned OpenWrt commit, with OpenWrt's patches. The full build compiles it from source with
+  OpenWrt GCC 15.3.0; nothing is pinned as a prebuilt file.
+- Build date: OpenWrt sets `SOURCE_DATE_EPOCH` to the pinned OpenWrt commit time, so the
+  banner always reads `Dec 16 2026 - 17:15:08 +0000`. That date is the commit time, not
+  the date of a prebuilt file.
+- Hashes: `boot.bin` `a6452412bd53d3cc6023bde56bd73862df8ae7b798b8021d570d4b11b0f5fa86`,
+  `u-boot.img` `60dcb72a606de829138b01b4b8da76ba9d075f912be60c1169907a3544bc6db1`.
+  Clean builds in different folders and time zones produce these same bytes, and they are
+  identical to the SD boot stage of the previous release image.
 
 ## Static mtd-utils programs
 
