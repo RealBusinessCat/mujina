@@ -32,7 +32,9 @@ def nand_env_mode(raw):
             node = raw[pos:pos + length]
             if typ == 0:
                 inum = struct.unpack_from('<I', node, 24)[0]
-                inodes[inum] = struct.unpack_from('<I', node, 104)[0]
+                # Ignore unrelated incomplete inode records; the settings inode must be complete.
+                if len(node) >= 108:
+                    inodes[inum] = struct.unpack_from('<I', node, 104)[0]
             elif typ == 2:
                 parent = struct.unpack_from('<I', node, 24)[0]
                 inum = struct.unpack_from('<Q', node, 40)[0]
