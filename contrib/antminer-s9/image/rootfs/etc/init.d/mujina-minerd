@@ -15,7 +15,8 @@ USE_PROCD=1
 
 . /lib/functions/mujina.sh
 
-PROG=/usr/bin/mujina-minerd
+# Build 4: procd starts mujina-s9-guard, which starts the frozen mujina-minerd.
+PROG=/usr/bin/mujina-s9-guard
 ENVFILE=/boot/mujina.env
 MLOG=/boot/mujina.log
 
