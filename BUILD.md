@@ -167,6 +167,15 @@ Build inputs:
   with all patches in `contrib/antminer-s9/image/openwrt/patches-linux/`.
   Keep the Build 4 kernel configuration and enable `CONFIG_MTD_UBI=y`
   and `CONFIG_UBIFS_FS=y`. The full build produces this kernel.
+- `--busybox` and `--kernel-modules`: use these together when replacing BusyBox
+  and rebuilding the kernel from an older base image. Supply the stripped BusyBox
+  1.38.0 built with the patches in `contrib/antminer-s9/image/openwrt/patches-busybox/`
+  and a flat folder containing the matching stripped modules `fat.ko`, `msdos.ko`,
+  `nls_utf8.ko`, `scsi_common.ko`, `scsi_mod.ko`, `sd_mod.ko` and `vfat.ko`, plus
+  `modules.builtin` and `modules.builtin.modinfo` prepared as OpenWrt installs them.
+  These options remove the USB packages and update the installed-package records.
+  Disable Multipath TCP, multicast routing, IPsec/XFRM and USB as recorded in
+  the published `linux-6.18.67.config`. USB sticks do not work with this kernel.
 - `--fpga`: the Build 4 `system.bit.gz`. See the FPGA source archive's
   `BUILD.md` to build a bitstream with Vivado 2017.4.
 - `--nand-boot`: a folder containing `boot.bin` and `u-boot.img`, built as
@@ -180,6 +189,7 @@ mkdir -p /path/to/work
 python3 contrib/antminer-s9/image/package-rc.py \
   --base /path/to/base.img --miner /path/to/mujina-minerd \
   --guard contrib/antminer-s9/guard/mujina-s9-guard.arm \
+  --busybox /path/to/busybox --kernel-modules /path/to/modules \
   --kernel /path/to/Image.gz --fpga /path/to/system.bit.gz \
   --nand-boot /path/to/nand-boot --mtd-tools /path/to/mtd-tools \
   --ssh-keys contrib/antminer-s9/ssh-keys/mujina-s9-keys.arm \
@@ -332,7 +342,7 @@ Before a public release, these items remain open:
 - Expand the SBOM to cover the operating system image.
 - Sign `SHA256SUMS` after the owner decides which signing key to use.
 - Run a full CVE scan, including Dropbear 2026.95.
-- Update Dropbear when a release fixes CVE-2026-159627. This release mitigates it by starting Dropbear with `-k`, which disables remote forwarding on SD and NAND boots in normal and failsafe mode. See [RELEASE-NOTES.md](RELEASE-NOTES.md#ssh-remote-forwarding).
+- Update Dropbear when a release fixes CVE-2026-159627. This release mitigates it by starting Dropbear with `-k`, which disables remote forwarding on SD and NAND boots in normal and failsafe mode. It also uses `-j` in all of these modes to disable local forwarding. See [RELEASE-NOTES.md](RELEASE-NOTES.md#ssh-port-forwarding).
 
 These guard issues remain open and are unchanged in this release:
 

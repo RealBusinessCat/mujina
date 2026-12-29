@@ -31,7 +31,9 @@ partition from a computer before booting. To open the web UI to the network
 again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
 the service.
 
-### Fallback after an SV2 authority failure
+### Fallback pools
+
+If the primary pool is unreachable, the miner may fail over to a configured fallback pool that has no authority key. Only an authority-key failure blocks this fallback, unless `MUJINA_ALLOW_UNAUTH_FALLBACK=1` is set.
 
 If the primary SV2 pool fails authority verification, the miner refuses to
 switch to an unauthenticated fallback pool (Stratum V1 or Stratum V2 without an
@@ -174,14 +176,20 @@ Release 2026-12-29 uses mujina source commit `8c531fcbff2c56d5bd40f1e7d89ab5b116
 | Packed `system.bit.gz` | `bd1206a9fcb1258bcbec9b79271f17471fafedb96a449d60bce9bbe6e8fdcfef` |
 | Unpacked `system.bit` | `08e62eac5ebd143a1ce780666ad7ca5a8d9acee38d9c4a9532dd3e5e44138d00` |
 
-## SSH remote forwarding
+## SSH port forwarding
 
-Dropbear starts with `-k` on both SD and NAND boots, in normal and failsafe
-mode. This disables remote port forwarding, including reverse Unix-domain
+Dropbear starts with `-j` and `-k` on both SD and NAND boots, in normal and failsafe
+mode. `-j` disables local port forwarding. `-k` disables remote port forwarding, including reverse Unix-domain
 socket forwarding, and mitigates CVE-2026-159627. That vulnerability requires
 an authenticated user, and no fixed upstream Dropbear release was found on
 2026-12-29. Password login on the serial console and over SSH remains enabled
-by default, as does SSH public-key login. Local port forwarding is unchanged.
+by default, as does SSH public-key login.
+
+## Kernel features and BusyBox fixes
+
+The Antminer S9 kernel has Multipath TCP, IPv4 and IPv6 multicast routing, IPsec/XFRM and USB support disabled. USB devices, including USB sticks, do not work with this image. Use the microSD card or onboard NAND to install or restore the image, and the onboard Ethernet port for networking. BusyBox 1.38.0 includes backported fixes for CVE-2026-38752, CVE-2026-38753, CVE-2026-38754 and CVE-2026-38755 from Debian busybox 1:1.38.0-3. IPsec/XFRM was already disabled in the preceding build and remains disabled.
+
+The Debian patches are in `contrib/antminer-s9/image/openwrt/patches-busybox/`.
 
 ## Known limitations
 

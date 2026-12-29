@@ -33,7 +33,9 @@ the service.
 
 ## SSH remote forwarding
 
-Dropbear (the SSH server) runs with `-k`, which turns off remote port forwarding. This mitigates CVE-2026-159627 (medium severity; needs an authenticated login). No upstream fix was available when this was released.
+Dropbear (the SSH server) runs with `-j` and `-k` on SD and NAND boots, in normal and failsafe mode, which turns off local and remote port forwarding. This mitigates CVE-2026-159627 (medium severity; needs an authenticated login). No upstream fix was available when this was released.
+
+The Antminer S9 kernel has Multipath TCP, IPv4 and IPv6 multicast routing, IPsec/XFRM and USB support disabled. USB devices, including USB sticks, do not work with this image. Use the microSD card or onboard NAND to install or restore the image, and the onboard Ethernet port for networking.
 
 This folder builds the bootable Mujina microSD card image for the
 Antminer S9 control board (Zynq-7010) from source. `build-image.sh`
@@ -82,7 +84,8 @@ The script:
 2. takes OpenWrt commit `b46cd5b9d451a27891431e1f0dbfa0abb2313943`
    (r39455) from a fresh clone, or from `--openwrt DIR`, and exports a
    clean tree into the work folder;
-3. applies `openwrt/openwrt-tree.patch`, the kernel patches in
+3. applies `openwrt/openwrt-tree.patch`, the BusyBox patches in
+   `openwrt/patches-busybox/`, the kernel patches in
    `openwrt/patches-linux/`, the U-Boot patch in
    `openwrt/patches-uboot/`, the U-Boot environment
    `openwrt/files-uboot/uEnv-mujina.txt` and `openwrt/openwrt.config`;
@@ -181,10 +184,12 @@ unbootable.
 | File | Purpose | Licence |
 |------|---------|---------|
 | `build-image.sh` | Builds the base image. | GPL-3.0-or-later |
+| `package-components.py` | Installs rebuilt BusyBox and kernel modules and removes USB packages. | GPL-3.0-or-later |
 | `package-rc.py` | Adds the FPGA bitstream and NAND payloads to a base image. | GPL-3.0-or-later |
 | `verify-image.sh` | Checks a built image. | GPL-3.0-or-later |
 | `openwrt/openwrt.config` | OpenWrt `.config` for the S9 image. | GPL-2.0-only |
 | `openwrt/openwrt-tree.patch` | Changes to OpenWrt's zynq U-Boot package, kernel config and image recipe. | GPL-2.0-only |
+| `openwrt/patches-busybox/` | Debian backports for BusyBox CVE-2026-38752 through CVE-2026-38755. | GPL-2.0-only |
 | `openwrt/patches-linux/0010-dts-antminer-s9-mujina-fpga.patch` | S9 device tree: FPGA UIO devices, GPIO, I2C, NAND. | GPL-2.0-only |
 | `openwrt/patches-linux/0011-gpio-xilinx-optional-fixed-base.patch` | Linux Xilinx GPIO driver: optional fixed GPIO base. | GPL-2.0-only |
 | `openwrt/patches-linux/0012-mtd-micron-pl35x-nand.patch` | Linux Micron NAND: on-die ECC and raw writes. | GPL-2.0-only |
