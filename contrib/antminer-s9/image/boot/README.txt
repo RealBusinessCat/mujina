@@ -1,4 +1,4 @@
-Mujina S9 RC3c for Antminer S9 - SD card
+Mujina S9 RC3d for Antminer S9 - SD card
 ========================================
 
 SECURITY

@@ -1,4 +1,4 @@
-# Mujina S9 release notes: RC3c
+# Mujina S9 release notes: RC3d
 
 ## Security
 
@@ -91,8 +91,28 @@ If the default-password check fails, the login also reports that the default
 password could not be verified.
 
 RC3c images identify their release in `/etc/mujina-release`, the login banners,
-`/etc/openwrt_release` and `/etc/os-release`. The restore-card image for this
-release is `mujina-s9-sdcard-rc3c-restore.img`.
+`/etc/openwrt_release` and `/etc/os-release`. The restore-card image for RC3c is `mujina-s9-sdcard-rc3c-restore.img`.
+
+## RC3d fixes
+
+RC3d contains two fixes on top of RC3c:
+
+- **Stratum V2 group channels:** The miner now accepts jobs, previous block
+  hashes and share targets sent to the group channel as well as to its own
+  channel. Previously, ignored group messages could leave the miner without
+  work. The web UI also shows an SV2 pool as connected as soon as its mining
+  channel opens.
+- **Pool URL display:** The Pool & Shares view shows only the scheme, host
+  and port of the pool URL, with a small "key set" badge when the URL contains
+  an authority key. Long URLs are shortened with an ellipsis so they no longer
+  overlap the Worker column. The tooltip also omits the key.
+
+RC3d identifies its release in the same files as RC3c. Its restore-card image
+is `mujina-s9-sdcard-rc3d-restore.img`. The guard, NAND installer, FPGA
+bitstream, kernel and device tree are unchanged from RC3c.
+
+RC3d uses mujina source commit `e4ee656e6cc1077f09a37bda2abda7146117da14`.
+`mujina-minerd` SHA-256: `2b3d7312a736986f1e00b5639245fa48007f5b224b6a397fe65b7310b7180651`.
 
 ## Known limitations
 

@@ -2,7 +2,7 @@
 
 This release candidate uses the unchanged mujina-s9-fpga Build 4 bitstream
 and the frozen mujina-minerd source at
-`c6507dbc06d98bd2a5d26f5140210f800da30b75`. The recipe itself can also build
+`e4ee656e6cc1077f09a37bda2abda7146117da14`. The recipe itself can also build
 the miner from its own checkout.
 
 ## First access
@@ -136,7 +136,7 @@ Build inputs:
 
 - `--base`: the base SD image from `build-image.sh`.
 - `--miner`: a stripped, static ARMv7 `mujina-minerd`. For the release
-  candidate, check out `c6507dbc06d98bd2a5d26f5140210f800da30b75` and run:
+  candidate, check out `e4ee656e6cc1077f09a37bda2abda7146117da14` and run:
 
   ```sh
   export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=armv7l-linux-musleabihf-gcc
@@ -148,6 +148,8 @@ Build inputs:
   armv7l-linux-musleabihf-strip -o /path/to/mujina-minerd \
     /path/to/target/armv7-unknown-linux-musleabihf/release/mujina-minerd
   ```
+
+  The RC3d ARM `mujina-minerd` binary has SHA-256 `2b3d7312a736986f1e00b5639245fa48007f5b224b6a397fe65b7310b7180651`.
 
 - `--guard`: build with `make -C contrib/antminer-s9/guard arm CROSS=armv7l-linux-musleabihf-gcc`.
 - `--ssh-keys`: build the stripped static ARM SSH key importer with

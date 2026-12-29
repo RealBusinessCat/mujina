@@ -260,8 +260,8 @@ python3 "$HERE/check-exposure.py" "$ROOT" "$WORK/p2.sqfs" "$WORK/mujina.env" &&
 	ok "no port mapping, outbound tunnel or remote-access service in the image" ||
 	bad "image contains a port-mapping, tunnel or remote-access component"
 for name in etc/openwrt_release usr/lib/os-release etc/banner etc/banner.failsafe etc/mujina-release; do
-	cmp -s "$ROOT/$name" "$HERE/rootfs/$name" && grep -q 'RC3c' "$ROOT/$name" &&
-		ok "/$name identifies RC3c" || bad "/$name does not identify RC3c"
+	cmp -s "$ROOT/$name" "$HERE/rootfs/$name" && grep -q 'RC3d' "$ROOT/$name" &&
+		ok "/$name identifies RC3d" || bad "/$name does not identify RC3d"
 done
 grep -Fq '/usr/libexec/login.sh' "$ROOT/lib/preinit/99_10_failsafe_login" &&
 	ok "failsafe console requires login" || bad "failsafe console does not require login"
