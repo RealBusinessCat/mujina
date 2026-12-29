@@ -24,7 +24,9 @@ mujina_mount_boot() {
 	while [ "$i" -lt 15 ]; do
 		if [ -b "$MUJINA_BOOT_DEV" ]; then
 			modprobe vfat >/dev/null 2>&1 || true
-			mount -t vfat -o rw,noatime,flush,umask=0022 "$MUJINA_BOOT_DEV" "$MUJINA_BOOT" 2>/dev/null && return 0
+			# FAT has no per-file permissions: make files 0600 and directories 0700.
+			# The miner services run as root and can still read and write /boot.
+			mount -t vfat -o rw,noatime,flush,fmask=0177,dmask=0077 "$MUJINA_BOOT_DEV" "$MUJINA_BOOT" 2>/dev/null && return 0
 		fi
 		i=$((i + 1))
 		sleep 1

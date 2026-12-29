@@ -232,7 +232,8 @@ def package(a, w, image):
     # NAND keeps its settings in the writable UBIFS /boot directory.
     nandfs = w / "nandfs"
     sudo("cp", "-a", fs, nandfs)
-    install(HERE / "boot/mujina.env", nandfs / "boot/mujina.env")
+    # Miner settings can contain pool passwords and are readable only by root.
+    install(HERE / "boot/mujina.env", nandfs / "boot/mujina.env", mode=0o600)
     install(HERE / "boot/README.txt", nandfs / "boot/README.txt")
     run("sudo", "-n", "mkfs.ubifs", "-q", "-r", nandfs, "-m", "2048", "-e", "126976",
         "-c", "1800", "-F", "-x", "zlib", "-o", w / "rootfs.ubifs")

@@ -758,6 +758,7 @@ malformed values stop startup with an error instead of being clamped.
 | `MUJINA_FALLBACK_POOL_USER`, `MUJINA_FALLBACK_POOL_PASS` | primary worker, `x` | strings | Fallback pool credentials. |
 | `MUJINA_POOL_AUTHORITY_PUBKEY` | unset | Base58Check key | Stratum V2 authority public key of the primary pool. When set, the pool must prove it holds the matching private key. A key in the URL path takes precedence. Editable in the web UI. |
 | `MUJINA_FALLBACK_POOL_AUTHORITY_PUBKEY` | unset | Base58Check key | Same, for a Stratum V2 fallback pool. |
+| `MUJINA_ALLOW_UNAUTH_FALLBACK` | `0` | `0`, `1` | `1`: allow an unauthenticated fallback pool after the primary SV2 pool fails authority verification; logs a warning. |
 | `MUJINA_DUMMY_SOURCE` | `0` | `0`, `1` | `1`: with no pool configured, hash fixed test jobs from a historical block to check the hashing pipeline. Nothing is sent to any pool, and the dashboard shows "Dummy job source active". Ignored when a pool is configured. |
 | `MUJINA_USB_DISABLE` | unset | any value | Skip USB board discovery; set it on the S9. |
 | `MUJINA_API_LISTEN` | `0.0.0.0:80` on the S9 image; `127.0.0.1:7785` when starting the daemon directly | address | Listen address of the REST API and web UI. A bare host gets port 7785. |

@@ -144,6 +144,14 @@ const GROUPS: &[EnvGroup] = &[
                 example: None,
             },
             EnvVar {
+                name: "MUJINA_ALLOW_UNAUTH_FALLBACK",
+                summary: "Set to 1 to allow an unauthenticated fallback pool after \
+                          the primary SV2 pool fails authority verification. \
+                          The miner logs a warning when this is used.",
+                default: Some("0"),
+                example: None,
+            },
+            EnvVar {
                 name: "MUJINA_POOL_FORCED_RATE",
                 summary: "Override the share target so the source receives \
                           roughly this many shares per minute regardless of \

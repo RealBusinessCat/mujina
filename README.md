@@ -31,6 +31,31 @@ partition from a computer before booting. To open the web UI to the network
 again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
 the service.
 
+### Fallback after an SV2 authority failure
+
+If the primary SV2 pool fails authority verification, the miner refuses to
+switch to an unauthenticated fallback pool (Stratum V1 or Stratum V2 without an
+authority key). It keeps retrying the primary pool. The refusal remains until
+the primary pool passes authentication again. A fallback SV2 pool that has its
+own authority key can still be used, and ordinary network failures still allow
+the configured fallback.
+
+To allow an unauthenticated fallback after an authority failure, add this line
+to `/boot/mujina.env` and restart the miner service:
+
+```sh
+MUJINA_ALLOW_UNAUTH_FALLBACK=1
+```
+
+Only `1` enables this option. The miner logs a warning when it uses this option.
+Remove the line or set it to `0` to refuse such fallback again. Both configured
+pools still open standby connections at startup, as before; this option controls
+which pool's work the miner uses.
+
+Logs hide user information and passwords embedded in pool URLs, as well as pool
+passwords. On SD boots, `/boot` is mounted with files readable and writable only
+by root (mode 600), and NAND stores `/boot/mujina.env` with mode 600.
+
 ## SSH remote forwarding
 
 Dropbear (the SSH server) runs with `-k`, which turns off remote port forwarding. This mitigates CVE-2026-159627 (medium severity; needs an authenticated login). No upstream fix was available when this was released.
@@ -167,7 +192,10 @@ logs `SV2 pool authority key verified` with a 12-character SHA-256 fingerprint
 of the key. If no authority key is configured, it logs that the connection is
 unauthenticated. A key with an invalid checksum stops pool startup; a different
 valid key fails the handshake. In either case the miner does not open a mining
-channel.
+channel. The miner logs `SV2 pool authority verification failed` only when the
+pool's certificate or encrypted handshake fails authentication. Timeouts,
+connection resets, closed connections and invalid handshake replies have their
+own log messages.
 
 ## NAND installation settings
 

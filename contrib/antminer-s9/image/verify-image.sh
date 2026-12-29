@@ -272,6 +272,13 @@ else
 	python3 "$HERE/check-dropbear.py" "$ROOT" &&
 		ok "SD Dropbear disables remote forwarding" || bad "SD Dropbear remote forwarding check failed"
 fi
+if [ "$WITH_NAND" -eq 1 ]; then
+	python3 "$HERE/check-boot-permissions.py" "$ROOT" "$WORK/nand/rootfs.ubi" &&
+		ok "SD and NAND boot permissions and log redaction" || bad "SD or NAND boot permissions or log redaction check failed"
+else
+	python3 "$HERE/check-boot-permissions.py" "$ROOT" &&
+		ok "SD boot permissions and log redaction" || bad "SD boot permissions or log redaction check failed"
+fi
 hostkeys=$(find "$ROOT/etc/dropbear" -name '*host_key*' 2>/dev/null || true)
 [ -z "$hostkeys" ] && ok "no SSH host keys baked in" || bad "image contains SSH host keys"
 if grep -qE '^MUJINA_API_LISTEN=' "$WORK/mujina.env"; then

@@ -1124,6 +1124,7 @@ provision_nand_keys() {
 					chmod "$cfg_mode" "$cfg_tmp" &&
 					mv -f "$cfg_tmp" "$cfg_dst" &&
 					cmp -s "$cfg_src" "$cfg_dst" || exit 1
+					# Log only the file name; settings may contain pool credentials.
 					info "copied and verified $cfg to NAND /boot"
 				done
 

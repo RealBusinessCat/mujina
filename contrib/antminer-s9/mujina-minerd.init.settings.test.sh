@@ -41,6 +41,7 @@ SCRIPT_ONLY="RUST_LOG MUJINA_STOP_BOSMINER"
 sample() {
 	case "$1" in
 		MUJINA_LOG) echo info ;;
+		MUJINA_ALLOW_UNAUTH_FALLBACK) echo 0 ;;
 		MUJINA_API_LISTEN) echo 0.0.0.0:80 ;;
 		MUJINA_CONFIG_PATH) echo /etc/mujina/mujina.env ;;
 		MUJINA_DUMMY_SOURCE|MUJINA_USB_DISABLE|MUJINA_S9_ENABLE) echo 1 ;;

@@ -174,5 +174,19 @@ start_service
         self.assertIn('pool: sv2://pool-test.invalid:3336,', text)
         self.assertNotIn('TestAuthorityKeyValue', text)
 
+    def test_startup_log_hides_pool_credentials(self):
+        settings = (
+            'MUJINA_POOL_URL="stratum+tcp://alice:pa/ss@pool-test.invalid:3333?token=querysecret"\n'
+            'MUJINA_POOL_PASS=separate-password\n'
+            'MUJINA_FALLBACK_POOL_URL=stratum+tcp://bob:fallbacksecret@backup.invalid:3333\n'
+            'MUJINA_FALLBACK_POOL_PASS=fallback-password\n'
+        )
+        self.run_init(settings)
+        text = (self.root / "boot/mujina.log").read_text()
+        self.assertIn("pool: stratum+tcp://pool-test.invalid:3333,", text)
+        for secret in ("alice", "pa/ss", "querysecret", "separate-password",
+                       "bob", "fallbacksecret", "fallback-password"):
+            self.assertNotIn(secret, text)
+
 if __name__ == "__main__":
     unittest.main()

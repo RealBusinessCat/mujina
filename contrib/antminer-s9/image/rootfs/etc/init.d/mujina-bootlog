@@ -84,20 +84,29 @@ write_log() {
 				-e 's/^([[:space:]]*MUJINA_[A-Z0-9_]*PUBKEY[A-Z0-9_]*=).*/\1(hidden)/' |
 			awk '
 {
- n=split($0,a,"=")
- if (a[1] ~ /^[[:space:]]*MUJINA_(FALLBACK_)?POOL_URL[[:space:]]*$/) {
-   p=index($0,"://")
-   if (p) {
-     out=substr($0,1,p+2)
-     for (j=p+3;j<=length($0);j++) {
-       c=substr($0,j,1)
-       if (index("/?#",c)) break
-       if (c==sprintf("%c",34) || c==sprintf("%c",39)) break
-       out=out c
-     }
-     $0=out
+ eq=index($0,"=")
+ key=substr($0,1,eq-1)
+ if (eq && key ~ /^[[:space:]]*MUJINA_(FALLBACK_)?POOL_URL[[:space:]]*$/) {
+   v=substr($0,eq+1)
+   sub(/^[[:space:]]+/,"",v)
+   sub(/[[:space:]]+$/,"",v)
+   dq=sprintf("%c",34); sq=sprintf("%c",39)
+   first=substr(v,1,1); last=substr(v,length(v),1)
+   if (length(v)>=2 && ((first==dq && last==dq) || (first==sq && last==sq)))
+     v=substr(v,2,length(v)-2)
+   p=index(v,"://")
+   scheme=substr(v,1,p-1)
+   if (p && scheme ~ /^[A-Za-z0-9+.-]+$/) {
+     rest=substr(v,p+3)
+     # Remove credentials before looking for the end of the host.
+     at=0
+     for (j=1;j<=length(rest);j++)
+       if (substr(rest,j,1)=="@") at=j
+     host=substr(rest,at+1)
+     sub(/[/?#].*$/,"",host)
+     $0=key "=" scheme "://" host
    } else {
-     $0=a[1] "=(hidden)"
+     $0=key "=(hidden)"
    }
  }
  print

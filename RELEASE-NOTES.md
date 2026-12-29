@@ -31,6 +31,31 @@ partition from a computer before booting. To open the web UI to the network
 again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
 the service.
 
+### Fallback after an SV2 authority failure
+
+If the primary SV2 pool fails authority verification, the miner refuses to
+switch to an unauthenticated fallback pool (Stratum V1 or Stratum V2 without an
+authority key). It keeps retrying the primary pool. The refusal remains until
+the primary pool passes authentication again. A fallback SV2 pool that has its
+own authority key can still be used, and ordinary network failures still allow
+the configured fallback.
+
+To allow an unauthenticated fallback after an authority failure, add this line
+to `/boot/mujina.env` and restart the miner service:
+
+```sh
+MUJINA_ALLOW_UNAUTH_FALLBACK=1
+```
+
+Only `1` enables this option. The miner logs a warning when it uses this option.
+Remove the line or set it to `0` to refuse such fallback again. Both configured
+pools still open standby connections at startup, as before; this option controls
+which pool's work the miner uses.
+
+Logs hide user information and passwords embedded in pool URLs, as well as pool
+passwords. On SD boots, `/boot` is mounted with files readable and writable only
+by root (mode 600), and NAND stores `/boot/mujina.env` with mode 600.
+
 ## Login changes
 
 This release has no first-boot setup page. The serial console and SSH
@@ -128,14 +153,21 @@ or a bracketed IPv6 address followed by `:port`. Ports must be from 1 to 65535.
 - **Backup results:** The SSH backup procedure can append another results
   report without overwriting earlier reports.
 
+- **Credential logging and boot settings:** Miner, API, init and boot logs hide
+  credentials embedded in Stratum V1 pool URLs and pool passwords. SD boots
+  mount `/boot` so that only root can read its files.
+- **SV2 errors and fallback:** Authority verification failures have a separate
+  log message from timeouts and other connection errors. After an authority
+  failure, an unauthenticated fallback requires `MUJINA_ALLOW_UNAUTH_FALLBACK=1`.
+
 Braiins worker names are case-sensitive: `MyWorker` and `myworker` are different
 names. Enter the worker name exactly as it is registered with the pool.
 
 The release identifies itself in `/etc/mujina-release`, the login banners,
 `/etc/openwrt_release` and `/etc/os-release`.
 
-Release 2026-12-29 uses mujina source commit `14b3f6bc6cc6d24ef4a045f2cc9f9fb7ce674ac8`.
-`mujina-minerd` SHA-256: `96d858b04ff5db7acef9588d81995649cab3bd56a1531428f7ced99cc4dbcf31`.
+Release 2026-12-29 uses mujina source commit `8c531fcbff2c56d5bd40f1e7d89ab5b1162a6cd3`.
+`mujina-minerd` SHA-256: `625f60ee89e1eeacb4662e5598449d5b753eeaf68f1ae6dc7ba22486e3b6be13`.
 
 | FPGA file | SHA-256 |
 |---|---|

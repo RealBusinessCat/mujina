@@ -2,7 +2,7 @@
 
 Release 2026-12-29 uses the unchanged mujina-s9-fpga Build 4 bitstream
 and the frozen mujina-minerd source at
-`14b3f6bc6cc6d24ef4a045f2cc9f9fb7ce674ac8`. The recipe itself can also build
+`8c531fcbff2c56d5bd40f1e7d89ab5b1162a6cd3`. The recipe itself can also build
 the miner from its own checkout.
 
 ## First access
@@ -143,7 +143,7 @@ u-boot-tools, and `mkfs.ubifs` and `ubinize` from mtd-utils.
 Build inputs:
 
 - `--base`: the base SD image from `build-image.sh`.
-- `--miner`: a stripped, static ARMv7 `mujina-minerd`. For Release 2026-12-29, check out `14b3f6bc6cc6d24ef4a045f2cc9f9fb7ce674ac8` and run:
+- `--miner`: a stripped, static ARMv7 `mujina-minerd`. For Release 2026-12-29, check out `8c531fcbff2c56d5bd40f1e7d89ab5b1162a6cd3` and run:
 
   ```sh
   export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=armv7l-linux-musleabihf-gcc
@@ -156,7 +156,7 @@ Build inputs:
     /path/to/target/armv7-unknown-linux-musleabihf/release/mujina-minerd
   ```
 
-  The Release 2026-12-29 ARM `mujina-minerd` binary has SHA-256 `96d858b04ff5db7acef9588d81995649cab3bd56a1531428f7ced99cc4dbcf31`.
+  The Release 2026-12-29 ARM `mujina-minerd` binary has SHA-256 `625f60ee89e1eeacb4662e5598449d5b753eeaf68f1ae6dc7ba22486e3b6be13`.
 
 - `--guard`: build with `make -C contrib/antminer-s9/guard arm CROSS=armv7l-linux-musleabihf-gcc`.
 - `--ssh-keys`: build the stripped static ARM SSH key importer with
