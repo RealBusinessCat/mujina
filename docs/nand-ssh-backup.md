@@ -313,13 +313,18 @@ collect_results() (
         for f in ecc-before.txt ecc-after.txt SIZES.txt HASHES.txt; do
             [ -s "$run/$f" ]
         done
-        awk 'NF != 3 || $2 != 0 { bad=1 } END { exit bad }' "$run/ecc-before.txt" "$run/ecc-after.txt"
+        awk 'NF != 3 || $2 !~ /^[0-9]+$/ { bad=1 } END { exit bad }' "$run/ecc-before.txt" "$run/ecc-after.txt"
         if cat "$run/dmesg-before.txt" "$run/dmesg-after.txt" |
             grep -Eqi 'uncorrectable|uncorrected|ECC error|ECC.*fail'; then
             echo "Kernel log reports an ECC error in $run" >&2
             exit 1
         fi
     done
+
+    # Sum uncorrectable counters recorded before and after both backup runs.
+    uncorrectable=$(cat backup-1/ecc-before.txt backup-1/ecc-after.txt \
+        backup-2/ecc-before.txt backup-2/ecc-after.txt |
+        awk '{ total += $2 } END { printf "%.0f", total }')
 
     find "$BACKUP_DIR" -type d -exec chmod 700 {} +
     find "$BACKUP_DIR" -type f -exec chmod 600 {} +
@@ -345,13 +350,23 @@ collect_results() (
         grep -x 'SECOND DISK COPY VERIFIED' second-disk-result.txt
         echo "===== Restore dry run ====="
         cat restore-dry-run.txt
+        echo "===== Uncorrectable reads ====="
+        echo "UNCORRECTABLE READS TOTAL: $uncorrectable"
     } > auditor-results.txt
     chmod 600 auditor-results.txt
     cat auditor-results.txt
+    if ! grep -qx 'UNCORRECTABLE READS TOTAL: 0' auditor-results.txt; then
+        echo "STOP: uncorrectable reads were recorded; do not install." >&2
+        exit 1
+    fi
     echo "STOP: send $BACKUP_DIR/auditor-results.txt to Auditor and wait for check-off."
 )
 collect_results
 ```
+
+`UNCORRECTABLE READS TOTAL: N` is the sum of the uncorrectable ECC counters
+saved before and after both backup runs. It must be
+`UNCORRECTABLE READS TOTAL: 0`. If it is not zero, collection fails; do not install.
 
 Send only `auditor-results.txt` from `BACKUP_DIR`
 to Auditor. Do not send the NAND dump files.
@@ -394,8 +409,8 @@ are in RAM and disappear on reboot.
 
 ## Restoring NAND
 
-The private restore-card image is `mujina-s9-sdcard-rc3-restore.img`, supplied
-beside `mujina-s9-sdcard-rc3.img`. It contains the same RC3 boot files and root
+The private restore-card image is `mujina-s9-sdcard-rc3b-restore.img`, supplied
+beside `mujina-s9-sdcard-rc3b.img`. It contains the same RC3 boot files and root
 filesystem, plus an empty 320 MiB ext4 third partition. Restoration has been tested with local mocks, not on a miner.
 
 Use `scp -O` for every file transfer. **The original NAND dump must never be
@@ -406,10 +421,10 @@ opened or inspected. Check its hashes and sizes only.**
 On the computer, in the folder containing the RC3 images, verify the image:
 
 ```bash
-grep ' mujina-s9-sdcard-rc3-restore.img$' SHA256SUMS | sha256sum -c -
+grep ' mujina-s9-sdcard-rc3b-restore.img$' SHA256SUMS | sha256sum -c -
 ```
 
-Write `mujina-s9-sdcard-rc3-restore.img` to a separate microSD card of at least
+Write `mujina-s9-sdcard-rc3b-restore.img` to a separate microSD card of at least
 1 GB using the normal image-writing procedure. Writing replaces everything on
 the selected card. The card becomes a private copy as soon as a backup is
 stored on it. Boot the miner from this card with JP4 in the SD position to take

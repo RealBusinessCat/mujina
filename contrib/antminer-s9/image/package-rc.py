@@ -87,7 +87,11 @@ def main():
         ap.add_argument("--" + name, required=True, type=lambda p: Path(p).resolve())
     ap.add_argument("--work", required=True, type=lambda p: Path(p).resolve(),
                     help="existing folder for temporary files")
+    ap.add_argument("--name", default="mujina-s9-sdcard-rc3.img",
+                    help="output image filename")
     a = ap.parse_args()
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*[.]img", a.name):
+        ap.error("--name must be a simple .img filename")
     os.umask(0o077)
     os.environ["PATH"] += ":/usr/local/sbin:/usr/sbin:/sbin"
 
@@ -95,7 +99,7 @@ def main():
                   "dumpimage", "dtc", "mcopy", "mmd", "sudo"):
         if not shutil.which(tool):
             raise SystemExit("missing tool: " + tool)
-    image = a.out / "mujina-s9-sdcard-rc3.img"
+    image = a.out / a.name
     if image.exists():
         raise SystemExit("output already exists: " + str(image))
     a.out.mkdir(parents=True, exist_ok=True)

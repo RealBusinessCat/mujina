@@ -6,6 +6,7 @@
 # The LORD lift up his countenance upon thee, and give thee peace.
 # Run the documented NAND backup and restore dry run locally with mocked devices.
 
+import hashlib
 import os
 import re
 import subprocess
@@ -15,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-# An optional argument selects another copy, such as a private delivery copy.
+# Optional arguments select another document copy and a new restore test log.
 DOC = (Path(sys.argv[1]) if len(sys.argv) > 1 else REPO / "docs/nand-ssh-backup.md").read_text()
 
 with tempfile.TemporaryDirectory(prefix="mujina-backup-doc-") as temp:
@@ -176,6 +177,15 @@ exec sh "$MOCK_INSTALLER" "$@"
         raise SystemExit(result.stdout + result.stderr)
 
     package = (backup / "auditor-results.txt").read_text()
+    assert package.splitlines().count("UNCORRECTABLE READS TOTAL: 0") == 1
+    restore_log = [
+        "Mocked restore dry run using a synthetic six-partition backup.",
+        "",
+        "===== Passing case =====",
+        "mujina-install-nand --payload-dir <mock>/nand-orig --map <mock>/nand-orig/RESTORE-MAP.txt --skip-backup --dry-run",
+        (backup / "restore-dry-run.txt").read_text().rstrip(),
+        "",
+    ]
     print((backup / "restore-dry-run.txt").read_text())
     for line in ("BOTH BACKUPS MATCH", "SECOND DISK COPY VERIFIED", "RESTORE DRY RUN PASSED",
                  "NAND ECC verified: 4-bit / 512 B"):
@@ -209,6 +219,21 @@ R="{t}/remote"
         r = run(command)
         assert r.returncode != 0, f"{label} unexpectedly succeeded\n{r.stdout}\n{r.stderr}"
         print(f"ok: {label}")
+        return r
+
+    def rejected_restore(command, label):
+        r = failed(command, label)
+        output = r.stdout + r.stderr
+        if command == "check_restore_dry_run":
+            # The documented function saves its command output to this file.
+            output += (backup / "restore-dry-run.txt").read_text()
+        restore_log.extend([
+            "===== Rejection case: " + label + " =====",
+            "exit status: " + str(r.returncode),
+            output.rstrip(),
+            "PASS: rejected",
+            "",
+        ])
 
     failed("collect_results", "results package does not overwrite an existing report")
     (backup / "auditor-results.txt").rename(backup / "saved-auditor-results.txt")
@@ -216,18 +241,18 @@ R="{t}/remote"
     remote_dump = data / "nand-orig/mtd0-boot.bin"
     original = remote_dump.read_bytes()
     remote_dump.write_bytes(b"X" + original[1:])
-    failed("check_restore_dry_run", "restore dry run rejects corrupted backup")
+    rejected_restore("check_restore_dry_run", "restore dry run rejects corrupted backup")
     assert "RESTORE DRY RUN PASSED" not in (backup / "restore-dry-run.txt").read_text()
     failed("collect_results", "results package rejects failed restore dry run")
 
     # The installer must also reject corruption independently.
-    failed(f'"{b}/mujina-install-nand" --payload-dir "{data}/nand-orig" '
+    rejected_restore(f'"{b}/mujina-install-nand" --payload-dir "{data}/nand-orig" '
            f'--map "{data}/nand-orig/RESTORE-MAP.txt" --skip-backup --dry-run',
            "installer rejects corrupted restore payload")
     remote_dump.write_bytes(original)
 
     (t / "sys/mtd1/ecc_strength").write_text("1\n")
-    failed("check_restore_dry_run", "restore dry run rejects weak ECC")
+    rejected_restore("check_restore_dry_run", "restore dry run rejects weak ECC")
     (t / "sys/mtd1/ecc_strength").write_text("4\n")
 
     r = run("check_restore_dry_run")
@@ -252,9 +277,47 @@ R="{t}/remote"
     assert (backup / "backup-1/HASHES.txt").read_bytes() == before
     print("ok: existing backup is not overwritten")
 
+    # A nonzero ECC total must be recorded and must fail collection.
+    restore_r = run("check_restore_dry_run")
+    assert restore_r.returncode == 0, restore_r.stdout + restore_r.stderr
+    run2 = backup / "backup-2"
+    ecc = run2 / "ecc-after.txt"
+    manifest = run2 / "SHA256SUMS"
+    old_ecc, old_manifest = ecc.read_text(), manifest.read_text()
+    ecc_lines = [line.split() for line in old_ecc.splitlines()]
+    ecc_lines[0][1] = "1"
+    ecc_lines[1][1] = "2"
+    ecc.write_text("".join(" ".join(line) + chr(10) for line in ecc_lines))
+    updated = []
+    for line in old_manifest.splitlines():
+        if line.split()[1] == "ecc-after.txt":
+            line = hashlib.sha256(ecc.read_bytes()).hexdigest() + "  ecc-after.txt"
+        updated.append(line)
+    manifest.write_text(chr(10).join(updated) + chr(10))
+    r = failed("collect_results", "results package rejects a nonzero uncorrectable total")
+    assert "UNCORRECTABLE READS TOTAL: 3" in (backup / "auditor-results.txt").read_text().splitlines()
+    (backup / "auditor-results.txt").unlink()
+    ecc.write_text(old_ecc)
+    manifest.write_text(old_manifest)
+
     assert not (t / "writes.log").exists(), "dry run attempted to write NAND"
     for i in range(len(names)):
         name = next((backup / "backup-1").glob(f"mtd{i}-*.bin")).name
         content = (t / f"dev/mtd{i}").read_bytes()
         assert (data / "nand-orig" / name).read_bytes() == content
+    # The optional second argument saves a sanitized restore-only test log.
+    if len(sys.argv) > 2:
+        restore_log.append("PASS: no mock NAND erase or write operations occurred.")
+        text = chr(10).join(restore_log) + chr(10)
+        text = text.replace(str(t), "<mock>").replace(str(REPO), "<recipe>")
+        # Omit host disk information and remove remaining host paths and MACs.
+        text = "".join(line for line in text.splitlines(keepends=True)
+                       if not line.startswith(("Filesystem ", "/dev/")))
+        text = re.sub(r"/(?:workspace|home|tmp|var|mnt|media|Users)(?:/[^\s:;,\"'<>]*)*",
+                      "<path>", text)
+        text = re.sub(r"(?i)(?<![0-9a-f])(?:[0-9a-f]{2}:){5}[0-9a-f]{2}(?![0-9a-f])", "<mac>", text)
+        fd = os.open(sys.argv[2], os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as out:
+            out.write(text)
+
     print("NAND backup documentation and restore dry run: all checks passed")

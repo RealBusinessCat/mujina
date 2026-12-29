@@ -47,13 +47,12 @@ ECC errors. See BUILD.md for how the root filesystem is written.
 
 Before erasing NAND, collect the backup results package and wait for Auditor's
 check-off. A separate restore-card image,
-`mujina-s9-sdcard-rc3-restore.img`, adds an empty 320 MiB partition to RC3
+`mujina-s9-sdcard-rc3b-restore.img`, adds an empty 320 MiB partition to RC3
 for storing the backup used to restore NAND.
 
-The source now checks the default-password warning by hashing the default
-password with the salt of the current stored password. This change will be
-included in the next image build; the delivered RC3 image is unchanged and
-retains its earlier login-warning check.
+RC3b (`mujina-s9-sdcard-rc3b.img`) checks the default-password warning by
+hashing the default password with the salt of the current stored password.
+The earlier RC3 images retain their previous login-warning check.
 
 ## No warranty
 

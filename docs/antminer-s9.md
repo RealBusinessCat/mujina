@@ -571,7 +571,7 @@ Then confirm that the expected password or SSH key logs in.
 
 ### Backup and recovery
 
-The prepared restore card is `mujina-s9-sdcard-rc3-restore.img`. For a backup
+The prepared restore card is `mujina-s9-sdcard-rc3b-restore.img`. For a backup
 taken with the [SSH NAND backup procedure](nand-ssh-backup.md#restoring-nand),
 use that procedure's restore section. Store the backup in a private folder on your PC, named by
 `BACKUP_DIR` (directory mode 700,

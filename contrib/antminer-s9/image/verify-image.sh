@@ -161,10 +161,6 @@ for pair in \
 	dst=$ROOT/${pair#*:}
 	if cmp -s "$src" "$dst"; then
 		ok "/${pair#*:} matches the recipe"
-	elif [ "${pair#*:}" = usr/libexec/mujina-login-warning ] && [ -f "$dst" ] &&
-	     [ "$(sha256sum "$dst" | awk '{print $1}')" = 9404848721f88e85605df064e83d4fb53ae2bdee79a3f2f15089a58ab3f95bc0 ]; then
-		# The delivered RC3 image retains its original login-warning script.
-		ok "/${pair#*:} matches the original RC3 login warning"
 	else
 		bad "/${pair#*:} differs from the recipe"
 	fi
