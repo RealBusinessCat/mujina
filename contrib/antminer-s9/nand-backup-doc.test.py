@@ -9,12 +9,14 @@
 import os
 import re
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
-DOC = (REPO / "docs/nand-ssh-backup.md").read_text()
+# An optional argument selects another copy, such as a private delivery copy.
+DOC = (Path(sys.argv[1]) if len(sys.argv) > 1 else REPO / "docs/nand-ssh-backup.md").read_text()
 
 with tempfile.TemporaryDirectory(prefix="mujina-backup-doc-") as temp:
     t = Path(temp)
@@ -116,7 +118,6 @@ exec sh "$MOCK_INSTALLER" "$@"
 
     def patch(text):
         pairs = {
-            "/workspace/project-manager/s9-roadmap/nand-backup-hw-112": str(backup),
             "/tmp/mujina-nand-backup": str(t / "remote"),
             "/sys/class/mtd": str(t / "sys"),
             "/proc/mtd": str(t / "mtd"),
@@ -166,7 +167,8 @@ exec sh "$MOCK_INSTALLER" "$@"
                MUJINA_NAND_KEYS_TOOL=str(t / "keys"))
 
     # Save the documented functions for the negative checks.
-    script = "\n".join(initial + compare + restore + collect +
+    backup_setup = f'BACKUP_DIR="{backup}"'
+    script = "\n".join([backup_setup] + initial + compare + restore + collect +
                        [f'declare -f > "{t}/functions.sh"'])
     result = subprocess.run(["bash", "-e", "-c", patch(script)], cwd=t, env=env,
                             text=True, capture_output=True, timeout=60)
@@ -193,7 +195,7 @@ exec sh "$MOCK_INSTALLER" "$@"
 umask 077
 set -o pipefail
 source "{t}/functions.sh"
-B="{backup}"
+BACKUP_DIR="{backup}"
 MINER=root@192.0.2.10
 SECOND_DISK="{t}/second"
 R="{t}/remote"
@@ -236,8 +238,15 @@ R="{t}/remote"
     failed("compare_backups", "comparison rejects different backup hashes")
     hashes.write_text(original_hashes)
 
+    unset_env = dict(env)
+    unset_env.pop("BACKUP_DIR", None)
+    r = subprocess.run(["bash", "-e", "-c", patch(initial[0])], cwd=t, env=unset_env,
+                       text=True, capture_output=True, timeout=30)
+    assert r.returncode != 0 and "set BACKUP_DIR" in r.stderr, r.stdout + r.stderr
+    print("ok: setup stops when BACKUP_DIR is not set")
+
     before = (backup / "backup-1/HASHES.txt").read_bytes()
-    r = subprocess.run(["bash", "-e", "-c", patch(initial[0])], cwd=t, env=env,
+    r = subprocess.run(["bash", "-e", "-c", backup_setup + chr(10) + patch(initial[0])], cwd=t, env=env,
                        text=True, capture_output=True, timeout=30)
     assert r.returncode != 0
     assert (backup / "backup-1/HASHES.txt").read_bytes() == before

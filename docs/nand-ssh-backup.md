@@ -4,15 +4,15 @@ Use this procedure before installing Mujina to NAND. It reads NAND and does not
 erase or write it. This procedure has not yet been tested on a miner.
 Run the commands on a Linux computer in Bash. Stop if any command fails.
 
-**The Braiins NAND dump must never be opened or inspected. Check its hashes and
+**The original NAND dump must never be opened or inspected. Check its hashes and
 sizes only.** Never display, extract, list the contents of, or directly compare
 the dump files or their temporary chunks. Copying them and computing their
 hashes and sizes are the only permitted operations. Never distribute the dump.
 
-The backup destination is /workspace/project-manager/s9-roadmap/nand-backup-hw-112/,
-which Project Manager owns. Create this directory with mode **700** if it is
-missing. Keep the directory at mode **700** and every file in it at mode **600**.
-Run this procedure on the computer containing that directory.
+Set `BACKUP_DIR` to the absolute path of a private folder on your PC, outside
+the repository and the release folder. Create this directory with mode **700**
+if it is missing. Keep the directory at mode **700** and every file in it at
+mode **600**. Run this procedure on the computer containing that directory.
 
 ## 1. Prepare and check ECC
 
@@ -26,25 +26,30 @@ the backup, so the backup can then be copied to the same card and checked
 before any NAND erase. The restore card boots the same RC3 system as the
 original RC3 image.
 
-Replace the example miner address and second-disk path below:
+First set `BACKUP_DIR`, for example with `BACKUP_DIR="/path/to/private/nand-backup"`. Use an absolute path.
+Then replace the example miner address and second-disk path below:
 
 ```bash
 umask 077
 set -o pipefail
 MINER=root@192.0.2.10
 SECOND_DISK=/mnt/second-disk
-B=/workspace/project-manager/s9-roadmap/nand-backup-hw-112
+# BACKUP_DIR must already name the private backup folder.
 R=/tmp/mujina-nand-backup
 (
     set -eu
-    if [ ! -e "$B" ] && [ ! -L "$B" ]; then
-        mkdir -m 700 "$B"
+    case "${BACKUP_DIR:-}" in
+        /*) ;;
+        *) echo "STOP: set BACKUP_DIR to an absolute path" >&2; exit 1 ;;
+    esac
+    if [ ! -e "$BACKUP_DIR" ] && [ ! -L "$BACKUP_DIR" ]; then
+        mkdir -m 700 "$BACKUP_DIR"
     fi
-    [ -d "$B" ] && [ ! -L "$B" ]
-    [ "$(stat -c %a "$B")" = 700 ]
+    [ -d "$BACKUP_DIR" ] && [ ! -L "$BACKUP_DIR" ]
+    [ "$(stat -c %a "$BACKUP_DIR")" = 700 ]
     # Never overwrite an existing backup.
-    [ -z "$(ls -A "$B")" ]
-) && cd "$B" && ls -ld "$B" && df -h . &&
+    [ -z "$(ls -A "$BACKUP_DIR")" ]
+) && cd "$BACKUP_DIR" && ls -ld "$BACKUP_DIR" && df -h . &&
 ssh -n "$MINER" /etc/init.d/mujina-minerd stop
 ```
 
@@ -56,7 +61,7 @@ needs about 300 MiB. Keep using this same terminal for the remaining steps.
 Run the installer dry run:
 
 ```bash
-cd "$B" && ssh -n "$MINER" 'mujina-install-nand --payload-dir /boot/nand --skip-backup --dry-run' 2>&1 | tee "$B/dry-run.txt"
+cd "$BACKUP_DIR" && ssh -n "$MINER" 'mujina-install-nand --payload-dir /boot/nand --skip-backup --dry-run' 2>&1 | tee "$BACKUP_DIR/dry-run.txt"
 ```
 
 It must print **NAND ECC verified: 4-bit / 512 B**. If it does not, stop.
@@ -140,7 +145,7 @@ ecc_state() {
 backup_nand() (
     set -eu
     umask 077
-    cd "$B"
+    cd "$BACKUP_DIR"
     run=$1
     mkdir "$run"
     cd "$run"
@@ -242,7 +247,7 @@ owner decide. Never clear the kernel log to make this check pass.
 compare_backups() (
     set -eu
     umask 077
-    cd "$B"
+    cd "$BACKUP_DIR"
     (cd backup-1 && sha256sum -c SHA256SUMS)
     (cd backup-2 && sha256sum -c SHA256SUMS)
     # Compare saved metadata only; never compare or open the dump files.
@@ -251,8 +256,8 @@ compare_backups() (
     done
     echo "BOTH BACKUPS MATCH"
 )
-rm -f "$B/compare-result.txt"
-compare_backups | tee "$B/compare-result.txt"
+rm -f "$BACKUP_DIR/compare-result.txt"
+compare_backups | tee "$BACKUP_DIR/compare-result.txt"
 ```
 
 Continue only if this prints **BOTH BACKUPS MATCH**. Each file must also have
@@ -267,7 +272,7 @@ backup there. The second disk must also be kept private.
 copy_second_disk() (
     set -eu
     umask 077
-    cd "$B"
+    cd "$BACKUP_DIR"
     findmnt "$SECOND_DISK"
     [ "$(stat -c %d backup-1)" != "$(stat -c %d "$SECOND_DISK")" ]
     mkdir -m 700 "$SECOND_DISK/mujina-nand-backup"
@@ -278,8 +283,8 @@ copy_second_disk() (
     cmp backup-1/SHA256SUMS "$SECOND_DISK/mujina-nand-backup/SHA256SUMS"
     echo "SECOND DISK COPY VERIFIED"
 )
-rm -f "$B/second-disk-result.txt"
-copy_second_disk | tee "$B/second-disk-result.txt"
+rm -f "$BACKUP_DIR/second-disk-result.txt"
+copy_second_disk | tee "$BACKUP_DIR/second-disk-result.txt"
 ```
 
 ## 6. Prepare the restore card and run a restore dry run
@@ -295,7 +300,7 @@ card, check its hashes and sizes, and run the restore installer with
 collect_results() (
     set -eu
     umask 077
-    cd "$B"
+    cd "$BACKUP_DIR"
     grep -q 'NAND ECC verified: 4-bit / 512 B' dry-run.txt
     grep -qx 'BOTH BACKUPS MATCH' compare-result.txt
     grep -qx 'SECOND DISK COPY VERIFIED' second-disk-result.txt
@@ -316,8 +321,8 @@ collect_results() (
         fi
     done
 
-    find "$B" -type d -exec chmod 700 {} +
-    find "$B" -type f -exec chmod 600 {} +
+    find "$BACKUP_DIR" -type d -exec chmod 700 {} +
+    find "$BACKUP_DIR" -type f -exec chmod 600 {} +
 
     # Only verification metadata goes into this package; no dump is included.
     set -C
@@ -343,13 +348,12 @@ collect_results() (
     } > auditor-results.txt
     chmod 600 auditor-results.txt
     cat auditor-results.txt
-    echo "STOP: send $B/auditor-results.txt to Auditor and wait for check-off."
+    echo "STOP: send $BACKUP_DIR/auditor-results.txt to Auditor and wait for check-off."
 )
 collect_results
 ```
 
-Send only
-`/workspace/project-manager/s9-roadmap/nand-backup-hw-112/auditor-results.txt`
+Send only `auditor-results.txt` from `BACKUP_DIR`
 to Auditor. Do not send the NAND dump files.
 
 ### STOP: do not enter YES or ERASE
@@ -394,7 +398,7 @@ The private restore-card image is `mujina-s9-sdcard-rc3-restore.img`, supplied
 beside `mujina-s9-sdcard-rc3.img`. It contains the same RC3 boot files and root
 filesystem, plus an empty 320 MiB ext4 third partition. Restoration has been tested with local mocks, not on a miner.
 
-Use `scp -O` for every file transfer. **The Braiins NAND dump must never be
+Use `scp -O` for every file transfer. **The original NAND dump must never be
 opened or inspected. Check its hashes and sizes only.**
 
 **1. Write a separate restore card before taking the backup.**
@@ -431,7 +435,7 @@ mount_restore_partition() {
 copy_to_restore_card() (
     set -eu
     umask 077
-    cd "$B/backup-1"
+    cd "$BACKUP_DIR/backup-1"
     sha256sum -c SHA256SUMS
     ssh -n "$MINER" cat /proc/mtd | diff -u proc-mtd.txt -
     mount_restore_partition
@@ -453,12 +457,12 @@ be checked with steps 3 and 4.
 ```bash
 verify_restore_card() (
     set -eu
-    cd "$B/backup-1"
+    cd "$BACKUP_DIR/backup-1"
     mount_restore_partition
     ssh -n "$MINER" cat /proc/mtd | diff -u proc-mtd.txt -
     ssh -n "$MINER" sha256sum /mnt/data/nand-orig/SHA256SUMS |
-        awk '{print $1}' > "$B/restore-manifest-check.txt"
-    [ "$(cat "$B/restore-manifest-check.txt")" = "$(sha256sum SHA256SUMS | awk '{print $1}')" ]
+        awk '{print $1}' > "$BACKUP_DIR/restore-manifest-check.txt"
+    [ "$(cat "$BACKUP_DIR/restore-manifest-check.txt")" = "$(sha256sum SHA256SUMS | awk '{print $1}')" ]
     ssh -n "$MINER" 'set -eu
         cd /mnt/data/nand-orig
         sha256sum -c SHA256SUMS
@@ -476,7 +480,7 @@ verify_restore_card
 restore_dry_run() (
     set -eu
     umask 077
-    cd "$B"
+    cd "$BACKUP_DIR"
     verify_restore_card
     ssh -n "$MINER" 'mujina-install-nand --payload-dir /mnt/data/nand-orig --map /mnt/data/nand-orig/RESTORE-MAP.txt --skip-backup --dry-run' 2>&1
     echo "RESTORE DRY RUN COMPLETED"
@@ -484,17 +488,17 @@ restore_dry_run() (
 check_restore_dry_run() (
     set -eu
     umask 077
-    rm -f "$B/restore-dry-run.txt"
-    restore_dry_run > "$B/restore-dry-run.txt"
-    cat "$B/restore-dry-run.txt"
-    grep -q 'All payload SHA-256 checksums verified\.$' "$B/restore-dry-run.txt"
-    grep -q 'NAND ECC verified: 4-bit / 512 B' "$B/restore-dry-run.txt"
-    grep -q 'DRY RUN: no backups were written and no NAND blocks were erased or flashed\.$' "$B/restore-dry-run.txt"
+    rm -f "$BACKUP_DIR/restore-dry-run.txt"
+    restore_dry_run > "$BACKUP_DIR/restore-dry-run.txt"
+    cat "$BACKUP_DIR/restore-dry-run.txt"
+    grep -q 'All payload SHA-256 checksums verified\.$' "$BACKUP_DIR/restore-dry-run.txt"
+    grep -q 'NAND ECC verified: 4-bit / 512 B' "$BACKUP_DIR/restore-dry-run.txt"
+    grep -q 'DRY RUN: no backups were written and no NAND blocks were erased or flashed\.$' "$BACKUP_DIR/restore-dry-run.txt"
     # The installer must have planned every partition recorded in the backup.
     while IFS=: read -r name file; do
-        grep -qF -- "$file" "$B/restore-dry-run.txt"
-    done < "$B/backup-1/RESTORE-MAP.txt"
-    echo "RESTORE DRY RUN PASSED" >> "$B/restore-dry-run.txt"
+        grep -qF -- "$file" "$BACKUP_DIR/restore-dry-run.txt"
+    done < "$BACKUP_DIR/backup-1/RESTORE-MAP.txt"
+    echo "RESTORE DRY RUN PASSED" >> "$BACKUP_DIR/restore-dry-run.txt"
     echo "RESTORE DRY RUN PASSED"
 )
 check_restore_dry_run

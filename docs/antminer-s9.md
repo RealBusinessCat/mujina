@@ -573,9 +573,9 @@ Then confirm that the expected password or SSH key logs in.
 
 The prepared restore card is `mujina-s9-sdcard-rc3-restore.img`. For a backup
 taken with the [SSH NAND backup procedure](nand-ssh-backup.md#restoring-nand),
-use that procedure's restore section. The backup belongs in
-`/workspace/project-manager/s9-roadmap/nand-backup-hw-112/` (directory mode 700,
-files mode 600). **The Braiins NAND dump must never be opened or inspected.
+use that procedure's restore section. Store the backup in a private folder on your PC, named by
+`BACKUP_DIR` (directory mode 700,
+files mode 600). **The original NAND dump must never be opened or inspected.
 Check its hashes and sizes only.**
 
 
