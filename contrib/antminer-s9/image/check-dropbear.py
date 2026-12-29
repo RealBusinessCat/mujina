@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Check that normal and failsafe Dropbear disable remote forwarding without disabling password login.
+# Check that normal and failsafe Dropbear disable local and remote forwarding without disabling password login.
 # Usage: check-dropbear.py [ROOT [NAND_UBI]]
 from pathlib import Path
 import struct, subprocess, sys, zlib
@@ -55,14 +55,14 @@ def run(script):
 def check(label, files):
     config = files['etc/config/dropbear']
     options = [line.strip() for line in config.splitlines() if line.strip().startswith('option ')]
-    for option in ("option RemotePortForward 'off'", "option PasswordAuth 'on'", "option RootPasswordAuth 'on'"):
+    for option in ("option LocalPortForward 'off'", "option RemotePortForward 'off'", "option PasswordAuth 'on'", "option RootPasswordAuth 'on'"):
         assert option in options, f'{label}: missing {option}'
     init = files['etc/init.d/dropbear']
     start = init.index('procd_set_param command "$PROG"')
     end = init.index('config_list_foreach', start)
     # Execute the actual normal-boot command construction with mocked procd functions.
     section = init[start:end]
-    for value in ('0', '1'):
+    for value, local in (('0', '0'), ('0', '1'), ('1', '0'), ('1', '1')):
         mock = '''procd_set_param() { shift; printf '%s\n' "$@"; }
 procd_append_param() { shift; printf '%s\n' "$@"; }
 PROG=/usr/sbin/dropbear
@@ -70,8 +70,9 @@ pid_file=/var/run/dropbear.pid
 PasswordAuth=1 RootPasswordAuth=1 RootLogin=1
 iface= ipaddrs= Port=22 GatewayPorts=0 LocalPortForward=1 ForceCommand=
 '''
-        args = run(mock + 'RemotePortForward=' + value + chr(10) + section + chr(10) + 'true')
-        assert '-k' in args, f'{label}: normal Dropbear lacks -k'
+        args = run(mock.replace('LocalPortForward=1', 'LocalPortForward=' + local) + 'RemotePortForward=' + value + chr(10) + section + chr(10) + 'true')
+        for flag in ('-j', '-k'):
+            assert flag in args, f'{label}: normal Dropbear lacks {flag}'
         assert not set(args) & {'-s', '-g', '-B', '-w'}, f'{label}: normal password login changed'
 
     failsafe = files['lib/preinit/99_10_failsafe_dropbear']
@@ -84,9 +85,10 @@ kargs=
 exec 3>&1
 '''
     args = run(mock + 'test_failsafe() {' + chr(10) + failsafe[start:end] + chr(10) + '}' + chr(10) + 'test_failsafe')
-    assert '-k' in args, f'{label}: failsafe Dropbear lacks -k'
+    for flag in ('-j', '-k'):
+        assert flag in args, f'{label}: failsafe Dropbear lacks {flag}'
     assert not set(args) & {'-s', '-g', '-B', '-w'}, f'{label}: failsafe password login changed'
-    print(f'{label}: normal and failsafe Dropbear use -k; password login remains enabled')
+    print(f'{label}: normal and failsafe Dropbear use -j and -k; password login remains enabled')
 
 def main():
     if len(sys.argv) > 3:

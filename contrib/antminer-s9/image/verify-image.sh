@@ -175,7 +175,9 @@ grep -q "option PasswordAuth 'on'" "$ROOT/etc/config/dropbear" &&
 grep -q "option RootPasswordAuth 'on'" "$ROOT/etc/config/dropbear" &&
 grep -Fq -- 'procd_set_param command "$PROG" -F -P "$pid_file"' "$ROOT/etc/init.d/dropbear" &&
 ! grep -Eq -- '-F -P "$pid_file" .*-(s|g|B)' "$ROOT/etc/init.d/dropbear" &&
-grep -Fq 'dropbear -k ${auth_args} ${kargs}' "$ROOT/lib/preinit/99_10_failsafe_dropbear" &&
+grep -Fx "	procd_append_param command -j" "$ROOT/etc/init.d/dropbear" >/dev/null &&
+grep -Fx "	procd_append_param command -k" "$ROOT/etc/init.d/dropbear" >/dev/null &&
+grep -Fq 'dropbear -j -k ${auth_args} ${kargs}' "$ROOT/lib/preinit/99_10_failsafe_dropbear" &&
 	ok "SSH accepts passwords and public keys" || bad "SSH password settings differ from the recipe"
 root_hash=$(awk -F: '$1 == "root" {print $2}' "$ROOT/etc/shadow")
 default_hash=$(cat "$HERE/rootfs/etc/mujina-default-root-hash")
@@ -267,10 +269,10 @@ grep -Fq '/usr/libexec/login.sh' "$ROOT/lib/preinit/99_10_failsafe_login" &&
 	ok "failsafe console requires login" || bad "failsafe console does not require login"
 if [ "$WITH_NAND" -eq 1 ]; then
 	python3 "$HERE/check-dropbear.py" "$ROOT" "$WORK/nand/rootfs.ubi" &&
-		ok "SD and NAND Dropbear disable remote forwarding" || bad "SD or NAND Dropbear remote forwarding check failed"
+		ok "SD and NAND Dropbear disable local and remote forwarding" || bad "SD or NAND Dropbear local and remote forwarding check failed"
 else
 	python3 "$HERE/check-dropbear.py" "$ROOT" &&
-		ok "SD Dropbear disables remote forwarding" || bad "SD Dropbear remote forwarding check failed"
+		ok "SD Dropbear disables local and remote forwarding" || bad "SD Dropbear local and remote forwarding check failed"
 fi
 if [ "$WITH_NAND" -eq 1 ]; then
 	python3 "$HERE/check-boot-permissions.py" "$ROOT" "$WORK/nand/rootfs.ubi" &&

@@ -93,8 +93,8 @@ failsafe_dropbear() {
 		on|1|true|yes|enabled) ;;
 		*) auth_args="$auth_args -g" ;;
 	esac
-	# Failsafe mode also disables remote forwarding.
-	dropbear -k ${auth_args} ${kargs} </dev/null >/dev/null 2>&1
+	# Failsafe mode also disables local and remote forwarding.
+	dropbear -j -k ${auth_args} ${kargs} </dev/null >/dev/null 2>&1
 }
 
 boot_hook_add failsafe failsafe_dropbear

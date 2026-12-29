@@ -339,8 +339,8 @@ dropbear_instance()
 		fi
 	fi
 	[ "${GatewayPorts}" -eq 1 ] && procd_append_param command -a
-	[ "${LocalPortForward}" -eq 0 ] && procd_append_param command -j
-	# Disable remote forwarding to mitigate CVE-2026-159627 on SD and NAND boots.
+	# Disable local forwarding and remote forwarding (CVE-2026-159627) on SD and NAND boots.
+	procd_append_param command -j
 	procd_append_param command -k
 	[ -n "${ForceCommand}" ] && procd_append_param command -c "${ForceCommand}"
 	[ "${RootLogin}" -eq 0 ] && procd_append_param command -w
