@@ -132,5 +132,32 @@ class BuildReproducibilityTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.repro["normalize_kernel"](source, Path(self.temp.name) / "output.gz")
 
+    def keys(self, tree):
+        return subprocess.run(["sh", str(HERE / "check-build-keys.sh"), str(tree)],
+                              text=True, capture_output=True)
+
+    def test_build_tree_without_signing_keys_passes(self):
+        tree = Path(self.temp.name) / "clean-tree"
+        tree.mkdir()
+        (tree / ".config").write_text("CONFIG_SIGNED_PACKAGES=n\n")
+        result = self.keys(tree)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_build_tree_with_signing_key_fails(self):
+        for name in ("private-key.pem", "public-key.pem", "key-build"):
+            with self.subTest(name=name):
+                tree = Path(self.temp.name) / ("tree-" + name)
+                tree.mkdir()
+                (tree / name).write_text("test key\n")
+                result = self.keys(tree)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(name, result.stderr)
+
+    def test_build_image_runs_key_check_after_openwrt_build(self):
+        text = (HERE / "build-image.sh").read_text()
+        check = text.index('check-build-keys.sh" "$TREE"')
+        self.assertGreater(check, text.index('make -j"$JOBS"'))
+        self.assertLess(check, text.index('gzip -dc "$IMG"'))
+
 if __name__ == "__main__":
     unittest.main()

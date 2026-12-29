@@ -142,6 +142,9 @@ u-boot-tools, and `mkfs.ubifs` and `ubinize` from mtd-utils.
 
 Build inputs:
 
+[PROVENANCE.md](PROVENANCE.md) records where each pinned Release 2026-12-29 input comes from,
+how to verify it, and whether it can currently be rebuilt bit for bit.
+
 - `--base`: the base SD image from `build-image.sh`.
 - `--miner`: a stripped, static ARMv7 `mujina-minerd`. For Release 2026-12-29, check out `8c531fcbff2c56d5bd40f1e7d89ab5b1162a6cd3` and run:
 

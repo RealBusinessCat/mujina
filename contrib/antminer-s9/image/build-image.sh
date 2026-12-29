@@ -228,6 +228,8 @@ make -j"$JOBS" </dev/null || {
 }
 IMG=$(find "$TREE/bin/targets/zynq/generic" -maxdepth 1 -name "*antminer-s9*sdcard.img.gz" | sort | head -n 1)
 [ -n "$IMG" ] || die "OpenWrt did not produce the S9 SD card image"
+# Signing is disabled, so fail if OpenWrt still generated a package-signing key.
+sh "$HERE/check-build-keys.sh" "$TREE" || die "OpenWrt generated a package-signing key"
 gzip -dc "$IMG" > "$OUT.partial"
 # Overwrite the start of any old overlay left on a reused SD card.
 # OpenWrt creates its overlay at the next 64 KiB boundary after SquashFS.

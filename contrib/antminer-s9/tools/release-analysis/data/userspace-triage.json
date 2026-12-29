@@ -365,7 +365,7 @@
   "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-38755",
   "debian_tracker": "busybox source (unstable) 1:1.38.0-3 1142472 Notes [trixie] - busybox <no-dsa> (Minor issue) https://lists.busybox.net/pipermail/busybox/2026-June/092354.html",
   "disabled_config": [],
-  "reason": "ash evalfun() now limits recursive shell function calls. NVD instead describes a heap overflow in evalcommand(); this build uses the patch Debian assigns to this CVE. Patch: `contrib/antminer-s9/image/openwrt/patches-busybox/813-CVE-2026-38755.patch` from [Debian busybox 1:1.38.0-3](https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0-3.debian.tar.xz).",
+  "reason": "ash evalfun() now stops nested shell function calls at a depth of 1000 with a normal shell error. The CVE text describes a heap overflow in evalcommand(), but NVD lists CWE-674 (uncontrolled recursion) as the primary weakness, and its only patch reference is the upstream mailing-list patch [ash: fix stack overflow in evalfun()](https://lists.busybox.net/pipermail/busybox/2026-June/092354.html), which has the same code changes as this Debian patch. Unbounded function recursion exhausts the stack on the evalcommand() to evalfun() call path, which is where the crash is reported. Residual: recursion that does not go through shell functions, such as a script that sources itself with `.`, is still unbounded, and the fix is not yet in a BusyBox release. Patch: `contrib/antminer-s9/image/openwrt/patches-busybox/813-CVE-2026-38755.patch` from [Debian busybox 1:1.38.0-3](https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0-3.debian.tar.xz).",
   "patch": "contrib/antminer-s9/image/openwrt/patches-busybox/813-CVE-2026-38755.patch"
  },
  "CVE-2026-46728": {
