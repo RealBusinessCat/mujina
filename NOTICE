@@ -11,9 +11,8 @@ Modified OpenWrt files in the recipe overlay:
 etc/init.d/dropbear, etc/config/dropbear,
 lib/preinit/99_10_failsafe_dropbear, lib/preinit/99_10_failsafe_login, usr/libexec/login.sh,
 etc/board.d/05_fw_defaults and etc/init.d/sysntpd.
-The authentication scripts were modified on 2026-12-29 to disable
-password-based SSH access, automatic serial login and import of
-bootloader settings.
+The authentication scripts were modified on 2026-12-29 to change login,
+SSH and failsafe behavior; see README for the current defaults.
 
 The following notice applies to the FPGA bitstream. Paths in it are
 relative to the mujina-s9-fpga source archive.
