@@ -1,0 +1,8089 @@
+{
+ "Documentation/admin-guide/cgroup-v2.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "Documentation/arch/arm64/silicon-errata.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "Documentation/bpf/bpf_iterators.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "Documentation/bpf/map_sockmap.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "Documentation/filesystems/erofs.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "Documentation/filesystems/fsverity.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "Documentation/networking/bridge.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "Documentation/networking/device_drivers/ethernet/mellanox/mlx5/counters.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "Documentation/networking/ip-sysctl.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "Documentation/networking/kcm.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "Documentation/security/keys/core.rst": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "arch/arm/nwfpe/fpa11.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/include/asm/kvm_host.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/include/asm/kvm_mmu.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/include/asm/module.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kernel/cpufeature.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kernel/module-plts.c": {
+  "config": [
+   "CONFIG_MODULES=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kernel/module.c": {
+  "config": [
+   "CONFIG_MODULES=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/arm.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/at.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/emulate-nested.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/guest.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/hyp/include/hyp/sysreg-sr.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/hyp/vhe/sysreg-sr.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/mmu.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/nested.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/sys_regs.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/vgic/vgic-its.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/kvm/vgic/vgic.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/arm64/net/bpf_jit_comp.c": {
+  "config": [
+   "CONFIG_BPF_JIT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/kernel/ftrace.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/kernel/lbt.S": {
+  "config": [
+   "CONFIG_CPU_HAS_LBT=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/kernel/signal.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/kernel/traps.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/kernel/unaligned.c": {
+  "config": [
+   "CONFIG_ARCH_STRICT_ALIGN=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/kvm/intc/dmsintc.c": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "arch/loongarch/kvm/intc/eiointc.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/kvm/intc/ipi.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/kvm/intc/pch_pic.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/kvm/mmu.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/net/bpf_jit.c": {
+  "config": [
+   "CONFIG_BPF_JIT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/loongarch/net/bpf_jit.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/parisc/include/asm/uaccess.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/parisc/kernel/irq.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/parisc/kernel/unwind.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/powerpc/net/bpf_jit_comp.c": {
+  "config": [
+   "CONFIG_BPF_JIT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/powerpc/perf/vpa-dtl.c": {
+  "config": [
+   "CONFIG_HV_PERF_CTRS=absent",
+   "CONFIG_PERF_EVENTS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/riscv/kernel/ptrace.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/riscv/net/bpf_jit_comp64.c": {
+  "config": [
+   "CONFIG_BPF_JIT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/s390/include/asm/pai.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/s390/kernel/cert_store.c": {
+  "config": [
+   "CONFIG_CERT_STORE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/s390/kernel/kprobes.c": {
+  "config": [
+   "CONFIG_KPROBES=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/s390/kernel/perf_pai.c": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "arch/s390/kvm/s390/interrupt.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "arch/s390/lib/probes.c": {
+  "config": [
+   "CONFIG_KPROBES=n",
+   "CONFIG_UPROBES=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/s390/mm/pageattr.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/s390/net/bpf_jit_comp.c": {
+  "config": [
+   "CONFIG_BPF_JIT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/entry/entry_64.S": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/events/amd/brs.c": {
+  "config": [
+   "CONFIG_PERF_EVENTS_AMD_BRS=absent",
+   "CONFIG_PERF_EVENTS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/events/amd/lbr.c": {
+  "config": [
+   "CONFIG_CPU_SUP_AMD=absent",
+   "CONFIG_PERF_EVENTS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/events/intel/lbr.c": {
+  "config": [
+   "CONFIG_CPU_SUP_INTEL=absent",
+   "CONFIG_PERF_EVENTS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/events/intel/uncore.c": {
+  "config": [
+   "CONFIG_PERF_EVENTS_INTEL_UNCORE=absent",
+   "CONFIG_CPU_SUP_INTEL=absent",
+   "CONFIG_PERF_EVENTS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/include/asm/nospec-branch.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/kernel/cpu/bugs.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/kernel/cpu/hygon.c": {
+  "config": [
+   "CONFIG_CPU_SUP_HYGON=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/kernel/fpu/core.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/kvm/lapic.c": {
+  "config": [
+   "CONFIG_KVM_X86=absent",
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/kvm/mmu/mmu.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/kvm/mmu/page_track.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/kvm/vmx/common.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/kvm/vmx/tdx.c": {
+  "config": [
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/kvm/x86.c": {
+  "config": [
+   "CONFIG_KVM_X86=absent",
+   "CONFIG_KVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/lib/retpoline.S": {
+  "config": [
+   "CONFIG_MITIGATION_RETPOLINE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "arch/x86/net/bpf_jit_comp.c": {
+  "config": [
+   "CONFIG_BPF_JIT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "block/bdev.c": {
+  "config": [
+   "CONFIG_BLOCK=y"
+  ],
+  "objects": [
+   "block/bdev.o"
+  ],
+  "status": "built"
+ },
+ "block/bio-integrity.c": {
+  "config": [
+   "CONFIG_BLK_DEV_INTEGRITY=n",
+   "CONFIG_BLOCK=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "block/bio.c": {
+  "config": [
+   "CONFIG_BLOCK=y"
+  ],
+  "objects": [
+   "block/bio.o"
+  ],
+  "status": "built"
+ },
+ "block/blk-map.c": {
+  "config": [
+   "CONFIG_BLOCK=y"
+  ],
+  "objects": [
+   "block/blk-map.o"
+  ],
+  "status": "built"
+ },
+ "block/fops.c": {
+  "config": [
+   "CONFIG_BLOCK=y"
+  ],
+  "objects": [
+   "block/fops.o"
+  ],
+  "status": "built"
+ },
+ "drivers/accel/amdxdna/aie2_ctx.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_AMDXDNA=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/amdxdna/aie2_error.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_AMDXDNA=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/amdxdna/aie2_message.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_AMDXDNA=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/amdxdna/aie2_pci.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_AMDXDNA=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/amdxdna/aie2_pm.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_AMDXDNA=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/amdxdna/amdxdna_ctx.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_AMDXDNA=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/amdxdna/amdxdna_gem.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_AMDXDNA=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/amdxdna/amdxdna_gem.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/amdxdna/amdxdna_mailbox.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_AMDXDNA=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/amdxdna/amdxdna_pm.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_AMDXDNA=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/amdxdna/amdxdna_pm.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/qaic/qaic_data.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_QAIC=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/rocket/rocket_drv.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_ROCKET=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/rocket/rocket_drv.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/accel/rocket/rocket_job.c": {
+  "config": [
+   "CONFIG_DRM_ACCEL_ROCKET=absent",
+   "CONFIG_DRM_ACCEL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/amba/bus.c": {
+  "config": [
+   "CONFIG_ARM_AMBA=y"
+  ],
+  "objects": [
+   "drivers/amba/bus.o"
+  ],
+  "status": "built"
+ },
+ "drivers/android/binder/node.rs": {
+  "config": [
+   "CONFIG_ANDROID_BINDER_IPC_RUST=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/android/binder/process.rs": {
+  "config": [
+   "CONFIG_ANDROID_BINDER_IPC_RUST=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/ata/libata-core.c": {
+  "config": [
+   "CONFIG_ATA=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/block/virtio_blk.c": {
+  "config": [
+   "CONFIG_VIRTIO_BLK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/block/xen-blkback/xenbus.c": {
+  "config": [
+   "CONFIG_XEN_BLKDEV_BACKEND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/bluetooth/btmtksdio.c": {
+  "config": [
+   "CONFIG_BT_MTKSDIO=absent",
+   "CONFIG_BT=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/bluetooth/btmtkuart.c": {
+  "config": [
+   "CONFIG_BT_MTKUART=absent",
+   "CONFIG_BT=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/bluetooth/btrtl.c": {
+  "config": [
+   "CONFIG_BT_RTL=absent",
+   "CONFIG_BT=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/bluetooth/hci_serdev.c": {
+  "config": [
+   "CONFIG_BT_HCIUART_SERDEV=absent",
+   "CONFIG_BT_HCIUART=absent",
+   "CONFIG_BT=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/bluetooth/hci_vhci.c": {
+  "config": [
+   "CONFIG_BT_HCIVHCI=absent",
+   "CONFIG_BT=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/char/virtio_console.c": {
+  "config": [
+   "CONFIG_VIRTIO_CONSOLE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/cxl/core/core.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/cxl/core/pci.c": {
+  "config": [
+   "CONFIG_CXL_BUS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/cxl/core/port.c": {
+  "config": [
+   "CONFIG_CXL_BUS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/cxl/core/ras_rch.c": {
+  "config": [
+   "CONFIG_CXL_RAS=absent",
+   "CONFIG_CXL_BUS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/cxl/core/region.c": {
+  "config": [
+   "CONFIG_CXL_REGION=absent",
+   "CONFIG_CXL_BUS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/cxl/cxl.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/cxl/mem.c": {
+  "config": [
+   "CONFIG_CXL_MEM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/cxl/pci.c": {
+  "config": [
+   "CONFIG_CXL_PCI=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/dma-buf/dma-fence.c": {
+  "config": [
+   "CONFIG_DMA_SHARED_BUFFER=y"
+  ],
+  "objects": [
+   "drivers/dma-buf/dma-fence.o"
+  ],
+  "status": "built"
+ },
+ "drivers/dpll/zl3073x/dpll.c": {
+  "config": [
+   "CONFIG_ZL3073X=absent",
+   "CONFIG_DPLL=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/dpll/zl3073x/dpll.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/edac/versalnet_edac.c": {
+  "config": [
+   "CONFIG_EDAC_VERSALNET=absent",
+   "CONFIG_EDAC=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/firewire/core-topology.c": {
+  "config": [
+   "CONFIG_FIREWIRE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/firewire/ohci.c": {
+  "config": [
+   "CONFIG_FIREWIRE_OHCI=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/firmware/efi/efi.c": {
+  "config": [
+   "CONFIG_EFI=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/firmware/efi/vars.c": {
+  "config": [
+   "CONFIG_EFI=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-arizona.c": {
+  "config": [
+   "CONFIG_GPIO_ARIZONA=absent",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-cadence.c": {
+  "config": [
+   "CONFIG_GPIO_CADENCE=n",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-davinci.c": {
+  "config": [
+   "CONFIG_GPIO_DAVINCI=absent",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-grgpio.c": {
+  "config": [
+   "CONFIG_GPIO_GRGPIO=n",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-loongson.c": {
+  "config": [
+   "CONFIG_GPIO_LOONGSON=absent",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-mpsse.c": {
+  "config": [
+   "CONFIG_GPIO_MPSSE=n",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-mvebu.c": {
+  "config": [
+   "CONFIG_GPIO_MVEBU=absent",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-nomadik.c": {
+  "config": [
+   "CONFIG_GPIO_NOMADIK=absent",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-pcie-idio-24.c": {
+  "config": [
+   "CONFIG_GPIO_PCIE_IDIO_24=n",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-pxa.c": {
+  "config": [
+   "CONFIG_GPIO_PXA=absent",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-sifive.c": {
+  "config": [
+   "CONFIG_GPIO_SIFIVE=n",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-tps65910.c": {
+  "config": [
+   "CONFIG_GPIO_TPS65910=absent",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-uniphier.c": {
+  "config": [
+   "CONFIG_GPIO_UNIPHIER=absent",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-virtuser.c": {
+  "config": [
+   "CONFIG_GPIO_VIRTUSER=n",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpio-xlp.c": {
+  "config": [
+   "CONFIG_GPIO_XLP=absent",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpiolib-acpi-core.c": {
+  "config": [
+   "CONFIG_GPIO_ACPI=absent",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpio/gpiolib-cdev.c": {
+  "config": [
+   "CONFIG_GPIO_CDEV=y",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [
+   "drivers/gpio/gpiolib-cdev.o"
+  ],
+  "status": "built"
+ },
+ "drivers/gpio/gpiolib-sysfs.c": {
+  "config": [
+   "CONFIG_GPIO_SYSFS=y",
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [
+   "drivers/gpio/gpiolib-sysfs.o"
+  ],
+  "status": "built"
+ },
+ "drivers/gpio/gpiolib.c": {
+  "config": [
+   "CONFIG_GPIOLIB=y"
+  ],
+  "objects": [
+   "drivers/gpio/gpiolib.o"
+  ],
+  "status": "built"
+ },
+ "drivers/gpio/gpiolib.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_acp.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_device.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_drv.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_gem.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_ring.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_userq.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_vm.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_vm.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_vm_cpu.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_vm_sdma.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/amdgpu_vm_tlb_fence.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/gfx_v11_0.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/gfx_v12_0.c": {
+  "config": [
+   "CONFIG_DRM_AMDGPU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdgpu/gfx_v12_1.c": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_chardev.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_debug.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_device.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_events.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_events.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_migrate.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_mqd_manager.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_mqd_manager_v9.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_priv.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_process.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_process_queue_manager.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_queue.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/amdkfd/kfd_svm.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_debugfs.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/display/amdgpu_dm/amdgpu_dm_helpers.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/amd/display/dc/link/link_dpms.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/drm_pagemap.c": {
+  "config": [
+   "CONFIG_ZONE_DEVICE=absent",
+   "CONFIG_DRM_GPUSVM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/etnaviv/etnaviv_drv.c": {
+  "config": [
+   "CONFIG_DRM_ETNAVIV=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/exynos/exynos_hdmi.c": {
+  "config": [
+   "CONFIG_DRM_EXYNOS_HDMI=absent",
+   "CONFIG_DRM_EXYNOS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/i915/gem/i915_gem_execbuffer.c": {
+  "config": [
+   "CONFIG_DRM_I915=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/i915/gem/i915_gem_shmem.c": {
+  "config": [
+   "CONFIG_DRM_I915=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/i915/gt/intel_gt_pm.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/i915/gt/uc/intel_guc_submission.c": {
+  "config": [
+   "CONFIG_DRM_I915=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/i915/i915_perf.c": {
+  "config": [
+   "CONFIG_DRM_I915=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/i915/i915_pmu.c": {
+  "config": [
+   "CONFIG_PERF_EVENTS=n",
+   "CONFIG_DRM_I915=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/imagination/pvr_hwrt.c": {
+  "config": [
+   "CONFIG_DRM_POWERVR=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/imagination/pvr_hwrt.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/imagination/pvr_rogue_fwif_client.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/mediatek/mtk_crtc.c": {
+  "config": [
+   "CONFIG_DRM_MEDIATEK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/mediatek/mtk_drm_drv.c": {
+  "config": [
+   "CONFIG_DRM_MEDIATEK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/mediatek/mtk_dsi.c": {
+  "config": [
+   "CONFIG_DRM_MEDIATEK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/mediatek/mtk_hdmi_common.c": {
+  "config": [
+   "CONFIG_DRM_MEDIATEK=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "drivers/gpu/drm/meson/meson_dw_hdmi.c": {
+  "config": [
+   "CONFIG_DRM_MESON_DW_HDMI=absent",
+   "CONFIG_DRM_MESON=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/nouveau/nouveau_fence.c": {
+  "config": [
+   "CONFIG_DRM_NOUVEAU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/nouveau/nvkm/engine/disp/nv50.c": {
+  "config": [
+   "CONFIG_DRM_NOUVEAU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/nouveau/nvkm/engine/fifo/uchan.c": {
+  "config": [
+   "CONFIG_DRM_NOUVEAU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/nouveau/nvkm/subdev/gsp/rm/r535/bar.c": {
+  "config": [
+   "CONFIG_DRM_NOUVEAU=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/panthor/panthor_drv.c": {
+  "config": [
+   "CONFIG_DRM_PANTHOR=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/scheduler/sched_main.c": {
+  "config": [
+   "CONFIG_DRM_SCHED=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/v3d/v3d_drv.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/v3d/v3d_sched.c": {
+  "config": [
+   "CONFIG_DRM_V3D=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/v3d/v3d_submit.c": {
+  "config": [
+   "CONFIG_DRM_V3D=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/vc4/vc4_dsi.c": {
+  "config": [
+   "CONFIG_DRM_VC4=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/vc4/vc4_irq.c": {
+  "config": [
+   "CONFIG_DRM_VC4=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/vc4/vc4_v3d.c": {
+  "config": [
+   "CONFIG_DRM_VC4=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/vkms/vkms_formats.c": {
+  "config": [
+   "CONFIG_DRM_VKMS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/vmwgfx/vmwgfx_gem.c": {
+  "config": [
+   "CONFIG_DRM_VMWGFX=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_bb.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_bb.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_bo.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_device.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_guc_buf.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_guc_hwconfig.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_guc_submit.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_migrate.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_oa.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_page_reclaim.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "drivers/gpu/drm/xe/xe_pat.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_pat.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_sa.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_sa.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_survivability_mode.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/gpu/drm/xe/xe_vm.c": {
+  "config": [
+   "CONFIG_DRM_XE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hid/hid-logitech-hidpp.c": {
+  "config": [
+   "CONFIG_HID_LOGITECH_HIDPP=absent",
+   "CONFIG_HID_SUPPORT=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hv/hv_kvp.c": {
+  "config": [
+   "CONFIG_HYPERV_UTILS=absent",
+   "CONFIG_HYPERV=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hv/hv_snapshot.c": {
+  "config": [
+   "CONFIG_HYPERV_UTILS=absent",
+   "CONFIG_HYPERV=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hv/vmbus_drv.c": {
+  "config": [
+   "CONFIG_HYPERV_VMBUS=absent",
+   "CONFIG_HYPERV=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hwmon/adt7462.c": {
+  "config": [
+   "CONFIG_SENSORS_ADT7462=n",
+   "CONFIG_HWMON=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hwmon/aspeed-pwm-tacho.c": {
+  "config": [
+   "CONFIG_SENSORS_ASPEED=absent",
+   "CONFIG_HWMON=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hwmon/da9052-hwmon.c": {
+  "config": [
+   "CONFIG_SENSORS_DA9052_ADC=absent",
+   "CONFIG_HWMON=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hwmon/emc2305.c": {
+  "config": [
+   "CONFIG_SENSORS_EMC2305=n",
+   "CONFIG_HWMON=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hwmon/hwmon.c": {
+  "config": [
+   "CONFIG_HWMON=y"
+  ],
+  "objects": [
+   "drivers/hwmon/hwmon.o"
+  ],
+  "status": "built"
+ },
+ "drivers/hwmon/it87.c": {
+  "config": [
+   "CONFIG_SENSORS_IT87=n",
+   "CONFIG_HWMON=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hwmon/lm93.c": {
+  "config": [
+   "CONFIG_SENSORS_LM93=n",
+   "CONFIG_HWMON=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hwmon/max6639.c": {
+  "config": [
+   "CONFIG_SENSORS_MAX6639=n",
+   "CONFIG_HWMON=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hwmon/npcm750-pwm-fan.c": {
+  "config": [
+   "CONFIG_SENSORS_NPCM7XX=n",
+   "CONFIG_HWMON=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/hwmon/pmbus/pmbus_core.c": {
+  "config": [
+   "CONFIG_PMBUS=y",
+   "CONFIG_HWMON=y"
+  ],
+  "objects": [
+   "drivers/hwmon/pmbus/pmbus_core.o"
+  ],
+  "status": "built"
+ },
+ "drivers/i2c/busses/i2c-cgbc.c": {
+  "config": [
+   "CONFIG_I2C_CGBC=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/i2c/busses/i2c-imx-lpi2c.c": {
+  "config": [
+   "CONFIG_I2C_IMX_LPI2C=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/i2c/busses/i2c-imx.c": {
+  "config": [
+   "CONFIG_I2C_IMX=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/i2c/busses/i2c-mt65xx.c": {
+  "config": [
+   "CONFIG_I2C_MT65XX=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/i2c/busses/i2c-mxs.c": {
+  "config": [
+   "CONFIG_I2C_MXS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/i2c/busses/i2c-octeon-core.c": {
+  "config": [
+   "CONFIG_I2C_OCTEON=absent",
+   "CONFIG_I2C_THUNDERX=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/i2c/busses/i2c-qcom-geni.c": {
+  "config": [
+   "CONFIG_I2C_QCOM_GENI=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/i2c/busses/i2c-riic.c": {
+  "config": [
+   "CONFIG_I2C_RIIC=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/i2c/busses/i2c-virtio.c": {
+  "config": [
+   "CONFIG_I2C_VIRTIO=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/i2c/muxes/i2c-mux-pca954x.c": {
+  "config": [
+   "CONFIG_I2C_MUX_PCA954x=y"
+  ],
+  "objects": [
+   "drivers/i2c/muxes/i2c-mux-pca954x.o"
+  ],
+  "status": "built"
+ },
+ "drivers/iio/adc/mcp3564.c": {
+  "config": [
+   "CONFIG_MCP3564=n",
+   "CONFIG_IIO=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/iio/light/hid-sensor-als.c": {
+  "config": [
+   "CONFIG_HID_SENSOR_ALS=absent",
+   "CONFIG_IIO=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/core/rdma_core.c": {
+  "config": [
+   "CONFIG_INFINIBAND_USER_ACCESS=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/core/uverbs_cmd.c": {
+  "config": [
+   "CONFIG_INFINIBAND_USER_ACCESS=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/core/uverbs_main.c": {
+  "config": [
+   "CONFIG_INFINIBAND_USER_ACCESS=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/bnxt_re/ib_verbs.c": {
+  "config": [
+   "CONFIG_INFINIBAND_BNXT_RE=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/bnxt_re/ib_verbs.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/bnxt_re/qplib_rcfw.c": {
+  "config": [
+   "CONFIG_INFINIBAND_BNXT_RE=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/irdma/ctrl.c": {
+  "config": [
+   "CONFIG_INFINIBAND_IRDMA=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/irdma/defs.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/irdma/hw.c": {
+  "config": [
+   "CONFIG_INFINIBAND_IRDMA=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/irdma/utils.c": {
+  "config": [
+   "CONFIG_INFINIBAND_IRDMA=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/irdma/verbs.c": {
+  "config": [
+   "CONFIG_INFINIBAND_IRDMA=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/mlx4/mr.c": {
+  "config": [
+   "CONFIG_MLX4_INFINIBAND=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/mthca/mthca_memfree.c": {
+  "config": [
+   "CONFIG_INFINIBAND_MTHCA=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/hw/usnic/usnic_ib_qp_grp.c": {
+  "config": [
+   "CONFIG_INFINIBAND_USNIC=absent",
+   "CONFIG_INFINIBAND=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/ulp/rtrs/rtrs-clt-trace.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/infiniband/ulp/rtrs/rtrs-srv-trace.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/input/joystick/stinger.c": {
+  "config": [
+   "CONFIG_JOYSTICK_STINGER=absent",
+   "CONFIG_INPUT_JOYSTICK=n",
+   "CONFIG_INPUT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/input/keyboard/applespi.c": {
+  "config": [
+   "CONFIG_KEYBOARD_APPLESPI=absent",
+   "CONFIG_INPUT_KEYBOARD=y",
+   "CONFIG_INPUT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/input/keyboard/matrix_keypad.c": {
+  "config": [
+   "CONFIG_KEYBOARD_MATRIX=n",
+   "CONFIG_INPUT_KEYBOARD=y",
+   "CONFIG_INPUT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/input/misc/xen-kbdfront.c": {
+  "config": [
+   "CONFIG_INPUT_XEN_KBDDEV_FRONTEND=absent",
+   "CONFIG_INPUT_MISC=y",
+   "CONFIG_INPUT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/input/mouse/cyapa_gen5.c": {
+  "config": [
+   "CONFIG_MOUSE_CYAPA=n",
+   "CONFIG_INPUT_MOUSE=y",
+   "CONFIG_INPUT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/input/rmi4/rmi_driver.c": {
+  "config": [
+   "CONFIG_RMI4_CORE=n",
+   "CONFIG_INPUT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/input/touchscreen/raydium_i2c_ts.c": {
+  "config": [
+   "CONFIG_TOUCHSCREEN_RM_TS=absent",
+   "CONFIG_INPUT_TOUCHSCREEN=n",
+   "CONFIG_INPUT=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3-iommufd.c": {
+  "config": [
+   "CONFIG_ARM_SMMU_V3_IOMMUFD=absent",
+   "CONFIG_ARM_SMMU_V3=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3-sva.c": {
+  "config": [
+   "CONFIG_ARM_SMMU_V3_SVA=absent",
+   "CONFIG_ARM_SMMU_V3=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.c": {
+  "config": [
+   "CONFIG_ARM_SMMU_V3=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/iommu/arm/arm-smmu-v3/arm-smmu-v3.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/irqchip/irq-gic-v3-its.c": {
+  "config": [
+   "CONFIG_ARM_GIC_V3_ITS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/media/common/videobuf2/videobuf2-core.c": {
+  "config": [
+   "CONFIG_VIDEOBUF2_CORE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/media/pci/intel/ipu6/ipu6-dma.c": {
+  "config": [
+   "CONFIG_VIDEO_INTEL_IPU6=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/media/pci/intel/ipu6/ipu6-isys-video.c": {
+  "config": [
+   "CONFIG_VIDEO_INTEL_IPU6=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/media/pci/intel/ipu6/ipu6-mmu.c": {
+  "config": [
+   "CONFIG_VIDEO_INTEL_IPU6=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/media/pci/intel/ipu6/ipu6-mmu.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/media/pci/saa7134/saa7134-input.c": {
+  "config": [
+   "CONFIG_VIDEO_SAA7134_RC=absent",
+   "CONFIG_VIDEO_SAA7134=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/memstick/core/ms_block.c": {
+  "config": [
+   "CONFIG_MS_BLOCK=absent",
+   "CONFIG_MEMSTICK=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/memstick/core/mspro_block.c": {
+  "config": [
+   "CONFIG_MSPRO_BLOCK=absent",
+   "CONFIG_MEMSTICK=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/misc/fastrpc.c": {
+  "config": [
+   "CONFIG_QCOM_FASTRPC=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/misc/rpmb-core.c": {
+  "config": [
+   "CONFIG_RPMB=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/mmc/core/block.c": {
+  "config": [
+   "CONFIG_MMC_BLOCK=y",
+   "CONFIG_MMC=y"
+  ],
+  "objects": [
+   "drivers/mmc/core/block.o"
+  ],
+  "status": "built"
+ },
+ "drivers/mmc/core/sd.c": {
+  "config": [
+   "CONFIG_MMC=y"
+  ],
+  "objects": [
+   "drivers/mmc/core/sd.o"
+  ],
+  "status": "built"
+ },
+ "drivers/mmc/host/dw_mmc.c": {
+  "config": [
+   "CONFIG_MMC_DW=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/mmc/host/mmci.c": {
+  "config": [
+   "CONFIG_MMC_ARMMMCI=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/mmc/host/sh_mmcif.c": {
+  "config": [
+   "CONFIG_MMC_SH_MMCIF=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/amt.c": {
+  "config": [
+   "CONFIG_AMT=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/bonding/bond_main.c": {
+  "config": [
+   "CONFIG_BONDING=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/can/dev/netlink.c": {
+  "config": [
+   "CONFIG_CAN_NETLINK=absent",
+   "CONFIG_CAN_DEV=absent",
+   "CONFIG_CAN=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/can/usb/gs_usb.c": {
+  "config": [
+   "CONFIG_CAN_GS_USB=absent",
+   "CONFIG_CAN=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/amazon/ena/ena_com.c": {
+  "config": [
+   "CONFIG_ENA_ETHERNET=n",
+   "CONFIG_NET_VENDOR_AMAZON=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/amazon/ena/ena_netdev.c": {
+  "config": [
+   "CONFIG_ENA_ETHERNET=n",
+   "CONFIG_NET_VENDOR_AMAZON=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/broadcom/bgmac.c": {
+  "config": [
+   "CONFIG_BGMAC=absent",
+   "CONFIG_NET_VENDOR_BROADCOM=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/broadcom/bnxt/bnxt.c": {
+  "config": [
+   "CONFIG_BNXT=n",
+   "CONFIG_NET_VENDOR_BROADCOM=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/broadcom/bnxt/bnxt.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/freescale/dpaa2/dpaa2-xsk.c": {
+  "config": [
+   "CONFIG_FSL_DPAA2_ETH=absent",
+   "CONFIG_NET_VENDOR_FREESCALE=absent",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/freescale/fec_main.c": {
+  "config": [
+   "CONFIG_FEC=absent",
+   "CONFIG_NET_VENDOR_FREESCALE=absent",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/google/gve/gve_main.c": {
+  "config": [
+   "CONFIG_GVE=n",
+   "CONFIG_NET_VENDOR_GOOGLE=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/google/gve/gve_rx_dqo.c": {
+  "config": [
+   "CONFIG_GVE=n",
+   "CONFIG_NET_VENDOR_GOOGLE=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/i40e/i40e_xsk.c": {
+  "config": [
+   "CONFIG_I40E=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/ice/ice_lag.c": {
+  "config": [
+   "CONFIG_ICE=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/ice/ice_lib.c": {
+  "config": [
+   "CONFIG_ICE=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/ice/ice_sriov.c": {
+  "config": [
+   "CONFIG_PCI_IOV=n",
+   "CONFIG_ICE=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/ice/ice_txrx.c": {
+  "config": [
+   "CONFIG_ICE=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/idpf/idpf.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/idpf/idpf_lib.c": {
+  "config": [
+   "CONFIG_IDPF=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/idpf/idpf_main.c": {
+  "config": [
+   "CONFIG_IDPF=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/idpf/idpf_ptp.c": {
+  "config": [
+   "CONFIG_PTP_1588_CLOCK=y",
+   "CONFIG_IDPF=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/idpf/idpf_txrx.c": {
+  "config": [
+   "CONFIG_IDPF=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/idpf/idpf_virtchnl.c": {
+  "config": [
+   "CONFIG_IDPF=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/idpf/idpf_virtchnl.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/idpf/idpf_virtchnl_ptp.c": {
+  "config": [
+   "CONFIG_PTP_1588_CLOCK=y",
+   "CONFIG_IDPF=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/igb/igb_xsk.c": {
+  "config": [
+   "CONFIG_IGB=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/igc/igc_main.c": {
+  "config": [
+   "CONFIG_IGC=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/intel/ixgbe/ixgbe_xsk.c": {
+  "config": [
+   "CONFIG_IXGBE=n",
+   "CONFIG_NET_VENDOR_INTEL=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/marvell/octeontx2/nic/cn20k.c": {
+  "config": [
+   "CONFIG_OCTEONTX2_PF=absent",
+   "CONFIG_NET_VENDOR_MARVELL=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/marvell/octeontx2/nic/otx2_common.c": {
+  "config": [
+   "CONFIG_OCTEONTX2_PF=absent",
+   "CONFIG_NET_VENDOR_MARVELL=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/marvell/octeontx2/nic/otx2_common.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/marvell/prestera/prestera_rxtx.c": {
+  "config": [
+   "CONFIG_PRESTERA=absent",
+   "CONFIG_NET_VENDOR_MARVELL=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mediatek/mtk_eth_soc.c": {
+  "config": [
+   "CONFIG_NET_MEDIATEK_SOC=absent",
+   "CONFIG_NET_VENDOR_MEDIATEK=absent",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/debugfs.c": {
+  "config": [
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en/rep/neigh.c": {
+  "config": [
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en/rep/tc.c": {
+  "config": [
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en/tc_tun_encap.c": {
+  "config": [
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_accel/ipsec.c": {
+  "config": [
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_accel/ipsec.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_accel/ipsec_fs.c": {
+  "config": [
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_accel/ipsec_offload.c": {
+  "config": [
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_arfs.c": {
+  "config": [
+   "CONFIG_MLX5_EN_ARFS=absent",
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_main.c": {
+  "config": [
+   "CONFIG_MLX5_CORE_EN=absent",
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_rep.c": {
+  "config": [
+   "CONFIG_MLX5_ESWITCH=absent",
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_rep.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_tc.c": {
+  "config": [
+   "CONFIG_MLX5_CLS_ACT=absent",
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_tx.c": {
+  "config": [
+   "CONFIG_MLX5_CORE_EN=absent",
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/en_txrx.c": {
+  "config": [
+   "CONFIG_MLX5_CORE_EN=absent",
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/esw/ipsec_fs.c": {
+  "config": [
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/eswitch.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/eswitch_offloads.c": {
+  "config": [
+   "CONFIG_MLX5_ESWITCH=absent",
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/health.c": {
+  "config": [
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/lib/devcom.c": {
+  "config": [
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/lib/devcom.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/lib/vxlan.c": {
+  "config": [
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/main.c": {
+  "config": [
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/mlx5_core.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/rdma.c": {
+  "config": [
+   "CONFIG_MLX5_ESWITCH=absent",
+   "CONFIG_MLX5_CORE=n",
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/mellanox/mlx5/core/steering/hws/rule.c": {
+  "config": [
+   "CONFIG_NET_VENDOR_MELLANOX=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/meta/fbnic/fbnic_txrx.c": {
+  "config": [
+   "CONFIG_FBNIC=absent",
+   "CONFIG_NET_VENDOR_META=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/microchip/sparx5/lan969x/lan969x_fdma.c": {
+  "config": [
+   "CONFIG_SPARX5_SWITCH=absent",
+   "CONFIG_NET_VENDOR_MICROCHIP=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/microchip/sparx5/sparx5_mactable.c": {
+  "config": [
+   "CONFIG_SPARX5_SWITCH=absent",
+   "CONFIG_NET_VENDOR_MICROCHIP=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/microchip/sparx5/sparx5_netdev.c": {
+  "config": [
+   "CONFIG_SPARX5_SWITCH=absent",
+   "CONFIG_NET_VENDOR_MICROCHIP=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/microsoft/mana/gdma_main.c": {
+  "config": [
+   "CONFIG_MICROSOFT_MANA=absent",
+   "CONFIG_NET_VENDOR_MICROSOFT=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/microsoft/mana/hw_channel.c": {
+  "config": [
+   "CONFIG_MICROSOFT_MANA=absent",
+   "CONFIG_NET_VENDOR_MICROSOFT=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/microsoft/mana/mana_bpf.c": {
+  "config": [
+   "CONFIG_MICROSOFT_MANA=absent",
+   "CONFIG_NET_VENDOR_MICROSOFT=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/microsoft/mana/mana_en.c": {
+  "config": [
+   "CONFIG_MICROSOFT_MANA=absent",
+   "CONFIG_NET_VENDOR_MICROSOFT=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/microsoft/mana/mana_ethtool.c": {
+  "config": [
+   "CONFIG_MICROSOFT_MANA=absent",
+   "CONFIG_NET_VENDOR_MICROSOFT=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/pensando/ionic/ionic_dev.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/pensando/ionic/ionic_ethtool.c": {
+  "config": [
+   "CONFIG_IONIC=absent",
+   "CONFIG_NET_VENDOR_PENSANDO=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/pensando/ionic/ionic_lif.c": {
+  "config": [
+   "CONFIG_IONIC=absent",
+   "CONFIG_NET_VENDOR_PENSANDO=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/realtek/r8169_main.c": {
+  "config": [
+   "CONFIG_R8169=y",
+   "CONFIG_NET_VENDOR_REALTEK=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [
+   "drivers/net/ethernet/realtek/r8169_main.o"
+  ],
+  "status": "built"
+ },
+ "drivers/net/ethernet/spacemit/k1_emac.c": {
+  "config": [
+   "CONFIG_SPACEMIT_K1_EMAC=absent",
+   "CONFIG_NET_VENDOR_SPACEMIT=absent",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/stmicro/stmmac/common.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/stmicro/stmmac/dwmac4_dma.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/stmicro/stmmac/dwmac4_lib.c": {
+  "config": [
+   "CONFIG_STMMAC_ETH=absent",
+   "CONFIG_NET_VENDOR_STMICRO=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/stmicro/stmmac/stmmac.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/stmicro/stmmac/stmmac_main.c": {
+  "config": [
+   "CONFIG_STMMAC_ETH=absent",
+   "CONFIG_NET_VENDOR_STMICRO=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/tehuti/tn40.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/tehuti/tn40_mdio.c": {
+  "config": [
+   "CONFIG_TEHUTI_TN40=n",
+   "CONFIG_NET_VENDOR_TEHUTI=y",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/wangxun/libwx/wx_hw.c": {
+  "config": [
+   "CONFIG_LIBWX=absent",
+   "CONFIG_NET_VENDOR_WANGXUN=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/wangxun/libwx/wx_lib.c": {
+  "config": [
+   "CONFIG_LIBWX=absent",
+   "CONFIG_NET_VENDOR_WANGXUN=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/wangxun/libwx/wx_ptp.c": {
+  "config": [
+   "CONFIG_LIBWX=absent",
+   "CONFIG_NET_VENDOR_WANGXUN=n",
+   "CONFIG_ETHERNET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/ethernet/wangxun/libwx/wx_type.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/gtp.c": {
+  "config": [
+   "CONFIG_GTP=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/macsec.c": {
+  "config": [
+   "CONFIG_MACSEC=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/macvlan.c": {
+  "config": [
+   "CONFIG_MACVLAN=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/pfcp.c": {
+  "config": [
+   "CONFIG_PFCP=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/tap.c": {
+  "config": [
+   "CONFIG_TAP=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/team/team_core.c": {
+  "config": [
+   "CONFIG_NET_TEAM=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/tun.c": {
+  "config": [
+   "CONFIG_TUN=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/tun_vnet.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/veth.c": {
+  "config": [
+   "CONFIG_VETH=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/virtio_net.c": {
+  "config": [
+   "CONFIG_VIRTIO_NET=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/wireless/ath/ath12k/dp_mon.c": {
+  "config": [
+   "CONFIG_ATH12K=absent",
+   "CONFIG_WLAN_VENDOR_ATH=n",
+   "CONFIG_WLAN=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/wireless/ath/ath12k/mac.c": {
+  "config": [
+   "CONFIG_ATH12K=absent",
+   "CONFIG_WLAN_VENDOR_ATH=n",
+   "CONFIG_WLAN=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/wireless/ath/ath12k/wifi7/dp_tx.c": {
+  "config": [
+   "CONFIG_ATH12K=absent",
+   "CONFIG_WLAN_VENDOR_ATH=n",
+   "CONFIG_WLAN=y"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "drivers/net/wireless/broadcom/brcm80211/brcmfmac/bcmsdh.c": {
+  "config": [
+   "CONFIG_BRCMFMAC_SDIO=absent",
+   "CONFIG_BRCMFMAC=absent",
+   "CONFIG_BRCMSMAC=absent",
+   "CONFIG_WLAN_VENDOR_BROADCOM=n",
+   "CONFIG_WLAN=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/wireless/mediatek/mt76/scan.c": {
+  "config": [
+   "CONFIG_MT76_CORE=absent",
+   "CONFIG_WLAN_VENDOR_MEDIATEK=n",
+   "CONFIG_WLAN=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/wwan/iosm/iosm_ipc_task_queue.c": {
+  "config": [
+   "CONFIG_IOSM=absent",
+   "CONFIG_WWAN=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/xen-netback/common.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/xen-netback/hash.c": {
+  "config": [
+   "CONFIG_XEN_NETDEV_BACKEND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/xen-netback/interface.c": {
+  "config": [
+   "CONFIG_XEN_NETDEV_BACKEND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/net/xen-netback/netback.c": {
+  "config": [
+   "CONFIG_XEN_NETDEV_BACKEND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/host/auth.c": {
+  "config": [
+   "CONFIG_NVME_HOST_AUTH=absent",
+   "CONFIG_NVME_CORE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/host/core.c": {
+  "config": [
+   "CONFIG_NVME_CORE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/host/fc.c": {
+  "config": [
+   "CONFIG_NVME_FC=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/host/multipath.c": {
+  "config": [
+   "CONFIG_NVME_MULTIPATH=absent",
+   "CONFIG_NVME_CORE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/host/nvme.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/host/pci.c": {
+  "config": [
+   "CONFIG_BLK_DEV_NVME=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/host/pr.c": {
+  "config": [
+   "CONFIG_NVME_CORE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/host/tcp.c": {
+  "config": [
+   "CONFIG_NVME_TCP=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/target/auth.c": {
+  "config": [
+   "CONFIG_NVME_TARGET_AUTH=absent",
+   "CONFIG_NVME_TARGET=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/target/configfs.c": {
+  "config": [
+   "CONFIG_NVME_TARGET=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/target/fc.c": {
+  "config": [
+   "CONFIG_NVME_TARGET_FC=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/target/fcloop.c": {
+  "config": [
+   "CONFIG_NVME_TARGET_FCLOOP=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/target/pr.c": {
+  "config": [
+   "CONFIG_NVME_TARGET=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/target/tcp.c": {
+  "config": [
+   "CONFIG_NVME_TARGET_TCP=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvme/target/zns.c": {
+  "config": [
+   "CONFIG_BLK_DEV_ZONED=n",
+   "CONFIG_NVME_TARGET=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvmem/core.c": {
+  "config": [
+   "CONFIG_NVMEM=y"
+  ],
+  "objects": [
+   "drivers/nvmem/core.o"
+  ],
+  "status": "built"
+ },
+ "drivers/nvmem/layouts/onie-tlv.c": {
+  "config": [
+   "CONFIG_NVMEM_LAYOUT_ONIE_TLV=n",
+   "CONFIG_NVMEM=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/nvmem/sprd-efuse.c": {
+  "config": [
+   "CONFIG_NVMEM_SPRD_EFUSE=absent",
+   "CONFIG_NVMEM=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pci/controller/dwc/pcie-designware.c": {
+  "config": [
+   "CONFIG_PCIE_DW=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pci/pci-sysfs.c": {
+  "config": [
+   "CONFIG_SYSFS=y"
+  ],
+  "objects": [
+   "drivers/pci/pci-sysfs.o"
+  ],
+  "status": "built"
+ },
+ "drivers/perf/arm_brbe.c": {
+  "config": [
+   "CONFIG_ARM64_BRBE=absent",
+   "CONFIG_PERF_EVENTS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/phy/broadcom/phy-bcm-ns2-usbdrd.c": {
+  "config": [
+   "CONFIG_PHY_NS2_USB_DRD=absent",
+   "CONFIG_GENERIC_PHY=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/phy/rockchip/phy-rockchip-inno-hdmi.c": {
+  "config": [
+   "CONFIG_PHY_ROCKCHIP_INNO_HDMI=absent",
+   "CONFIG_GENERIC_PHY=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pinctrl/pinctrl-ocelot.c": {
+  "config": [
+   "CONFIG_PINCTRL_OCELOT=n",
+   "CONFIG_PINCTRL=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/platform/loongarch/loongson-laptop.c": {
+  "config": [
+   "CONFIG_LOONGSON_LAPTOP=absent",
+   "CONFIG_LOONGARCH=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pmdomain/actions/owl-sps.c": {
+  "config": [
+   "CONFIG_OWL_PM_DOMAINS=absent",
+   "CONFIG_PM_GENERIC_DOMAINS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pmdomain/arm/scpi_pm_domain.c": {
+  "config": [
+   "CONFIG_ARM_SCPI_POWER_DOMAIN=absent",
+   "CONFIG_PM_GENERIC_DOMAINS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pmdomain/core.c": {
+  "config": [
+   "CONFIG_PM_GENERIC_DOMAINS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pmdomain/imx/imx8m-blk-ctrl.c": {
+  "config": [
+   "CONFIG_IMX8M_BLK_CTRL=absent",
+   "CONFIG_PM_GENERIC_DOMAINS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pmdomain/imx/imx8mp-blk-ctrl.c": {
+  "config": [
+   "CONFIG_IMX8M_BLK_CTRL=absent",
+   "CONFIG_PM_GENERIC_DOMAINS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pmdomain/rockchip/pm-domains.c": {
+  "config": [
+   "CONFIG_ROCKCHIP_PM_DOMAINS=absent",
+   "CONFIG_PM_GENERIC_DOMAINS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pmdomain/starfive/jh71xx-pmu.c": {
+  "config": [
+   "CONFIG_JH71XX_PMU=absent",
+   "CONFIG_PM_GENERIC_DOMAINS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/pmdomain/ti/ti_sci_pm_domains.c": {
+  "config": [
+   "CONFIG_TI_SCI_PM_DOMAINS=absent",
+   "CONFIG_PM_GENERIC_DOMAINS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/power/supply/power_supply_core.c": {
+  "config": [
+   "CONFIG_POWER_SUPPLY=y"
+  ],
+  "objects": [
+   "drivers/power/supply/power_supply_core.o"
+  ],
+  "status": "built"
+ },
+ "drivers/regulator/axp20x-regulator.c": {
+  "config": [
+   "CONFIG_REGULATOR_AXP20X=absent",
+   "CONFIG_REGULATOR=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/s390/char/sclp.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/s390/char/sclp_tty.c": {
+  "config": [
+   "CONFIG_SCLP_TTY=absent",
+   "CONFIG_S390=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/s390/char/tape_core.c": {
+  "config": [
+   "CONFIG_S390_TAPE=absent",
+   "CONFIG_S390=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/s390/cio/vfio_ccw_ops.c": {
+  "config": [
+   "CONFIG_VFIO_CCW=absent",
+   "CONFIG_S390=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/s390/crypto/zcrypt_api.c": {
+  "config": [
+   "CONFIG_ZCRYPT=absent",
+   "CONFIG_S390=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/scsi/libfc/fc_rport.c": {
+  "config": [
+   "CONFIG_LIBFC=absent",
+   "CONFIG_SCSI_BNX2X_FCOE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/scsi/mpt3sas/mpt3sas_base.c": {
+  "config": [
+   "CONFIG_SCSI_MPT3SAS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/scsi/mpt3sas/mpt3sas_scsih.c": {
+  "config": [
+   "CONFIG_SCSI_MPT3SAS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/scsi/qla2xxx/qla_bsg.c": {
+  "config": [
+   "CONFIG_SCSI_QLA_FC=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/scsi/scsi_lib.c": {
+  "config": [
+   "CONFIG_SCSI=m"
+  ],
+  "objects": [
+   "drivers/scsi/scsi_lib.o"
+  ],
+  "status": "built"
+ },
+ "drivers/scsi/sd.c": {
+  "config": [
+   "CONFIG_BLK_DEV_SD=m"
+  ],
+  "objects": [
+   "drivers/scsi/sd.o"
+  ],
+  "status": "built"
+ },
+ "drivers/slimbus/messaging.c": {
+  "config": [
+   "CONFIG_SLIMBUS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/slimbus/qcom-ngd-ctrl.c": {
+  "config": [
+   "CONFIG_SLIM_QCOM_NGD_CTRL=absent",
+   "CONFIG_SLIMBUS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/spi/spi-omap2-mcspi.c": {
+  "config": [
+   "CONFIG_SPI_OMAP24XX=absent",
+   "CONFIG_SPI=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/spi/spi-virtio.c": {
+  "config": [
+   "CONFIG_SPI_VIRTIO=absent",
+   "CONFIG_SPI=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/iscsi/iscsi_target.c": {
+  "config": [
+   "CONFIG_ISCSI_TARGET=absent",
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/iscsi/iscsi_target_erl0.c": {
+  "config": [
+   "CONFIG_ISCSI_TARGET=absent",
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/iscsi/iscsi_target_erl0.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/iscsi/iscsi_target_login.c": {
+  "config": [
+   "CONFIG_ISCSI_TARGET=absent",
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/iscsi/iscsi_target_nego.c": {
+  "config": [
+   "CONFIG_ISCSI_TARGET=absent",
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/target_core_alua.c": {
+  "config": [
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/target_core_fabric_lib.c": {
+  "config": [
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/target_core_pr.c": {
+  "config": [
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/target_core_pr.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/target_core_pscsi.c": {
+  "config": [
+   "CONFIG_TCM_PSCSI=absent",
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/target_core_sbc.c": {
+  "config": [
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/target_core_spc.c": {
+  "config": [
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/target_core_transport.c": {
+  "config": [
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/target_core_user.c": {
+  "config": [
+   "CONFIG_TCM_USER2=absent",
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/target/target_core_xcopy.c": {
+  "config": [
+   "CONFIG_TARGET_CORE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/tee/qcomtee/user_obj.c": {
+  "config": [
+   "CONFIG_QCOMTEE=absent",
+   "CONFIG_TEE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/tee/tee_core.c": {
+  "config": [
+   "CONFIG_TEE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/tee/tee_shm.c": {
+  "config": [
+   "CONFIG_TEE=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/thermal/intel/int340x_thermal/int3400_thermal.c": {
+  "config": [
+   "CONFIG_INT340X_THERMAL=absent",
+   "CONFIG_THERMAL=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/thermal/intel/intel_hfi.c": {
+  "config": [
+   "CONFIG_INTEL_HFI_THERMAL=absent",
+   "CONFIG_THERMAL=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/thermal/thermal_sysfs.c": {
+  "config": [
+   "CONFIG_THERMAL=y"
+  ],
+  "objects": [
+   "drivers/thermal/thermal_sysfs.o"
+  ],
+  "status": "built"
+ },
+ "drivers/thunderbolt/tb.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/thunderbolt/usb4_port.c": {
+  "config": [
+   "CONFIG_USB4=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/thunderbolt/xdomain.c": {
+  "config": [
+   "CONFIG_USB4=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/tty/serial/rp2.c": {
+  "config": [
+   "CONFIG_SERIAL_RP2=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/tty/serial/serial_core.c": {
+  "config": [
+   "CONFIG_SERIAL_CORE=y"
+  ],
+  "objects": [
+   "drivers/tty/serial/serial_core.o"
+  ],
+  "status": "built"
+ },
+ "drivers/tty/tty_io.c": {
+  "config": [
+   "CONFIG_TTY=y"
+  ],
+  "objects": [
+   "drivers/tty/tty_io.o"
+  ],
+  "status": "built"
+ },
+ "drivers/ufs/core/ufs-mcq.c": {
+  "config": [
+   "CONFIG_SCSI_UFSHCD=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/ufs/core/ufshcd.c": {
+  "config": [
+   "CONFIG_SCSI_UFSHCD=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/ufs/host/ufs-mediatek.c": {
+  "config": [
+   "CONFIG_SCSI_UFS_MEDIATEK=absent",
+   "CONFIG_SCSI_UFSHCD=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/ufs/host/ufshcd-pci.c": {
+  "config": [
+   "CONFIG_SCSI_UFSHCD_PCI=absent",
+   "CONFIG_SCSI_UFSHCD=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/class/cdc-acm.c": {
+  "config": [
+   "CONFIG_USB_ACM=n",
+   "CONFIG_USB_PRINTER=n",
+   "CONFIG_USB_WDM=n",
+   "CONFIG_USB_TMC=n",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/core/hcd.c": {
+  "config": [
+   "CONFIG_USB=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [
+   "drivers/usb/core/hcd.o"
+  ],
+  "status": "built"
+ },
+ "drivers/usb/dwc2/gadget.c": {
+  "config": [
+   "CONFIG_USB_DWC2=n",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/dwc2/hcd.c": {
+  "config": [
+   "CONFIG_USB_DWC2=n",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/composite.c": {
+  "config": [
+   "CONFIG_USB_LIBCOMPOSITE=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/configfs.c": {
+  "config": [
+   "CONFIG_USB_LIBCOMPOSITE=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/f_fs.c": {
+  "config": [
+   "CONFIG_USB_F_FS=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/f_hid.c": {
+  "config": [
+   "CONFIG_USB_F_HID=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/f_loopback.c": {
+  "config": [
+   "CONFIG_USB_F_SS_LB=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/f_midi2.c": {
+  "config": [
+   "CONFIG_USB_F_MIDI2=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/f_ncm.c": {
+  "config": [
+   "CONFIG_USB_F_NCM=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/f_phonet.c": {
+  "config": [
+   "CONFIG_USB_F_PHONET=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/f_printer.c": {
+  "config": [
+   "CONFIG_USB_F_PRINTER=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/f_uac2.c": {
+  "config": [
+   "CONFIG_USB_F_UAC2=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/u_audio.c": {
+  "config": [
+   "CONFIG_USB_U_AUDIO=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/u_ether.c": {
+  "config": [
+   "CONFIG_USB_U_ETHER=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/uvc_configfs.c": {
+  "config": [
+   "CONFIG_USB_F_UVC=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/uvc_v4l2.c": {
+  "config": [
+   "CONFIG_USB_F_UVC=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/function/uvc_video.c": {
+  "config": [
+   "CONFIG_USB_F_UVC=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/udc/bdc/bdc_udc.c": {
+  "config": [
+   "CONFIG_USB_BDC_UDC=n",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/udc/m66592-udc.c": {
+  "config": [
+   "CONFIG_USB_M66592=n",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/udc/pch_udc.c": {
+  "config": [
+   "CONFIG_USB_EG20T=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/udc/r8a66597-udc.c": {
+  "config": [
+   "CONFIG_USB_R8A66597=n",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/udc/snps_udc_plat.c": {
+  "config": [
+   "CONFIG_USB_SNP_UDC_PLAT=n",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/gadget/udc/tegra-xudc.c": {
+  "config": [
+   "CONFIG_USB_TEGRA_XUDC=absent",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/host/oxu210hp-hcd.c": {
+  "config": [
+   "CONFIG_USB_OXU210HP_HCD=n",
+   "CONFIG_USB_PCI=n",
+   "CONFIG_USB_EHCI_HCD=y",
+   "CONFIG_USB_ISP116X_HCD=n",
+   "CONFIG_USB_OHCI_HCD=n",
+   "CONFIG_USB_UHCI_HCD=absent",
+   "CONFIG_USB_FHCI_HCD=absent",
+   "CONFIG_USB_XHCI_HCD=n",
+   "CONFIG_USB_SL811_HCD=n",
+   "CONFIG_USB_ISP1362_HCD=absent",
+   "CONFIG_USB_R8A66597_HCD=n",
+   "CONFIG_USB_FSL_USB2=absent",
+   "CONFIG_USB_FOTG210_HCD=absent",
+   "CONFIG_USB_MAX3421_HCD=n",
+   "CONFIG_USB_XEN_HCD=absent",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/host/pci-quirks.c": {
+  "config": [
+   "CONFIG_USB_PCI=n",
+   "CONFIG_USB_EHCI_HCD=y",
+   "CONFIG_USB_ISP116X_HCD=n",
+   "CONFIG_USB_OHCI_HCD=n",
+   "CONFIG_USB_UHCI_HCD=absent",
+   "CONFIG_USB_FHCI_HCD=absent",
+   "CONFIG_USB_XHCI_HCD=n",
+   "CONFIG_USB_SL811_HCD=n",
+   "CONFIG_USB_ISP1362_HCD=absent",
+   "CONFIG_USB_R8A66597_HCD=n",
+   "CONFIG_USB_FSL_USB2=absent",
+   "CONFIG_USB_FOTG210_HCD=absent",
+   "CONFIG_USB_MAX3421_HCD=n",
+   "CONFIG_USB_XEN_HCD=absent",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/host/xhci-ring.c": {
+  "config": [
+   "CONFIG_USB_XHCI_HCD=n",
+   "CONFIG_USB_PCI=n",
+   "CONFIG_USB_EHCI_HCD=y",
+   "CONFIG_USB_ISP116X_HCD=n",
+   "CONFIG_USB_OHCI_HCD=n",
+   "CONFIG_USB_UHCI_HCD=absent",
+   "CONFIG_USB_FHCI_HCD=absent",
+   "CONFIG_USB_SL811_HCD=n",
+   "CONFIG_USB_ISP1362_HCD=absent",
+   "CONFIG_USB_R8A66597_HCD=n",
+   "CONFIG_USB_FSL_USB2=absent",
+   "CONFIG_USB_FOTG210_HCD=absent",
+   "CONFIG_USB_MAX3421_HCD=n",
+   "CONFIG_USB_XEN_HCD=absent",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/host/xhci-sideband.c": {
+  "config": [
+   "CONFIG_USB_XHCI_HCD=n",
+   "CONFIG_USB_PCI=n",
+   "CONFIG_USB_EHCI_HCD=y",
+   "CONFIG_USB_ISP116X_HCD=n",
+   "CONFIG_USB_OHCI_HCD=n",
+   "CONFIG_USB_UHCI_HCD=absent",
+   "CONFIG_USB_FHCI_HCD=absent",
+   "CONFIG_USB_SL811_HCD=n",
+   "CONFIG_USB_ISP1362_HCD=absent",
+   "CONFIG_USB_R8A66597_HCD=n",
+   "CONFIG_USB_FSL_USB2=absent",
+   "CONFIG_USB_FOTG210_HCD=absent",
+   "CONFIG_USB_MAX3421_HCD=n",
+   "CONFIG_USB_XEN_HCD=absent",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/host/xhci.c": {
+  "config": [
+   "CONFIG_USB_XHCI_HCD=n",
+   "CONFIG_USB_PCI=n",
+   "CONFIG_USB_EHCI_HCD=y",
+   "CONFIG_USB_ISP116X_HCD=n",
+   "CONFIG_USB_OHCI_HCD=n",
+   "CONFIG_USB_UHCI_HCD=absent",
+   "CONFIG_USB_FHCI_HCD=absent",
+   "CONFIG_USB_SL811_HCD=n",
+   "CONFIG_USB_ISP1362_HCD=absent",
+   "CONFIG_USB_R8A66597_HCD=n",
+   "CONFIG_USB_FSL_USB2=absent",
+   "CONFIG_USB_FOTG210_HCD=absent",
+   "CONFIG_USB_MAX3421_HCD=n",
+   "CONFIG_USB_XEN_HCD=absent",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/host/xhci.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/isp1760/isp1760-hcd.c": {
+  "config": [
+   "CONFIG_USB_ISP1760_HCD=absent",
+   "CONFIG_USB_ISP1760=n",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/mtu3/mtu3_dr.c": {
+  "config": [
+   "CONFIG_USB_MTU3=absent",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/phy/phy-gpio-vbus-usb.c": {
+  "config": [
+   "CONFIG_USB_GPIO_VBUS=n",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/renesas_usbhs/mod_host.c": {
+  "config": [
+   "CONFIG_USB_RENESAS_USBHS=absent",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/serial/f81232.c": {
+  "config": [
+   "CONFIG_USB_SERIAL_F81232=absent",
+   "CONFIG_USB_SERIAL=n",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/serial/mct_u232.c": {
+  "config": [
+   "CONFIG_USB_SERIAL_MCT_U232=absent",
+   "CONFIG_USB_SERIAL=n",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/storage/ene_ub6250.c": {
+  "config": [
+   "CONFIG_USB_STORAGE_ENE_UB6250=n",
+   "CONFIG_USB_STORAGE=m",
+   "CONFIG_USB=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/storage/onetouch.c": {
+  "config": [
+   "CONFIG_USB_STORAGE_ONETOUCH=n",
+   "CONFIG_USB_STORAGE=m",
+   "CONFIG_USB=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/storage/shuttle_usbat.c": {
+  "config": [
+   "CONFIG_USB_STORAGE_USBAT=n",
+   "CONFIG_USB_STORAGE=m",
+   "CONFIG_USB=y",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/storage/unusual_ene_ub6250.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "drivers/usb/typec/mux/tusb1046.c": {
+  "config": [
+   "CONFIG_TYPEC_MUX_TUSB1046=absent",
+   "CONFIG_TYPEC=n",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/usbip/vhci_rx.c": {
+  "config": [
+   "CONFIG_USBIP_VHCI_HCD=absent",
+   "CONFIG_USBIP_CORE=n",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/usb/usbip/vudc_tx.c": {
+  "config": [
+   "CONFIG_USBIP_VUDC=absent",
+   "CONFIG_USBIP_CORE=n",
+   "CONFIG_USB_PHY=y",
+   "CONFIG_USB=y",
+   "CONFIG_USB_SUPPORT=y",
+   "CONFIG_PCI=y",
+   "CONFIG_USB_GADGET=y",
+   "CONFIG_OF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/vdpa/mlx5/core/mlx5_vdpa.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/vdpa/mlx5/core/mr.c": {
+  "config": [
+   "CONFIG_MLX5_VDPA=absent",
+   "CONFIG_VDPA=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/vdpa/mlx5/net/mlx5_vnet.c": {
+  "config": [
+   "CONFIG_MLX5_VDPA=absent",
+   "CONFIG_VDPA=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/vfio/pci/hisilicon/hisi_acc_vfio_pci.c": {
+  "config": [
+   "CONFIG_HISI_ACC_VFIO_PCI=absent",
+   "CONFIG_VFIO_PCI_CORE=absent",
+   "CONFIG_VFIO=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/vhost/vdpa.c": {
+  "config": [
+   "CONFIG_VHOST_VDPA=absent",
+   "CONFIG_VHOST_RING=absent",
+   "CONFIG_VHOST_IOTLB=absent",
+   "CONFIG_VHOST=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/video/fbdev/core/fbcon.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/video/fbdev/core/fbcon_rotate.c": {
+  "config": [
+   "CONFIG_FB_CORE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/virtio/virtio.c": {
+  "config": [
+   "CONFIG_VIRTIO=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/virtio/virtio_balloon.c": {
+  "config": [
+   "CONFIG_VIRTIO_BALLOON=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/virtio/virtio_ring.c": {
+  "config": [
+   "CONFIG_VIRTIO=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/watchdog/arm_smc_wdt.c": {
+  "config": [
+   "CONFIG_ARM_SMC_WATCHDOG=n",
+   "CONFIG_WATCHDOG=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/watchdog/aspeed_wdt.c": {
+  "config": [
+   "CONFIG_ASPEED_WATCHDOG=absent",
+   "CONFIG_WATCHDOG=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/watchdog/dw_wdt.c": {
+  "config": [
+   "CONFIG_DW_WATCHDOG=n",
+   "CONFIG_WATCHDOG=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/watchdog/watchdog_dev.c": {
+  "config": [
+   "CONFIG_WATCHDOG_CORE=y",
+   "CONFIG_WATCHDOG=y"
+  ],
+  "objects": [
+   "drivers/watchdog/watchdog_dev.o"
+  ],
+  "status": "built"
+ },
+ "drivers/xen/events/events_base.c": {
+  "config": [
+   "CONFIG_XEN=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "drivers/xen/xen-pciback/conf_space.c": {
+  "config": [
+   "CONFIG_XEN_PCIDEV_BACKEND=absent",
+   "CONFIG_XEN_PCIDEV_STUB=absent",
+   "CONFIG_XEN_PCI_STUB=absent",
+   "CONFIG_XEN=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/9p/v9fs_vfs.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/9p/vfs_inode.c": {
+  "config": [
+   "CONFIG_9P_FS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/9p/vfs_inode_dotl.c": {
+  "config": [
+   "CONFIG_9P_FS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/afs/file.c": {
+  "config": [
+   "CONFIG_AFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/afs/inode.c": {
+  "config": [
+   "CONFIG_AFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/afs/internal.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/afs/write.c": {
+  "config": [
+   "CONFIG_AFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/direct-io.c": {
+  "config": [
+   "CONFIG_BTRFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/disk-io.c": {
+  "config": [
+   "CONFIG_BTRFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/extent_io.c": {
+  "config": [
+   "CONFIG_BTRFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/extent_io.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/inode.c": {
+  "config": [
+   "CONFIG_BTRFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/ioctl.c": {
+  "config": [
+   "CONFIG_BTRFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/reflink.c": {
+  "config": [
+   "CONFIG_BTRFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/transaction.c": {
+  "config": [
+   "CONFIG_BTRFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/tree-log.c": {
+  "config": [
+   "CONFIG_BTRFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/volumes.c": {
+  "config": [
+   "CONFIG_BTRFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/zoned.c": {
+  "config": [
+   "CONFIG_BLK_DEV_ZONED=n",
+   "CONFIG_BTRFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/btrfs/zoned.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/dcache.c": {
+  "config": [],
+  "objects": [
+   "fs/dcache.o"
+  ],
+  "status": "built"
+ },
+ "fs/efivarfs/vars.c": {
+  "config": [
+   "CONFIG_EFIVAR_FS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/erofs/Kconfig": {
+  "config": [
+   "CONFIG_EROFS_FS=n"
+  ],
+  "objects": [],
+  "status": "unknown"
+ },
+ "fs/erofs/Makefile": {
+  "config": [
+   "CONFIG_EROFS_FS=n"
+  ],
+  "objects": [],
+  "status": "unknown"
+ },
+ "fs/erofs/data.c": {
+  "config": [
+   "CONFIG_EROFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/erofs/fscache.c": {
+  "config": [
+   "CONFIG_EROFS_FS_ONDEMAND=absent",
+   "CONFIG_EROFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/erofs/inode.c": {
+  "config": [
+   "CONFIG_EROFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/erofs/internal.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/erofs/ishare.c": {
+  "config": [
+   "CONFIG_EROFS_FS=n"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/erofs/super.c": {
+  "config": [
+   "CONFIG_EROFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/erofs/zdata.c": {
+  "config": [
+   "CONFIG_EROFS_FS_ZIP=absent",
+   "CONFIG_EROFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/ext4/ext4.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "fs/ext4/ext4_extents.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "fs/ext4/extents-test.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/ext4/extents.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/extents.o"
+  ],
+  "status": "built"
+ },
+ "fs/ext4/fast_commit.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/fast_commit.o"
+  ],
+  "status": "built"
+ },
+ "fs/ext4/file.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/file.o"
+  ],
+  "status": "built"
+ },
+ "fs/ext4/indirect.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/indirect.o"
+  ],
+  "status": "built"
+ },
+ "fs/ext4/inline.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/inline.o"
+  ],
+  "status": "built"
+ },
+ "fs/ext4/inode.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/inode.o"
+  ],
+  "status": "built"
+ },
+ "fs/ext4/mballoc.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/mballoc.o"
+  ],
+  "status": "built"
+ },
+ "fs/ext4/migrate.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/migrate.o"
+  ],
+  "status": "built"
+ },
+ "fs/ext4/page-io.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/page-io.o"
+  ],
+  "status": "built"
+ },
+ "fs/ext4/super.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/super.o"
+  ],
+  "status": "built"
+ },
+ "fs/ext4/xattr.c": {
+  "config": [
+   "CONFIG_EXT4_FS=y"
+  ],
+  "objects": [
+   "fs/ext4/xattr.o"
+  ],
+  "status": "built"
+ },
+ "fs/fhandle.c": {
+  "config": [
+   "CONFIG_FHANDLE=y"
+  ],
+  "objects": [
+   "fs/fhandle.o"
+  ],
+  "status": "built"
+ },
+ "fs/fs-writeback.c": {
+  "config": [],
+  "objects": [
+   "fs/fs-writeback.o"
+  ],
+  "status": "built"
+ },
+ "fs/fuse/backing.c": {
+  "config": [
+   "CONFIG_FUSE_PASSTHROUGH=absent",
+   "CONFIG_FUSE_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/fuse/file.c": {
+  "config": [
+   "CONFIG_FUSE_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/fuse/inode.c": {
+  "config": [
+   "CONFIG_FUSE_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/fuse/readdir.c": {
+  "config": [
+   "CONFIG_FUSE_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/fuse/virtio_fs.c": {
+  "config": [
+   "CONFIG_VIRTIO_FS=absent",
+   "CONFIG_FUSE_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/hugetlbfs/inode.c": {
+  "config": [
+   "CONFIG_HUGETLBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/internal.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "fs/iomap/buffered-io.c": {
+  "config": [
+   "CONFIG_FS_IOMAP=y"
+  ],
+  "objects": [
+   "fs/iomap/buffered-io.o"
+  ],
+  "status": "built"
+ },
+ "fs/iomap/direct-io.c": {
+  "config": [
+   "CONFIG_BLOCK=y",
+   "CONFIG_FS_IOMAP=y"
+  ],
+  "objects": [
+   "fs/iomap/direct-io.o"
+  ],
+  "status": "built"
+ },
+ "fs/jbd2/commit.c": {
+  "config": [
+   "CONFIG_JBD2=y"
+  ],
+  "objects": [
+   "fs/jbd2/commit.o"
+  ],
+  "status": "built"
+ },
+ "fs/jbd2/journal.c": {
+  "config": [
+   "CONFIG_JBD2=y"
+  ],
+  "objects": [
+   "fs/jbd2/journal.o"
+  ],
+  "status": "built"
+ },
+ "fs/kernfs/dir.c": {
+  "config": [
+   "CONFIG_KERNFS=y"
+  ],
+  "objects": [
+   "fs/kernfs/dir.o"
+  ],
+  "status": "built"
+ },
+ "fs/kernfs/file.c": {
+  "config": [
+   "CONFIG_KERNFS=y"
+  ],
+  "objects": [
+   "fs/kernfs/file.o"
+  ],
+  "status": "built"
+ },
+ "fs/libfs.c": {
+  "config": [],
+  "objects": [
+   "fs/libfs.o"
+  ],
+  "status": "built"
+ },
+ "fs/locks.c": {
+  "config": [
+   "CONFIG_FILE_LOCKING=y"
+  ],
+  "objects": [
+   "fs/locks.o"
+  ],
+  "status": "built"
+ },
+ "fs/namei.c": {
+  "config": [],
+  "objects": [
+   "fs/namei.o"
+  ],
+  "status": "built"
+ },
+ "fs/netfs/buffered_read.c": {
+  "config": [
+   "CONFIG_NETFS_SUPPORT=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/netfs/buffered_write.c": {
+  "config": [
+   "CONFIG_NETFS_SUPPORT=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/netfs/direct_write.c": {
+  "config": [
+   "CONFIG_NETFS_SUPPORT=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/netfs/internal.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/netfs/misc.c": {
+  "config": [
+   "CONFIG_NETFS_SUPPORT=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/netfs/read_collect.c": {
+  "config": [
+   "CONFIG_NETFS_SUPPORT=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/netfs/read_retry.c": {
+  "config": [
+   "CONFIG_NETFS_SUPPORT=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/netfs/rolling_buffer.c": {
+  "config": [
+   "CONFIG_NETFS_SUPPORT=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/netfs/write_collect.c": {
+  "config": [
+   "CONFIG_NETFS_SUPPORT=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/nfs/flexfilelayout/flexfilelayout.c": {
+  "config": [
+   "CONFIG_PNFS_FLEXFILE_LAYOUT=absent",
+   "CONFIG_NFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/nfs/flexfilelayout/flexfilelayout.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/nfs/super.c": {
+  "config": [
+   "CONFIG_NFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/nfsd/export.c": {
+  "config": [
+   "CONFIG_NFSD=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/ntfs3/attrib.c": {
+  "config": [
+   "CONFIG_NTFS3_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/ocfs2/inode.c": {
+  "config": [
+   "CONFIG_OCFS2_FS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/ocfs2/quota_local.c": {
+  "config": [
+   "CONFIG_OCFS2_FS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/ocfs2/xattr.c": {
+  "config": [
+   "CONFIG_OCFS2_FS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/ocfs2/xattr.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/open.c": {
+  "config": [],
+  "objects": [
+   "fs/open.o"
+  ],
+  "status": "built"
+ },
+ "fs/overlayfs/namei.c": {
+  "config": [
+   "CONFIG_OVERLAY_FS=y"
+  ],
+  "objects": [
+   "fs/overlayfs/namei.o"
+  ],
+  "status": "built"
+ },
+ "fs/overlayfs/xattrs.c": {
+  "config": [
+   "CONFIG_OVERLAY_FS=y"
+  ],
+  "objects": [
+   "fs/overlayfs/xattrs.o"
+  ],
+  "status": "built"
+ },
+ "fs/proc/task_mmu.c": {
+  "config": [
+   "CONFIG_MMU=y",
+   "CONFIG_PROC_FS=y"
+  ],
+  "objects": [
+   "fs/proc/task_mmu.o"
+  ],
+  "status": "built"
+ },
+ "fs/read_write.c": {
+  "config": [],
+  "objects": [
+   "fs/read_write.o"
+  ],
+  "status": "built"
+ },
+ "fs/smb/client/cifsacl.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/cifsfs.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/cifsglob.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/cifssmb.c": {
+  "config": [
+   "CONFIG_CIFS_ALLOW_INSECURE_LEGACY=absent",
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/connect.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/file.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/inode.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/misc.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/readdir.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/reparse.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/smb1misc.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/smb/client/smb1ops.c": {
+  "config": [
+   "CONFIG_CIFS_ALLOW_INSECURE_LEGACY=absent",
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/smb2file.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/smb2inode.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/smb2ops.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/smb2pdu.c": {
+  "config": [
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/smbdirect.c": {
+  "config": [
+   "CONFIG_CIFS_SMB_DIRECT=absent",
+   "CONFIG_CIFS=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/client/trace.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/common/compress/lz77.c": {
+  "config": [
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/smb/server/connection.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/connection.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/ksmbd_work.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/ksmbd_work.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/mgmt/tree_connect.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/mgmt/tree_connect.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/mgmt/user_config.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/mgmt/user_session.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/mgmt/user_session.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/oplock.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/oplock.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/proc.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/smb/server/server.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/smb2pdu.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/smb2pdu.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/smbacl.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/smbacl.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/stats.h": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/smb/server/tests/smbacl_kunit.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/smb/server/transport_ipc.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/transport_ipc.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/transport_tcp.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/vfs_cache.c": {
+  "config": [
+   "CONFIG_SMB_SERVER=n",
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/server/vfs_cache.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/smb/smbdirect/connection.c": {
+  "config": [
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/smb/smbdirect/internal.h": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/smb/smbdirect/mr.c": {
+  "config": [
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/smb/smbdirect/socket.c": {
+  "config": [
+   "CONFIG_SMBFS=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/smb/smbdirect/socket.h": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "fs/splice.c": {
+  "config": [],
+  "objects": [
+   "fs/splice.o"
+  ],
+  "status": "built"
+ },
+ "fs/verity/enable.c": {
+  "config": [
+   "CONFIG_FS_VERITY=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/xfs/xfs_bmap_util.c": {
+  "config": [
+   "CONFIG_XFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/xfs/xfs_file.c": {
+  "config": [
+   "CONFIG_XFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/xfs/xfs_fsmap.c": {
+  "config": [
+   "CONFIG_XFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/xfs/xfs_qm.c": {
+  "config": [
+   "CONFIG_XFS_QUOTA=absent",
+   "CONFIG_XFS_FS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "fs/zonefs/super.c": {
+  "config": [
+   "CONFIG_ZONEFS_FS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/asm-generic/tlb.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/drm/drm_pagemap.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/linux/bio.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/bpf.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/bpf_lsm.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/bpf_verifier.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/btf.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/dma-fence.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/fprobe.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/linux/fs/super_types.h": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "include/linux/fsverity.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/gpio/driver.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/hyperv.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/linux/if_vlan.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/kvm_host.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/linux/migrate.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/mm.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/mm_inline.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/mm_types.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/mroute_base.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/netdevice.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/netfs.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/netlink.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/nospec.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/nsproxy.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/perf_event.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/power_supply.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/rolling_buffer.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/rpmb.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/skbuff_ref.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/skmsg.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/smbdirect.h": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "include/linux/tcp.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/uio.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/linux/usb/xhci-sideband.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/media/videobuf2-core.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/net/amt.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/net/bluetooth/hci.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/net/bluetooth/hci_core.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/net/bluetooth/l2cap.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/net/esp.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/net/inet_connection_sock.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/net/ip.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/net/ip6_fib.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/net/ip_vs.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/net/ipv6.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/net/mana/gdma.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/net/mana/mana.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/net/netfilter/nf_conntrack_helper.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/net/pkt_cls.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/net/tcp.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/net/tls.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/net/xfrm.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/rdma/uverbs_types.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/sound/sdca_interrupts.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/target/iscsi/iscsi_target_core.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/trace/events/netfs.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "include/uapi/linux/iommufd.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "include/uapi/linux/net_dropmon.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "io_uring/rsrc.c": {
+  "config": [
+   "CONFIG_IO_URING=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "io_uring/sqpoll.c": {
+  "config": [
+   "CONFIG_IO_URING=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "io_uring/zcrx.c": {
+  "config": [
+   "CONFIG_IO_URING_ZCRX=absent",
+   "CONFIG_IO_URING=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "ipc/msg.c": {
+  "config": [
+   "CONFIG_SYSVIPC=y"
+  ],
+  "objects": [
+   "ipc/msg.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/arena.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/bpf/arraymap.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/arraymap.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/bpf_inode_storage.c": {
+  "config": [
+   "CONFIG_BPF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/bpf/bpf_local_storage.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/bpf_local_storage.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/bpf_lsm.c": {
+  "config": [
+   "CONFIG_BPF=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/bpf/bpf_struct_ops.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/bpf_struct_ops.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/btf.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/btf.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/cfg.c": {
+  "config": [
+   "CONFIG_BPF=y"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "kernel/bpf/core.c": {
+  "config": [
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/core.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/fixups.c": {
+  "config": [
+   "CONFIG_BPF=y"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "kernel/bpf/hashtab.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/hashtab.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/helpers.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/helpers.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/map_in_map.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/map_in_map.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/memalloc.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/memalloc.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/states.c": {
+  "config": [
+   "CONFIG_BPF=y"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "kernel/bpf/syscall.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/syscall.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/task_iter.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/task_iter.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/token.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/token.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/trampoline.c": {
+  "config": [
+   "CONFIG_BPF_JIT=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/trampoline.o"
+  ],
+  "status": "built"
+ },
+ "kernel/bpf/verifier.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_BPF=y"
+  ],
+  "objects": [
+   "kernel/bpf/verifier.o"
+  ],
+  "status": "built"
+ },
+ "kernel/cgroup/cgroup.c": {
+  "config": [
+   "CONFIG_CGROUPS=y"
+  ],
+  "objects": [
+   "kernel/cgroup/cgroup.o"
+  ],
+  "status": "built"
+ },
+ "kernel/cgroup/cpuset-internal.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "kernel/cgroup/cpuset.c": {
+  "config": [
+   "CONFIG_CPUSETS=y",
+   "CONFIG_CGROUPS=y"
+  ],
+  "objects": [
+   "kernel/cgroup/cpuset.o"
+  ],
+  "status": "built"
+ },
+ "kernel/cgroup/freezer.c": {
+  "config": [
+   "CONFIG_CGROUPS=y"
+  ],
+  "objects": [
+   "kernel/cgroup/freezer.o"
+  ],
+  "status": "built"
+ },
+ "kernel/events/core.c": {
+  "config": [
+   "CONFIG_PERF_EVENTS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/events/uprobes.c": {
+  "config": [
+   "CONFIG_UPROBES=absent",
+   "CONFIG_PERF_EVENTS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/fork.c": {
+  "config": [],
+  "objects": [
+   "kernel/fork.o"
+  ],
+  "status": "built"
+ },
+ "kernel/kprobes.c": {
+  "config": [
+   "CONFIG_KPROBES=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/liveupdate/kexec_handover.c": {
+  "config": [
+   "CONFIG_KEXEC_HANDOVER=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/nsproxy.c": {
+  "config": [],
+  "objects": [
+   "kernel/nsproxy.o"
+  ],
+  "status": "built"
+ },
+ "kernel/sched/core.c": {
+  "config": [],
+  "objects": [
+   "kernel/sched/core.o"
+  ],
+  "status": "built"
+ },
+ "kernel/sched/deadline.c": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "kernel/sched/ext.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/sched/ext/ext.c": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "kernel/sched/ext/inlines.h": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "kernel/sched/ext/internal.h": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "kernel/sched/ext/types.h": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "kernel/sched/idle.c": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "kernel/sched/sched.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "kernel/signal.c": {
+  "config": [],
+  "objects": [
+   "kernel/signal.o"
+  ],
+  "status": "built"
+ },
+ "kernel/trace/bpf_trace.c": {
+  "config": [
+   "CONFIG_BPF_EVENTS=absent",
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACING=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/fprobe.c": {
+  "config": [
+   "CONFIG_FPROBE=absent",
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACING=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/ring_buffer.c": {
+  "config": [
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACING=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/trace.c": {
+  "config": [
+   "CONFIG_TRACING=absent",
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/trace.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/trace_events.c": {
+  "config": [
+   "CONFIG_EVENT_TRACING=absent",
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACING=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/trace_events_filter.c": {
+  "config": [
+   "CONFIG_EVENT_TRACING=absent",
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACING=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/trace_events_hist.c": {
+  "config": [
+   "CONFIG_HIST_TRIGGERS=absent",
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACING=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/trace_probe.c": {
+  "config": [
+   "CONFIG_PROBE_EVENTS=absent",
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACING=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/trace_probe.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/trace_recursion_record.c": {
+  "config": [
+   "CONFIG_FTRACE_RECORD_RECURSION=absent",
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACING=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/trace/trace_snapshot.c": {
+  "config": [
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACING=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "kernel/trace/tracing_map.c": {
+  "config": [
+   "CONFIG_TRACING_MAP=absent",
+   "CONFIG_FUNCTION_TRACER=absent",
+   "CONFIG_TRACING=absent",
+   "CONFIG_TRACE_CLOCK=absent",
+   "CONFIG_RING_BUFFER=absent",
+   "CONFIG_TRACEPOINTS=absent",
+   "CONFIG_RETHOOK=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/tracepoint.c": {
+  "config": [
+   "CONFIG_TRACEPOINTS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/tsacct.c": {
+  "config": [
+   "CONFIG_TASKSTATS=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "kernel/user_namespace.c": {
+  "config": [
+   "CONFIG_USER_NS=y"
+  ],
+  "objects": [
+   "kernel/user_namespace.o"
+  ],
+  "status": "built"
+ },
+ "kernel/workqueue.c": {
+  "config": [],
+  "objects": [
+   "kernel/workqueue.o"
+  ],
+  "status": "built"
+ },
+ "lib/buildid.c": {
+  "config": [],
+  "objects": [
+   "lib/buildid.o"
+  ],
+  "status": "built"
+ },
+ "lib/iov_iter.c": {
+  "config": [],
+  "objects": [
+   "lib/iov_iter.o"
+  ],
+  "status": "built"
+ },
+ "lib/xarray.c": {
+  "config": [],
+  "objects": [
+   "lib/xarray.o"
+  ],
+  "status": "built"
+ },
+ "mm/damon/core.c": {
+  "config": [
+   "CONFIG_DAMON=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "mm/execmem.c": {
+  "config": [
+   "CONFIG_EXECMEM=y"
+  ],
+  "objects": [
+   "mm/execmem.o"
+  ],
+  "status": "built"
+ },
+ "mm/filemap.c": {
+  "config": [],
+  "objects": [
+   "mm/filemap.o"
+  ],
+  "status": "built"
+ },
+ "mm/hmm.c": {
+  "config": [
+   "CONFIG_HMM_MIRROR=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "mm/huge_memory.c": {
+  "config": [
+   "CONFIG_TRANSPARENT_HUGEPAGE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "mm/hugetlb.c": {
+  "config": [
+   "CONFIG_HUGETLBFS=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "mm/internal.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "mm/khugepaged.c": {
+  "config": [
+   "CONFIG_TRANSPARENT_HUGEPAGE=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "mm/madvise.c": {
+  "config": [
+   "CONFIG_ADVISE_SYSCALLS=y"
+  ],
+  "objects": [
+   "mm/madvise.o"
+  ],
+  "status": "built"
+ },
+ "mm/memcontrol.c": {
+  "config": [
+   "CONFIG_MEMCG=y"
+  ],
+  "objects": [
+   "mm/memcontrol.o"
+  ],
+  "status": "built"
+ },
+ "mm/memory.c": {
+  "config": [
+   "CONFIG_MMU=y"
+  ],
+  "objects": [
+   "mm/memory.o"
+  ],
+  "status": "built"
+ },
+ "mm/migrate.c": {
+  "config": [
+   "CONFIG_MIGRATION=y"
+  ],
+  "objects": [
+   "mm/migrate.o"
+  ],
+  "status": "built"
+ },
+ "mm/migrate_device.c": {
+  "config": [
+   "CONFIG_DEVICE_MIGRATION=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "mm/mmu_gather.c": {
+  "config": [
+   "CONFIG_MMU=y"
+  ],
+  "objects": [
+   "mm/mmu_gather.o"
+  ],
+  "status": "built"
+ },
+ "mm/page_owner.c": {
+  "config": [
+   "CONFIG_PAGE_OWNER=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "mm/rmap.c": {
+  "config": [
+   "CONFIG_MMU=y"
+  ],
+  "objects": [
+   "mm/rmap.o"
+  ],
+  "status": "built"
+ },
+ "mm/slub.c": {
+  "config": [],
+  "objects": [
+   "mm/slub.o"
+  ],
+  "status": "built"
+ },
+ "mm/userfaultfd.c": {
+  "config": [
+   "CONFIG_USERFAULTFD=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "mm/vmscan.c": {
+  "config": [],
+  "objects": [
+   "mm/vmscan.o"
+  ],
+  "status": "built"
+ },
+ "net/6lowpan/6lowpan_i.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/6lowpan/core.c": {
+  "config": [
+   "CONFIG_6LOWPAN=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/8021q/vlan_dev.c": {
+  "config": [
+   "CONFIG_VLAN_8021Q=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/8021q/vlan_dev.o"
+  ],
+  "status": "built"
+ },
+ "net/bluetooth/6lowpan.c": {
+  "config": [
+   "CONFIG_BT_6LOWPAN=absent",
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bluetooth/hci_conn.c": {
+  "config": [
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bluetooth/hci_event.c": {
+  "config": [
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bluetooth/hci_sync.c": {
+  "config": [
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bluetooth/iso.c": {
+  "config": [
+   "CONFIG_BT_LE=absent",
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bluetooth/l2cap_core.c": {
+  "config": [
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bluetooth/l2cap_sock.c": {
+  "config": [
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bluetooth/mgmt.c": {
+  "config": [
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bluetooth/rfcomm/sock.c": {
+  "config": [
+   "CONFIG_BT_RFCOMM=absent",
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bluetooth/rfcomm/tty.c": {
+  "config": [
+   "CONFIG_BT_RFCOMM_TTY=absent",
+   "CONFIG_BT_RFCOMM=absent",
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bluetooth/smp.c": {
+  "config": [
+   "CONFIG_BT=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bpf/test_run.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/bpf/test_run.o"
+  ],
+  "status": "built"
+ },
+ "net/bridge/br_netfilter_hooks.c": {
+  "config": [
+   "CONFIG_BRIDGE_NETFILTER=absent",
+   "CONFIG_BRIDGE=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/bridge/netfilter/nf_conntrack_bridge.c": {
+  "config": [
+   "CONFIG_NF_CONNTRACK_BRIDGE=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_BRIDGE=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/can/bcm.c": {
+  "config": [
+   "CONFIG_CAN_BCM=absent",
+   "CONFIG_CAN=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/can/gw.c": {
+  "config": [
+   "CONFIG_CAN_GW=absent",
+   "CONFIG_CAN=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/can/isotp.c": {
+  "config": [
+   "CONFIG_CAN_ISOTP=absent",
+   "CONFIG_CAN=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/can/j1939/bus.c": {
+  "config": [
+   "CONFIG_CAN_J1939=absent",
+   "CONFIG_CAN=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/can/j1939/j1939-priv.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/can/j1939/transport.c": {
+  "config": [
+   "CONFIG_CAN_J1939=absent",
+   "CONFIG_CAN=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/can/raw.c": {
+  "config": [
+   "CONFIG_CAN_RAW=absent",
+   "CONFIG_CAN=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/core/bpf_sk_storage.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/bpf_sk_storage.o"
+  ],
+  "status": "built"
+ },
+ "net/core/dev.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/dev.o"
+  ],
+  "status": "built"
+ },
+ "net/core/dev_addr_lists.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/dev_addr_lists.o"
+  ],
+  "status": "built"
+ },
+ "net/core/filter.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/filter.o"
+  ],
+  "status": "built"
+ },
+ "net/core/gro.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/gro.o"
+  ],
+  "status": "built"
+ },
+ "net/core/gro_cells.c": {
+  "config": [
+   "CONFIG_GRO_CELLS=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/core/lwt_bpf.c": {
+  "config": [
+   "CONFIG_LWTUNNEL_BPF=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/core/net-sysfs.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/net-sysfs.o"
+  ],
+  "status": "built"
+ },
+ "net/core/skbuff.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/skbuff.o"
+  ],
+  "status": "built"
+ },
+ "net/core/skmsg.c": {
+  "config": [
+   "CONFIG_NET_SOCK_MSG=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/skmsg.o"
+  ],
+  "status": "built"
+ },
+ "net/core/sock.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/sock.o"
+  ],
+  "status": "built"
+ },
+ "net/core/sock_map.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/sock_map.o"
+  ],
+  "status": "built"
+ },
+ "net/core/sock_reuseport.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/sock_reuseport.o"
+  ],
+  "status": "built"
+ },
+ "net/core/stream.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/stream.o"
+  ],
+  "status": "built"
+ },
+ "net/core/xdp.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/core/xdp.o"
+  ],
+  "status": "built"
+ },
+ "net/dcb/dcbnl.c": {
+  "config": [
+   "CONFIG_DCB=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/ieee802154/nl802154.c": {
+  "config": [
+   "CONFIG_IEEE802154=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/ipv4/esp4.c": {
+  "config": [
+   "CONFIG_INET_ESP=n",
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/ipv4/fib_trie.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/fib_trie.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/icmp.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/icmp.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/inet_connection_sock.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/inet_connection_sock.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/inet_hashtables.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/inet_hashtables.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/inet_timewait_sock.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/inet_timewait_sock.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/ip_gre.c": {
+  "config": [
+   "CONFIG_NET_IPGRE=absent",
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/ipv4/ip_input.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/ip_input.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/ip_output.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/ip_output.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/ipmr.c": {
+  "config": [
+   "CONFIG_IP_MROUTE=y",
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/ipmr.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/route.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/route.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/syncookies.c": {
+  "config": [
+   "CONFIG_SYN_COOKIES=y",
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/syncookies.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/tcp.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/tcp.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/tcp_bpf.c": {
+  "config": [
+   "CONFIG_NET_SOCK_MSG=y",
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/tcp_bpf.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/tcp_cong.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/tcp_cong.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/tcp_input.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/tcp_input.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/tcp_ipv4.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/tcp_ipv4.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/tcp_metrics.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/tcp_metrics.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/tcp_minisocks.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/tcp_minisocks.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/tcp_output.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/tcp_output.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/tcp_timer.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/tcp_timer.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv4/udp.c": {
+  "config": [
+   "CONFIG_INET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv4/udp.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/esp6.c": {
+  "config": [
+   "CONFIG_INET6_ESP=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/ipv6/exthdrs_core.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/exthdrs_core.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/icmp.c": {
+  "config": [
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/icmp.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/ioam6_iptunnel.c": {
+  "config": [
+   "CONFIG_IPV6_IOAM6_LWTUNNEL=n",
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/ipv6/ip6_fib.c": {
+  "config": [
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/ip6_fib.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/ip6_gre.c": {
+  "config": [
+   "CONFIG_IPV6_GRE=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/ipv6/ip6_input.c": {
+  "config": [
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/ip6_input.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/ip6_output.c": {
+  "config": [
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/ip6_output.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/ip6mr.c": {
+  "config": [
+   "CONFIG_IPV6_MROUTE=y",
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/ip6mr.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/mcast.c": {
+  "config": [
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/mcast.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/netfilter/nf_conntrack_reasm.c": {
+  "config": [
+   "CONFIG_NF_DEFRAG_IPV6=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/ipv6/raw.c": {
+  "config": [
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/raw.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/route.c": {
+  "config": [
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/route.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/seg6_local.c": {
+  "config": [
+   "CONFIG_IPV6_SEG6_LWTUNNEL=y",
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/seg6_local.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/tcp_ipv6.c": {
+  "config": [
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/tcp_ipv6.o"
+  ],
+  "status": "built"
+ },
+ "net/ipv6/udp.c": {
+  "config": [
+   "CONFIG_IPV6=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/ipv6/udp.o"
+  ],
+  "status": "built"
+ },
+ "net/kcm/kcmsock.c": {
+  "config": [
+   "CONFIG_AF_KCM=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/key/af_key.c": {
+  "config": [
+   "CONFIG_NET_KEY=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/l2tp/l2tp_ip6.c": {
+  "config": [
+   "CONFIG_L2TP=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/l2tp/l2tp_netlink.c": {
+  "config": [
+   "CONFIG_L2TP=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac80211/cfg.c": {
+  "config": [
+   "CONFIG_MAC80211=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac80211/driver-ops.c": {
+  "config": [
+   "CONFIG_MAC80211=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac80211/iface.c": {
+  "config": [
+   "CONFIG_MAC80211=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac80211/pm.c": {
+  "config": [
+   "CONFIG_PM=y",
+   "CONFIG_MAC80211=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac80211/rc80211_minstrel_ht.c": {
+  "config": [
+   "CONFIG_MAC80211=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac80211/status.c": {
+  "config": [
+   "CONFIG_MAC80211=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac80211/tdls.c": {
+  "config": [
+   "CONFIG_MAC80211=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac80211/tx.c": {
+  "config": [
+   "CONFIG_MAC80211=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac802154/iface.c": {
+  "config": [
+   "CONFIG_MAC802154=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac802154/main.c": {
+  "config": [
+   "CONFIG_MAC802154=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac802154/rx.c": {
+  "config": [
+   "CONFIG_MAC802154=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mac802154/scan.c": {
+  "config": [
+   "CONFIG_MAC802154=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mptcp/mib.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "net/mptcp/mptcp_diag.c": {
+  "config": [
+   "CONFIG_INET_MPTCP_DIAG=absent",
+   "CONFIG_MPTCP=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/mptcp/options.c": {
+  "config": [
+   "CONFIG_MPTCP=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/mptcp/options.o"
+  ],
+  "status": "built"
+ },
+ "net/mptcp/protocol.c": {
+  "config": [
+   "CONFIG_MPTCP=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/mptcp/protocol.o"
+  ],
+  "status": "built"
+ },
+ "net/mptcp/protocol.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "net/mptcp/subflow.c": {
+  "config": [
+   "CONFIG_MPTCP=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/mptcp/subflow.o"
+  ],
+  "status": "built"
+ },
+ "net/ncsi/ncsi-manage.c": {
+  "config": [
+   "CONFIG_NET_NCSI=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/ncsi/ncsi-rsp.c": {
+  "config": [
+   "CONFIG_NET_NCSI=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/ipvs/ip_vs_conn.c": {
+  "config": [
+   "CONFIG_IP_VS=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/ipvs/ip_vs_core.c": {
+  "config": [
+   "CONFIG_IP_VS=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/ipvs/ip_vs_ctl.c": {
+  "config": [
+   "CONFIG_IP_VS=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/ipvs/ip_vs_proto_sctp.c": {
+  "config": [
+   "CONFIG_IP_VS_PROTO_SCTP=absent",
+   "CONFIG_IP_VS=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/ipvs/ip_vs_proto_tcp.c": {
+  "config": [
+   "CONFIG_IP_VS_PROTO_TCP=absent",
+   "CONFIG_IP_VS=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/ipvs/ip_vs_proto_udp.c": {
+  "config": [
+   "CONFIG_IP_VS_PROTO_UDP=absent",
+   "CONFIG_IP_VS=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/ipvs/ip_vs_sync.c": {
+  "config": [
+   "CONFIG_IP_VS=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/nf_conntrack_core.c": {
+  "config": [
+   "CONFIG_NF_CONNTRACK=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/nf_conntrack_expect.c": {
+  "config": [
+   "CONFIG_NF_CONNTRACK=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/nf_conntrack_netlink.c": {
+  "config": [
+   "CONFIG_NF_CT_NETLINK=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/nf_conntrack_standalone.c": {
+  "config": [
+   "CONFIG_NF_CONNTRACK=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/nf_synproxy_core.c": {
+  "config": [
+   "CONFIG_NETFILTER_SYNPROXY=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/nf_tables_api.c": {
+  "config": [
+   "CONFIG_NF_TABLES=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/nfnetlink_queue.c": {
+  "config": [
+   "CONFIG_NETFILTER_NETLINK_QUEUE=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/nft_synproxy.c": {
+  "config": [
+   "CONFIG_NFT_SYNPROXY=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netfilter/xt_IDLETIMER.c": {
+  "config": [
+   "CONFIG_NETFILTER_XT_TARGET_IDLETIMER=absent",
+   "CONFIG_NETFILTER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/netlink/af_netlink.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/netlink/af_netlink.o"
+  ],
+  "status": "built"
+ },
+ "net/netlink/genetlink.c": {
+  "config": [
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/netlink/genetlink.o"
+  ],
+  "status": "built"
+ },
+ "net/openvswitch/actions.c": {
+  "config": [
+   "CONFIG_OPENVSWITCH=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/packet/af_packet.c": {
+  "config": [
+   "CONFIG_PACKET=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/packet/af_packet.o"
+  ],
+  "status": "built"
+ },
+ "net/phonet/af_phonet.c": {
+  "config": [
+   "CONFIG_PHONET=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/psp/psp_main.c": {
+  "config": [
+   "CONFIG_INET_PSP=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/rds/af_rds.c": {
+  "config": [
+   "CONFIG_RDS=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/rds/tcp.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/rds/tcp_recv.c": {
+  "config": [
+   "CONFIG_RDS_TCP=absent",
+   "CONFIG_RDS=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/rxrpc/output.c": {
+  "config": [
+   "CONFIG_AF_RXRPC=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/rxrpc/peer_object.c": {
+  "config": [
+   "CONFIG_AF_RXRPC=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sched/act_csum.c": {
+  "config": [
+   "CONFIG_NET_ACT_CSUM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sched/act_gate.c": {
+  "config": [
+   "CONFIG_NET_ACT_GATE=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sched/cls_flower.c": {
+  "config": [
+   "CONFIG_NET_CLS_FLOWER=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sched/sch_api.c": {
+  "config": [
+   "CONFIG_NET_SCHED=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [
+   "net/sched/sch_api.o"
+  ],
+  "status": "built"
+ },
+ "net/sched/sch_taprio.c": {
+  "config": [
+   "CONFIG_NET_SCH_TAPRIO=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sched/sch_teql.c": {
+  "config": [
+   "CONFIG_NET_SCH_TEQL=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sctp/chunk.c": {
+  "config": [
+   "CONFIG_IP_SCTP=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sctp/outqueue.c": {
+  "config": [
+   "CONFIG_IP_SCTP=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sctp/primitive.c": {
+  "config": [
+   "CONFIG_IP_SCTP=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sctp/sm_make_chunk.c": {
+  "config": [
+   "CONFIG_IP_SCTP=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sctp/sm_statefuns.c": {
+  "config": [
+   "CONFIG_IP_SCTP=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/sctp/socket.c": {
+  "config": [
+   "CONFIG_IP_SCTP=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/tipc/bcast.c": {
+  "config": [
+   "CONFIG_TIPC=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/tipc/crypto.c": {
+  "config": [
+   "CONFIG_TIPC_CRYPTO=absent",
+   "CONFIG_TIPC=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/tipc/link.c": {
+  "config": [
+   "CONFIG_TIPC=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/tipc/node.c": {
+  "config": [
+   "CONFIG_TIPC=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/tipc/socket.c": {
+  "config": [
+   "CONFIG_TIPC=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/tls/tls_device_fallback.c": {
+  "config": [
+   "CONFIG_TLS_DEVICE=absent",
+   "CONFIG_TLS=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/tls/tls_main.c": {
+  "config": [
+   "CONFIG_TLS=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/tls/tls_sw.c": {
+  "config": [
+   "CONFIG_TLS=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/vmw_vsock/af_vsock.c": {
+  "config": [
+   "CONFIG_VSOCKETS=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/vmw_vsock/vsock_bpf.c": {
+  "config": [
+   "CONFIG_BPF_SYSCALL=y",
+   "CONFIG_VSOCKETS=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/wireless/core.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/wireless/ibss.c": {
+  "config": [
+   "CONFIG_CFG80211=n",
+   "CONFIG_WIRELESS=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/wireless/nl80211.c": {
+  "config": [
+   "CONFIG_CFG80211=n",
+   "CONFIG_WIRELESS=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/wireless/scan.c": {
+  "config": [
+   "CONFIG_CFG80211=n",
+   "CONFIG_WIRELESS=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/wireless/util.c": {
+  "config": [
+   "CONFIG_CFG80211=n",
+   "CONFIG_WIRELESS=y",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/x25/af_x25.c": {
+  "config": [
+   "CONFIG_X25=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/x25/x25_route.c": {
+  "config": [
+   "CONFIG_X25=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xdp/xsk.c": {
+  "config": [
+   "CONFIG_XDP_SOCKETS=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xdp/xsk_buff_pool.c": {
+  "config": [
+   "CONFIG_XDP_SOCKETS=n",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xfrm/xfrm_compat.c": {
+  "config": [
+   "CONFIG_XFRM_USER_COMPAT=absent",
+   "CONFIG_XFRM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xfrm/xfrm_device.c": {
+  "config": [
+   "CONFIG_XFRM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xfrm/xfrm_interface_bpf.c": {
+  "config": [
+   "CONFIG_DEBUG_INFO_BTF_MODULES=absent",
+   "CONFIG_DEBUG_INFO_BTF=absent",
+   "CONFIG_XFRM_INTERFACE=absent",
+   "CONFIG_XFRM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xfrm/xfrm_interface_core.c": {
+  "config": [
+   "CONFIG_XFRM_INTERFACE=absent",
+   "CONFIG_XFRM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xfrm/xfrm_ipcomp.c": {
+  "config": [
+   "CONFIG_XFRM_IPCOMP=absent",
+   "CONFIG_XFRM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xfrm/xfrm_iptfs.c": {
+  "config": [
+   "CONFIG_XFRM_IPTFS=absent",
+   "CONFIG_XFRM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xfrm/xfrm_policy.c": {
+  "config": [
+   "CONFIG_XFRM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xfrm/xfrm_replay.c": {
+  "config": [
+   "CONFIG_XFRM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xfrm/xfrm_state.c": {
+  "config": [
+   "CONFIG_XFRM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "net/xfrm/xfrm_user.c": {
+  "config": [
+   "CONFIG_XFRM_USER=n",
+   "CONFIG_XFRM=absent",
+   "CONFIG_NET=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "rust/bindgen_parameters": {
+  "config": [
+   "CONFIG_RUST=absent"
+  ],
+  "objects": [],
+  "status": "unknown"
+ },
+ "rust/kernel/irq/request.rs": {
+  "config": [
+   "CONFIG_RUST=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "security/bpf/hooks.c": {
+  "config": [
+   "CONFIG_BPF_LSM=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "security/keys/encrypted-keys/encrypted.c": {
+  "config": [
+   "CONFIG_ENCRYPTED_KEYS=n",
+   "CONFIG_KEYS=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "security/keys/gc.c": {
+  "config": [
+   "CONFIG_KEYS=y"
+  ],
+  "objects": [
+   "security/keys/gc.o"
+  ],
+  "status": "built"
+ },
+ "security/keys/internal.h": {
+  "config": [],
+  "objects": [],
+  "status": "included"
+ },
+ "security/keys/key.c": {
+  "config": [
+   "CONFIG_KEYS=y"
+  ],
+  "objects": [
+   "security/keys/key.o"
+  ],
+  "status": "built"
+ },
+ "security/keys/keyctl.c": {
+  "config": [
+   "CONFIG_KEYS=y"
+  ],
+  "objects": [
+   "security/keys/keyctl.o"
+  ],
+  "status": "built"
+ },
+ "security/keys/process_keys.c": {
+  "config": [
+   "CONFIG_KEYS=y"
+  ],
+  "objects": [
+   "security/keys/process_keys.o"
+  ],
+  "status": "built"
+ },
+ "security/keys/trusted-keys/trusted_core.c": {
+  "config": [
+   "CONFIG_TRUSTED_KEYS=n",
+   "CONFIG_KEYS=y"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "security/lsm_audit.c": {
+  "config": [
+   "CONFIG_HAS_SECURITY_AUDIT=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "security/safesetid/lsm.c": {
+  "config": [
+   "CONFIG_SECURITY_SAFESETID=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "security/security.c": {
+  "config": [
+   "CONFIG_SECURITY=n"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "security/selinux/avc.c": {
+  "config": [
+   "CONFIG_SECURITY_SELINUX=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "security/selinux/hooks.c": {
+  "config": [
+   "CONFIG_SECURITY_SELINUX=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "security/selinux/ss/services.c": {
+  "config": [
+   "CONFIG_SECURITY_SELINUX=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "security/selinux/xfrm.c": {
+  "config": [
+   "CONFIG_SECURITY_NETWORK_XFRM=absent",
+   "CONFIG_SECURITY_SELINUX=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/core/memalloc.c": {
+  "config": [
+   "CONFIG_SND_PCM=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/core/oss/pcm_oss.c": {
+  "config": [
+   "CONFIG_SND_PCM_OSS=absent",
+   "CONFIG_SND_OSSEMUL=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/core/pcm_lib.c": {
+  "config": [
+   "CONFIG_SND_PCM=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/core/pcm_memory.c": {
+  "config": [
+   "CONFIG_SND_PCM=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/core/pcm_native.c": {
+  "config": [
+   "CONFIG_SND_PCM=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/core/seq/seq_clientmgr.c": {
+  "config": [
+   "CONFIG_SND_SEQUENCER=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/core/seq/seq_queue.c": {
+  "config": [
+   "CONFIG_SND_SEQUENCER=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/core/seq/seq_queue.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/core/timer.c": {
+  "config": [
+   "CONFIG_SND_TIMER=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/pci/ctxfi/cttimer.c": {
+  "config": [
+   "CONFIG_SND_CTXFI=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/soc/codecs/tas2781-fmwlib.c": {
+  "config": [
+   "CONFIG_SND_SOC_TAS2781_FMWLIB=absent",
+   "CONFIG_SND_SOC=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/soc/fsl/fsl_sai.c": {
+  "config": [
+   "CONFIG_SND_SOC_FSL_SAI=absent",
+   "CONFIG_SND_SOC=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/soc/meson/aiu-fifo-i2s.c": {
+  "config": [
+   "CONFIG_SND_MESON_AIU=absent",
+   "CONFIG_SND_SOC=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/soc/meson/aiu-fifo-spdif.c": {
+  "config": [
+   "CONFIG_SND_MESON_AIU=absent",
+   "CONFIG_SND_SOC=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/soc/meson/aiu-fifo.c": {
+  "config": [
+   "CONFIG_SND_MESON_AIU=absent",
+   "CONFIG_SND_SOC=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/soc/sdca/sdca_class_function.c": {
+  "config": [
+   "CONFIG_SND_SOC=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "sound/soc/sdca/sdca_interrupts.c": {
+  "config": [
+   "CONFIG_SND_SOC_SDCA_IRQ=absent",
+   "CONFIG_SND_SOC_SDCA=absent",
+   "CONFIG_SND_SOC=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/usb/endpoint.c": {
+  "config": [
+   "CONFIG_SND_USB_AUDIO=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/usb/fcp.c": {
+  "config": [
+   "CONFIG_SND_USB_AUDIO=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "sound/usb/usx2y/us144mkii_midi.c": {
+  "config": [
+   "CONFIG_SND_USB_US144MKII=absent",
+   "CONFIG_SND=absent"
+  ],
+  "objects": [],
+  "status": "not built"
+ },
+ "tools/testing/selftests/bpf/prog_tests/htab_update.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "tools/testing/selftests/bpf/prog_tests/linked_list.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "tools/testing/selftests/bpf/prog_tests/map_kptr.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "tools/testing/selftests/bpf/prog_tests/percpu_array_inner_map.c": {
+  "config": [],
+  "objects": [],
+  "status": "missing from source"
+ },
+ "tools/testing/selftests/bpf/prog_tests/refcounted_kptr.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "tools/testing/selftests/bpf/progs/htab_update.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "tools/testing/selftests/bpf/progs/linked_list.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "tools/testing/selftests/bpf/progs/refcounted_kptr.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "tools/testing/selftests/bpf/progs/verifier_may_goto_1.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "tools/testing/selftests/bpf/test_kmods/bpf_testmod.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "tools/testing/selftests/cgroup/test_cpuset_prs.sh": {
+  "config": [],
+  "objects": [],
+  "status": "unknown"
+ },
+ "virt/kvm/kvm_main.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "virt/kvm/kvm_mm.h": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ },
+ "virt/kvm/pfncache.c": {
+  "config": [],
+  "objects": [],
+  "status": "not built"
+ }
+}

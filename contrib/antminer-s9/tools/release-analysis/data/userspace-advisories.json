@@ -1,0 +1,234 @@
+{
+ "busybox": {
+  "cpe": "cpe:2.3:a:busybox:busybox:1.38.0:*:*:*:*:*:*:*",
+  "cves": [
+   {
+    "description": "BusyBox 1.1.1 does not use a salt when generating passwords, which makes it easier for local users to guess passwords from a stolen password file using techniques such as rainbow tables.",
+    "id": "CVE-2006-1058"
+   },
+   {
+    "description": "The DHCP client (udhcpc) in BusyBox before 1.20.0 allows remote DHCP servers to execute arbitrary commands via shell metacharacters in the (1) HOST_NAME, (2) DOMAIN_NAME, (3) NIS_DOMAIN, and (4) TFTP_SERVER_NAME host name options.",
+    "id": "CVE-2011-2716"
+   },
+   {
+    "description": "util-linux/mdev.c in BusyBox before 1.21.0 uses 0777 permissions for parent directories when creating nested directories under /dev/, which allows local users to have unknown impact and attack vectors.",
+    "id": "CVE-2013-1813"
+   },
+   {
+    "description": "The get_next_block function in archival/libarchive/decompress_bunzip2.c in BusyBox 1.27.2 has an Integer Overflow that may lead to a write access violation.",
+    "id": "CVE-2017-15873"
+   },
+   {
+    "description": "archival/libarchive/decompress_unlzma.c in BusyBox 1.27.2 has an Integer Underflow that leads to a read access violation.",
+    "id": "CVE-2017-15874"
+   },
+   {
+    "description": "The DBPOWER U818A WIFI quadcopter drone provides FTP access over its own local access point, and allows full file permissions to the anonymous user. The DBPower U818A WIFI quadcopter drone runs an FTP server that by default allows anonymous access without a password, and provides full filesystem read/write permissions to the anonymous user. A remote user within range of the open access point on the drone may utilize the anonymous user of the FTP server to read arbitrary files, such as images and video recorded by the device, or to replace system files such as /etc/shadow to gain further access to the device. Furthermore, the DBPOWER U818A WIFI quadcopter drone uses BusyBox 1.20.2, which was released in 2012, and may be vulnerable to other known BusyBox vulnerabilities.",
+    "id": "CVE-2017-3209"
+   },
+   {
+    "description": "A NULL pointer dereference in Busybox's man applet leads to denial of service when a section name is supplied but no page argument is given",
+    "id": "CVE-2021-42373"
+   },
+   {
+    "description": "An incorrect handling of a special element in Busybox's ash applet leads to denial of service when processing a crafted shell command, due to the shell mistaking specific characters for reserved characters. This may be used for DoS under rare conditions of filtered command input.",
+    "id": "CVE-2021-42375"
+   },
+   {
+    "description": "An attacker-controlled pointer free in Busybox's hush applet leads to denial of service and possible code execution when processing a crafted shell command, due to the shell mishandling the &&& string. This may be used for remote code execution under rare conditions of filtered command input.",
+    "id": "CVE-2021-42377"
+   },
+   {
+    "description": "A use-after-free in Busybox's awk applet leads to denial of service and possibly code execution when processing a crafted awk pattern in the evaluate function",
+    "id": "CVE-2021-42383"
+   },
+   {
+    "description": "A use-after-free in Busybox 1.35-x's awk applet leads to denial of service and possibly code execution when processing a crafted awk pattern in the copyvar function.",
+    "id": "CVE-2022-30065"
+   },
+   {
+    "description": "An issue in the CPIO command of Busybox v1.33.2 allows attackers to execute a directory traversal.",
+    "id": "CVE-2023-39810"
+   },
+   {
+    "description": "A use-after-free vulnerability was discovered in xasprintf function in xfuncs_printf.c:344 in BusyBox v.1.36.1.",
+    "id": "CVE-2023-42363"
+   },
+   {
+    "description": "A use-after-free vulnerability in BusyBox v.1.36.1 allows attackers to cause a denial of service via a crafted awk pattern in the awk.c evaluate function.",
+    "id": "CVE-2023-42364"
+   },
+   {
+    "description": "A use-after-free vulnerability was discovered in BusyBox v.1.36.1 via a crafted awk pattern in the awk.c copyvar function.",
+    "id": "CVE-2023-42365"
+   },
+   {
+    "description": "A heap-buffer-overflow was discovered in BusyBox v.1.36.1 in the next_token function at awk.c:1159.",
+    "id": "CVE-2023-42366"
+   },
+   {
+    "description": "A use-after-free in the awk_sub() function (editors/awk.c) of Busybox v1.38.0 allows attackers to cause a Denial of Service (DoS) via supplying a crafted AWK script.",
+    "id": "CVE-2026-38753"
+   },
+   {
+    "description": "A stack overflow in the evaluate() function (editors/awk.c) of BusyBox commit 371fe9 allows attackers to cause a Denial of Service (DoS) via supplying a crafted AWK script.",
+    "id": "CVE-2026-38752"
+   },
+   {
+    "description": "A heap overflow in the ifsbreakup() function (shell/ash.c) of Busybox v1.38.0 allows attackers to cause a Denial of Service (DoS) via supplying a crafted input.",
+    "id": "CVE-2026-38754"
+   },
+   {
+    "description": "A heap overflow in the evalcommand() function (shell/ash.c) of Busybox v1.38.0 allows attackers to cause a Denial of Service (DoS) via supplying a crafted input.",
+    "id": "CVE-2026-38755"
+   }
+  ],
+  "total": 20
+ },
+ "e2fsprogs": {
+  "cpe": "cpe:2.3:a:e2fsprogs_project:e2fsprogs:1.47.4:*:*:*:*:*:*:*",
+  "cves": [
+   {
+    "description": "An out-of-bounds read/write vulnerability was found in e2fsprogs 1.46.5. This issue leads to a segmentation fault and possibly arbitrary code execution via a specially crafted filesystem.",
+    "id": "CVE-2022-1304"
+   }
+  ],
+  "total": 1
+ },
+ "mbed_tls": {
+  "cpe": "cpe:2.3:a:arm:mbed_tls:3.6.8:*:*:*:*:*:*:*",
+  "cves": [
+   {
+    "description": "ARM mbed TLS before 1.3.21 and 2.x before 2.1.9, if optional authentication is configured, allows remote attackers to bypass peer authentication via an X.509 certificate chain with many intermediates. NOTE: although mbed TLS was formerly known as PolarSSL, the releases shipped with the PolarSSL name are not affected.",
+    "id": "CVE-2017-14032"
+   }
+  ],
+  "total": 1
+ },
+ "musl": {
+  "cpe": "cpe:2.3:a:musl-libc:musl:1.2.6:*:*:*:*:*:*:*",
+  "cves": [
+   {
+    "description": "Stack-based buffer overflow in the inet_pton function in network/inet_pton.c in musl libc 0.9.15 through 1.0.4, and 1.1.0 through 1.1.7 allows attackers to have unspecified impact via unknown vectors.",
+    "id": "CVE-2015-1817"
+   }
+  ],
+  "total": 1
+ },
+ "u-boot": {
+  "cpe": "cpe:2.3:a:denx:u-boot:2026.04:*:*:*:*:*:*:*",
+  "cves": [
+   {
+    "description": "DENX U-Boot through 2018.09-rc1 has a remotely exploitable buffer overflow via a malicious TFTP server because TFTP traffic is mishandled. Also, local exploitation can occur via a crafted kernel image.",
+    "id": "CVE-2018-18439"
+   },
+   {
+    "description": "DENX U-Boot through 2018.09-rc1 has a locally exploitable buffer overflow via a crafted kernel image because filesystem loading is mishandled.",
+    "id": "CVE-2018-18440"
+   },
+   {
+    "description": "An exploitable vulnerability exists in the verified boot protection of the Das U-Boot from version 2013.07-rc1 to 2014.07-rc2. The affected versions lack proper FIT signature enforcement, which allows an attacker to bypass U-Boot's verified boot and execute an unsigned kernel, embedded in a legacy image format. To trigger this vulnerability, a local attacker needs to be able to supply the image to boot.",
+    "id": "CVE-2018-3968"
+   },
+   {
+    "description": "Das U-Boot 2016.11-rc1 through 2019.04 mishandles the ext4 64-bit extension, resulting in a buffer overflow.",
+    "id": "CVE-2019-11059"
+   },
+   {
+    "description": "A crafted self-referential DOS partition table will cause all Das U-Boot versions through 2019.07-rc4 to infinitely recurse, causing the stack to grow infinitely and eventually either crash or overwrite other data.",
+    "id": "CVE-2019-13103"
+   },
+   {
+    "description": "In Das U-Boot versions 2016.11-rc1 through 2019.07-rc4, an underflow can cause memcpy() to overwrite a very large amount of data (including the whole stack) while reading a crafted ext4 filesystem.",
+    "id": "CVE-2019-13104"
+   },
+   {
+    "description": "Das U-Boot versions 2019.07-rc1 through 2019.07-rc4 can double-free a cached block of data when listing files in a crafted ext4 filesystem.",
+    "id": "CVE-2019-13105"
+   },
+   {
+    "description": "Das U-Boot versions 2016.09 through 2019.07-rc4 can memset() too much data while reading a crafted ext4 filesystem, which results in a stack buffer overflow and likely code execution.",
+    "id": "CVE-2019-13106"
+   },
+   {
+    "description": "Das U-Boot through 2020.01 allows attackers to bypass verified boot restrictions and subsequently boot arbitrary images by providing a crafted FIT image to a system configured to boot the default configuration.",
+    "id": "CVE-2020-10648"
+   },
+   {
+    "description": "The boot loader in Das U-Boot before 2021.04-rc2 mishandles a modified FIT.",
+    "id": "CVE-2021-27097"
+   },
+   {
+    "description": "The boot loader in Das U-Boot before 2021.04-rc2 mishandles use of unit addresses in a FIT.",
+    "id": "CVE-2021-27138"
+   },
+   {
+    "description": "nfs_lookup_reply in net/nfs.c in Das U-Boot through 2022.04 (and through 2022.07-rc2) has an unbounded memcpy with a failed length check, leading to a buffer overflow. NOTE: this issue exists because of an incorrect fix for CVE-2019-14196.",
+    "id": "CVE-2022-30767"
+   },
+   {
+    "description": "Das U-Boot 2022.01 has a Buffer Overflow.",
+    "id": "CVE-2022-30552"
+   },
+   {
+    "description": "Das U-Boot 2022.01 has a Buffer Overflow, a different issue than CVE-2022-30552.",
+    "id": "CVE-2022-30790"
+   },
+   {
+    "description": "In Das U-Boot through 2022.07-rc5, an integer signedness error and resultant stack-based buffer overflow in the \"i2c md\" command enables the corruption of the return address pointer of the do_i2c_md function.",
+    "id": "CVE-2022-34835"
+   },
+   {
+    "description": "Das U-Boot from v2020.10 to v2022.07-rc3 was discovered to contain an out-of-bounds write via the function sqfs_readdir().",
+    "id": "CVE-2022-33103"
+   },
+   {
+    "description": "squashfs filesystem implementation of U-Boot versions from v2020.10-rc2 to v2022.07-rc5 contains a heap-based buffer overflow vulnerability due to a defect in the metadata reading process. Loading a specially crafted squashfs image may lead to a denial-of-service (DoS) condition or arbitrary code execution.",
+    "id": "CVE-2022-33967"
+   },
+   {
+    "description": "A lack of signature verification in the bootloader of DENX Software Engineering Das U-Boot (U-Boot) v1.1.3 allows attackers to install crafted firmware files, leading to arbitrary code execution.",
+    "id": "CVE-2025-45512"
+   },
+   {
+    "description": "Das U-Boot before 2026.04 allows FIT (Flat Image Tree) signature verification bypass because hashed-nodes is omitted from a hash.",
+    "id": "CVE-2026-46728"
+   },
+   {
+    "description": "U-Boot through 2026.04-rc3 contains an out-of-bounds read vulnerability in tcp_rx_state_machine() (net/tcp.c) when CONFIG_PROT_TCP is enabled, allowing remote attackers to read beyond TCP segment boundaries by crafting a malicious packet with a mismatched IP total length and TCP data offset field. Attackers can send a packet with an IP total length of 40 bytes and a TCP data offset claiming 60 bytes of header to cause tcp_parse_options() to read 40 bytes past the end of the TCP segment, potentially corrupting connection state variables such as rmt_win_scale and rmt_timestamp to disrupt TCP window calculations.",
+    "id": "CVE-2026-29007"
+   },
+   {
+    "description": "U-Boot through 2026.04-rc3 contains an integer underflow vulnerability in the tcp_rx_state_machine() function (net/tcp.c) that allows a network-adjacent attacker to crash the bootloader by sending a malformed TCP SYN+ACK packet with a manipulated data offset field causing payload_len to become negative. When the TCP_SYN_SENT handler calls tcp_rx_user_data() without invoking tcp_seg_in_wnd() validation, the negative payload_len is implicitly converted to a large unsigned integer (e.g., 0xFFFFFFD8) and passed to memcpy() in store_block(), causing an immediate crash that prevents device boot and may enable memory corruption when CONFIG_LMB is disabled.",
+    "id": "CVE-2026-29008"
+   },
+   {
+    "description": "U-Boot before 2026.07-rc2 contains a buffer overflow vulnerability in nfs_readlink_reply() (net/nfs-common.c) when CONFIG_CMD_NFS is enabled, allowing a malicious or compromised NFS server to overflow the 2048-byte nfs_path_buff buffer by returning multiple relative symlink targets that are appended without cumulative length validation. Attackers can send two or more READLINK responses containing relative symlink targets of approximately 1100 bytes each to corrupt adjacent BSS variables including nfs_server_ip, nfs_server_mount_port, nfs_server_port, nfs_our_port, nfs_state, and rpc_id, potentially achieving memory corruption and control over the NFS client state machine.",
+    "id": "CVE-2026-29009"
+   }
+  ],
+  "total": 22
+ },
+ "util-linux": {
+  "cpe": "cpe:2.3:a:kernel:util-linux:2.42.4:*:*:*:*:*:*:*",
+  "cves": [
+   {
+    "description": "(a) mount and (b) umount in util-linux 2.14.1, 2.17.2, and probably other versions allow local users to determine the existence of restricted directories by (1) using the --guess-fstype command-line option or (2) attempting to mount a non-existent device, which generates different error messages depending on whether the directory exists.",
+    "id": "CVE-2013-0157"
+   },
+   {
+    "description": "runuser in util-linux allows local users to escape to the parent session via a crafted TIOCSTI ioctl call, which pushes characters to the terminal's input buffer.",
+    "id": "CVE-2016-2779"
+   },
+   {
+    "description": "The mkostemp function in login-utils in util-linux when used incorrectly allows remote attackers to cause file name collision and possibly other attacks.",
+    "id": "CVE-2015-5224"
+   },
+   {
+    "description": "A flaw was found in util-linux. Improper hostname canonicalization in the `login(1)` utility, when invoked with the `-h` option, can modify the supplied remote hostname before setting `PAM_RHOST`. A remote attacker could exploit this by providing a specially crafted hostname, potentially bypassing host-based Pluggable Authentication Modules (PAM) access control rules that rely on fully qualified domain names. This could lead to unauthorized access.",
+    "id": "CVE-2026-3184"
+   }
+  ],
+  "total": 4
+ }
+}
