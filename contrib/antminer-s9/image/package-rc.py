@@ -263,9 +263,10 @@ def package(a, w, image):
     run("mkimage", "-q", "-f", w / "fit.its", w / "fit.itb", stdout=subprocess.DEVNULL)
 
     sudo("python3", HERE / "image-reproducibility.py", "--normalize-tree", fs)
+    # mksquashfs rejects explicit time options together with SOURCE_DATE_EPOCH.
+    # The environment sets its creation time; the files were normalized above.
     run("sudo", "-n", "mksquashfs", fs, w / "root.sqfs", "-comp", "xz", "-Xbcj", "arm",
-        "-b", "256K", "-noappend", "-no-progress", "-processors", "4",
-        "-mkfs-time", str(repro.EPOCH), "-all-time", str(repro.EPOCH), stdout=subprocess.DEVNULL)
+        "-b", "256K", "-noappend", "-no-progress", "-processors", "4", stdout=subprocess.DEVNULL)
 
     # NAND keeps its settings in the writable UBIFS /boot directory.
     nandfs = w / "nandfs"
