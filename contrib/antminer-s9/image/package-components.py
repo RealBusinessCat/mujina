@@ -88,3 +88,41 @@ def install_components(a, w, fs, install, sudo):
         temp.write_bytes(data)
         mode = int(subprocess.check_output(["sudo", "-n", "stat", "-c", "%a", str(dest)], text=True), 8)
         install(temp, dest, mode)
+
+
+def finalize_metadata(w, fs, install, sudo):
+    # The full recipe disables per-build signing; refuse older bases with such a key.
+    key = fs / "etc/apk/keys/public-key.pem"
+    if subprocess.run(["sudo", "-n", "test", "-e", str(key)]).returncode == 0:
+        raise SystemExit("base image contains a per-build package key; rebuild with the current recipe")
+
+    # Record the configuration that is actually installed in the final image.
+    dropbear = read(fs / "etc/config/dropbear")
+    static = fs / "lib/apk/packages/dropbear.conffiles_static"
+    digest = hashlib.sha256(dropbear).hexdigest()
+    lines = read(static).decode().splitlines(keepends=True)
+    static_data = "".join(
+        "/etc/config/dropbear " + digest + "\n" if line.startswith("/etc/config/dropbear ") else line
+        for line in lines).encode()
+    changed = {"etc/config/dropbear": dropbear,
+               "lib/apk/packages/dropbear.conffiles_static": static_data}
+
+    db = fs / "lib/apk/db/installed"
+    lines = read(db).decode().split("\n")
+    folder, current = "", None
+    for i, line in enumerate(lines):
+        if not line:
+            folder, current = "", None
+        elif line.startswith("F:"):
+            folder = line[2:]
+        elif line.startswith("R:"):
+            current = (folder + "/" + line[2:]).lstrip("/")
+        elif line.startswith("Z:") and current in changed:
+            lines[i] = "Z:" + apk_hash(changed[current])
+
+    for i, (dest, data) in enumerate(((static, static_data), (db, "\n".join(lines).encode()))):
+        if read(dest) != data:
+            temp = w / f"final-metadata-{i}"
+            temp.write_bytes(data)
+            mode = int(subprocess.check_output(["sudo", "-n", "stat", "-c", "%a", str(dest)], text=True), 8)
+            install(temp, dest, mode)

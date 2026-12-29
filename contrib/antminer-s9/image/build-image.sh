@@ -28,6 +28,15 @@
 
 set -eu
 
+# Use the same permissions, locale and time in every full build.
+# The epoch is the commit time of the pinned OpenWrt source below.
+umask 022
+export LC_ALL=C LANG=C TZ=UTC PYTHONHASHSEED=0
+export SOURCE_DATE_EPOCH=1797441308
+export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=buildhost KBUILD_BUILD_VERSION=0
+KBUILD_BUILD_TIMESTAMP=$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %e %H:%M:%S %Y')
+export KBUILD_BUILD_TIMESTAMP
+
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$HERE/../../.." && pwd)
 CONTRIB=$(cd "$HERE/.." && pwd)
@@ -65,7 +74,7 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
-for tool in git make gcc g++ sha256sum patch gzip mcopy mdir mkfs.fat unzip \
+for tool in git make gcc g++ sha256sum patch gzip armv7l-linux-musleabihf-objcopy mcopy mdir mkfs.fat unzip \
 	cargo rustc armv7l-linux-musleabihf-gcc armv7l-linux-musleabihf-strip; do
 	command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool (see README.md, Requirements)"
 done
@@ -142,6 +151,15 @@ cp "$HERE/openwrt/files-uboot/uEnv-mujina.txt" package/boot/uboot-zynq/files/uEn
 cp "$HERE/openwrt/openwrt.config" .config
 make defconfig >/dev/null
 
+# Fail if configuration resolution changes any of the explicit release choices.
+for option in SIGNED_PACKAGES SIGN_EACH_PACKAGE SIGN_FIRMWARE PACKAGE_nand-utils PACKAGE_ubi-utils; do
+	if grep -Eq "^CONFIG_$option=[ym]$" .config; then
+		die "OpenWrt unexpectedly enabled CONFIG_$option"
+	fi
+done
+grep -Fxq 'CONFIG_KERNEL_BUILD_USER="builder"' .config || die "unexpected kernel build user"
+grep -Fxq 'CONFIG_KERNEL_BUILD_DOMAIN="buildhost"' .config || die "unexpected kernel build host"
+
 # --- Boot partition files ------------------------------------------------
 # No FPGA bitstream is included.
 mkdir -p "$TREE/mujina-boot"
@@ -188,6 +206,8 @@ mkdir -p "$WORK/ssh-keys"
 cp "$CONTRIB/ssh-keys/Makefile" "$CONTRIB/ssh-keys/keys.h" "$CONTRIB/ssh-keys/"*.c "$WORK/ssh-keys/"
 make -C "$WORK/ssh-keys" arm CROSS="armv7l-linux-musleabihf-gcc -ffile-prefix-map=$WORK=/build"
 armv7l-linux-musleabihf-strip "$WORK/ssh-keys/mujina-s9-keys.arm"
+# Match the tested release by also removing compiler identification.
+armv7l-linux-musleabihf-objcopy -R .comment "$WORK/ssh-keys/mujina-s9-keys.arm"
 install -m 0755 "$WORK/ssh-keys/mujina-s9-keys.arm" "$TREE/files/usr/bin/mujina-s9-keys"
 install -m 0755 "$CONTRIB/pin-mac.sh" "$TREE/files/usr/sbin/pin-mac.sh"
 # Git does not preserve this private configuration file's mode.
@@ -195,16 +215,16 @@ chmod 0600 "$TREE/files/etc/config/dropbear" "$TREE/files/etc/mujina-default-roo
 install -m 0755 "$CONTRIB/install-nand.sh" "$TREE/files/usr/sbin/install-nand.sh"
 mkdir -p "$TREE/files/usr/share/licenses/mujina-s9"
 install -m 0644 "$REPO/NOTICE" "$REPO/LICENSE" "$TREE/files/usr/share/licenses/mujina-s9/"
+chmod 0700 "$TREE/files/usr/share/licenses" "$TREE/files/usr/share/licenses/mujina-s9"
 ln -sf install-nand.sh "$TREE/files/usr/sbin/mujina-install-nand"
 
 # --- OpenWrt build -------------------------------------------------------
 echo "Building OpenWrt (this takes a while)"
-# Use neutral names in the kernel version banner.
-export KBUILD_BUILD_USER=builder KBUILD_BUILD_HOST=buildhost
+# Close standard input so an unexpected configuration question fails immediately.
 cd "$TREE"
-make -j"$JOBS" || {
+make -j"$JOBS" </dev/null || {
 	echo "OpenWrt build failed; retrying with one job and full output" >&2
-	make -j1 V=s
+	make -j1 V=s </dev/null
 }
 IMG=$(find "$TREE/bin/targets/zynq/generic" -maxdepth 1 -name "*antminer-s9*sdcard.img.gz" | sort | head -n 1)
 [ -n "$IMG" ] || die "OpenWrt did not produce the S9 SD card image"

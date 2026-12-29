@@ -191,6 +191,16 @@ The Antminer S9 kernel has Multipath TCP, IPv4 and IPv6 multicast routing, IPsec
 
 The Debian patches are in `contrib/antminer-s9/image/openwrt/patches-busybox/`.
 
+## Image contents and build settings
+
+The kernel is compiled consistently with OpenWrt's `-fno-caller-saves` flag
+and records a neutral build identity. The image retains the five static NAND
+tools installed by the packaging step. OpenWrt's additional `nand-utils` and
+`ubi-utils` packages are omitted because installation, backup and recovery do
+not use the extra tools, and `ubihealthd` is not installed or started.
+The build does not add a randomly generated package key; the official OpenWrt
+keyring remains installed.
+
 ## Known limitations
 
 The web UI/API has no login yet; one is planned for a future release.

@@ -281,6 +281,9 @@ else
 	python3 "$HERE/check-boot-permissions.py" "$ROOT" &&
 		ok "SD boot permissions and log redaction" || bad "SD boot permissions or log redaction check failed"
 fi
+python3 "$HERE/check-build-identity.py" --image "$IMG" &&
+	ok "image does not contain the build machine's user or host name" ||
+	bad "build identity check failed"
 hostkeys=$(find "$ROOT/etc/dropbear" -name '*host_key*' 2>/dev/null || true)
 [ -z "$hostkeys" ] && ok "no SSH host keys baked in" || bad "image contains SSH host keys"
 if grep -qE '^MUJINA_API_LISTEN=' "$WORK/mujina.env"; then

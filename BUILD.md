@@ -162,7 +162,9 @@ Build inputs:
 - `--ssh-keys`: build the stripped static ARM SSH key importer with
   `make -C contrib/antminer-s9/ssh-keys arm CROSS=armv7l-linux-musleabihf-gcc`,
   then strip `contrib/antminer-s9/ssh-keys/mujina-s9-keys.arm` with
-  `armv7l-linux-musleabihf-strip`. The full build also compiles and installs it.
+  `armv7l-linux-musleabihf-strip` and remove its `.comment` section with
+  `armv7l-linux-musleabihf-objcopy -R .comment`.
+  The full build and packaging steps also perform this stripping.
 - `--kernel`: gzip-compressed `arch/arm/boot/Image` from Linux 6.18.67,
   with all patches in `contrib/antminer-s9/image/openwrt/patches-linux/`.
   Keep the Build 4 kernel configuration and enable `CONFIG_MTD_UBI=y`
@@ -198,6 +200,33 @@ python3 contrib/antminer-s9/image/package-rc.py \
 sudo sh contrib/antminer-s9/image/verify-image.sh --with-nand \
   /path/to/output/mujina-s9-release-20261229.img
 ```
+
+## Reproducible build settings
+
+The full build fixes the time to the pinned OpenWrt commit
+(`SOURCE_DATE_EPOCH=1797441308`), uses `LC_ALL=C` and `TZ=UTC`, and starts
+with `umask 022`. Kernel and U-Boot builds use the identity `builder` and
+`buildhost` and a timestamp derived from that epoch. The kernel and its modules
+always use `-fno-caller-saves`.
+
+Packaging fixes the FAT volume identifier and directory times, SquashFS times,
+UBIFS UUID, UBI image sequence and FIT timestamp. The restore image also uses
+fixed ext4 UUID, directory hash seed and timestamps. Put the full build's
+`WORK/openwrt-build/staging_dir/host/bin` first on `PATH` when packaging:
+OpenWrt's `mkfs.ubifs` sorts directory entries and uses the fixed timestamp
+when writing UBIFS inodes.
+
+OpenWrt does not generate a per-build package-signing key or sign the packages
+and firmware during this build. The official OpenWrt keyring remains installed,
+and runtime package signature checking remains enabled. Installing a separately
+built unsigned package therefore requires the owner's explicit action.
+Release downloads are still verified separately against `SHA256SUMS`.
+
+The image does not include OpenWrt's `nand-utils` or `ubi-utils` packages.
+The packaging step installs only the five separate static mtd-utils programs
+needed for installation, backup and recovery: `flash_erase`, `nandwrite`,
+`nanddump`, `ubiattach` and `ubidetach`. Omitting the additional packages also
+omits `ubihealthd`; the kernel's own UBI wear leveling is unchanged.
 
 ## FPGA Build 4
 
@@ -328,6 +357,7 @@ make -C contrib/antminer-s9/ssh-keys test CFLAGS='-std=c11 -Wall -Wextra -Werror
 for t in contrib/antminer-s9/*.test.sh; do sh "$t" || break; done
 python3 contrib/antminer-s9/nand-backup-doc.test.py
 python3 contrib/antminer-s9/image/check-dropbear.py
+python3 contrib/antminer-s9/image/build-reproducibility.test.py
 ```
 
 The SSH key, login and warning tests run on the build computer and need

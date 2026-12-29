@@ -301,6 +301,16 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for development prerequisites
 and `just checks`. Examples in the rest of this README use plain cargo
 so they work without `just` installed.
 
+## Image contents and build settings
+
+The kernel is compiled consistently with OpenWrt's `-fno-caller-saves` flag
+and records a neutral build identity. The image retains the five static NAND
+tools installed by the packaging step. OpenWrt's additional `nand-utils` and
+`ubi-utils` packages are omitted because installation, backup and recovery do
+not use the extra tools, and `ubihealthd` is not installed or started.
+The build does not add a randomly generated package key; the official OpenWrt
+keyring remains installed.
+
 ## Running
 
 Mujina is currently configured through environment variables.

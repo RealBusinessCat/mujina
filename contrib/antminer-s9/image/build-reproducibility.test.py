@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Offline tests for build identity detection and fixed filesystem metadata.
+import getpass, gzip, io, os, runpy, socket, struct, subprocess, sys, tarfile
+import tempfile, unittest, zlib
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+
+class BuildReproducibilityTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.repro = runpy.run_path(str(HERE / "image-reproducibility.py"))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def check(self, path):
+        return subprocess.run([sys.executable, str(HERE / "check-build-identity.py"), str(path)],
+                              text=True, capture_output=True)
+
+    def current_user(self):
+        user = getpass.getuser()
+        if user == "root":
+            user = os.environ.get("SUDO_USER", user)
+        return user
+
+    def test_neutral_kernel_and_rootfs_pass(self):
+        (self.root / "kernel").write_bytes(gzip.compress(b"Linux version 6.18.67 (builder@buildhost)"))
+        (self.root / "release").write_text("OpenWrt\n")
+        result = self.check(self.root)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_compressed_kernel_with_user_fails(self):
+        p = self.root / "kernel"
+        p.write_bytes(gzip.compress(("Linux version (" + self.current_user() + "@other)").encode()))
+        self.assertEqual(self.check(p).returncode, 1)
+
+    def test_rootfs_archive_with_host_fails(self):
+        data = socket.gethostname().encode()
+        with tarfile.open(self.root / "files.tar", "w") as t:
+            info = tarfile.TarInfo("etc/build")
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+        self.assertEqual(self.check(self.root).returncode, 1)
+
+    def test_rootfs_home_path_and_symlink_fail(self):
+        p = self.root / "link"
+        p.symlink_to("/home/" + self.current_user() + "/source")
+        self.assertEqual(self.check(self.root).returncode, 1)
+
+    def test_missing_input_fails(self):
+        self.assertEqual(self.check(self.root / "missing").returncode, 1)
+
+    def test_tree_times_do_not_follow_links(self):
+        outside = self.root / "outside"
+        outside.write_text("outside")
+        os.utime(outside, (1, 1))
+        tree = self.root / "tree"
+        tree.mkdir()
+        (tree / "link").symlink_to(outside)
+        (tree / "file").write_text("inside")
+        self.repro["normalize_tree"](tree)
+        self.assertEqual((tree / "file").stat().st_mtime, self.repro["EPOCH"])
+        self.assertEqual(outside.stat().st_mtime, 1)
+
+    def test_ubifs_uuid_and_checksum(self):
+        node = bytearray(4096)
+        struct.pack_into("<IIQIB", node, 0, 0x06101831, 0, 0, 4096, 6)
+        struct.pack_into("<I", node, 4, zlib.crc32(node[8:]) ^ 0xffffffff)
+        p = self.root / "ubifs"
+        p.write_bytes(node)
+        self.repro["normalize_ubifs"](p)
+        result = p.read_bytes()
+        self.assertEqual(result[108:124], self.repro["fixed_uuid"]("ubifs").bytes)
+        self.assertEqual(struct.unpack_from("<I", result, 4)[0], zlib.crc32(result[8:]) ^ 0xffffffff)
+        node[108] ^= 1
+        p.write_bytes(node)
+        with self.assertRaises(SystemExit):
+            self.repro["normalize_ubifs"](p)
+
+    def test_fat_metadata(self):
+        b = bytearray(256 * 1024)
+        b[510:512] = b"\x55\xaa"
+        struct.pack_into("<H", b, 11, 512)
+        b[13] = 1
+        struct.pack_into("<H", b, 14, 1)
+        b[16] = 1
+        struct.pack_into("<H", b, 17, 16)
+        struct.pack_into("<H", b, 22, 1)
+        b[38] = 0x29
+        root = 2 * 512
+        b[root:root + 11] = b"BOOT    BIN"
+        b[root + 11] = 0x20
+        p = self.root / "boot.fat"
+        p.write_bytes(b)
+        self.repro["normalize_fat"](p)
+        first = p.read_bytes()
+        self.assertEqual(struct.unpack_from("<I", first, 39)[0], self.repro["EPOCH"])
+        self.assertNotEqual(first[root + 14:root + 20], bytes(6))
+        self.repro["normalize_fat"](p)
+        self.assertEqual(p.read_bytes(), first)
+
+if __name__ == "__main__":
+    unittest.main()

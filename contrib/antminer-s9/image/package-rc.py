@@ -13,12 +13,20 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CONTRIB = HERE.parent
+sys.dont_write_bytecode = True
+_spec = importlib.util.spec_from_file_location("image_reproducibility", HERE / "image-reproducibility.py")
+repro = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(repro)
 
 def run(*args, **kw):
     # sudo resets PATH, so resolve the privileged command to an absolute path.
     args = list(args)
     if len(args) > 2 and args[0] == "sudo" and args[1] == "-n":
         args[2] = shutil.which(str(args[2])) or args[2]
+        # sudo clears the environment; pass the fixed packaging settings explicitly.
+        args[2:2] = [shutil.which("env") or "/usr/bin/env",
+                     f"SOURCE_DATE_EPOCH={repro.EPOCH}", "LC_ALL=C", "LANG=C", "TZ=UTC"]
+    kw.setdefault("env", repro.environment())
     subprocess.run([str(a) for a in args], check=True, **kw)
 
 def sudo(*args):
@@ -97,6 +105,7 @@ def main():
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*[.]img", a.name):
         ap.error("--name must be a simple .img filename")
     os.umask(0o077)
+    os.environ.update(repro.environment())
     os.environ["PATH"] += ":/usr/local/sbin:/usr/sbin:/sbin"
 
     for tool in ("unsquashfs", "mksquashfs", "mkfs.ubifs", "ubinize", "mkimage",
@@ -147,7 +156,14 @@ def package(a, w, image):
             install(src, fs / rel, mode)
     install(a.miner, fs / "usr/bin/mujina-minerd", 0o755)
     install(a.guard, fs / "usr/bin/mujina-s9-guard", 0o755)
-    install(a.ssh_keys, fs / "usr/bin/mujina-s9-keys", 0o755)
+    # Remove the compiler comment section, as in the tested release image.
+    shutil.copyfile(a.ssh_keys, w / "mujina-s9-keys")
+    names = ("armv7l-linux-musleabihf-objcopy", "arm-openwrt-linux-muslgnueabi-objcopy", "llvm-objcopy")
+    objcopy = next((shutil.which(n) for n in names if shutil.which(n)), None)
+    if not objcopy:
+        raise SystemExit("missing ARM objcopy tool: " + " or ".join(names))
+    run(objcopy, "-R", ".comment", w / "mujina-s9-keys")
+    install(w / "mujina-s9-keys", fs / "usr/bin/mujina-s9-keys", 0o755)
     # Remove the RC2 setup service if an older image is used as the base.
     sudo("rm", "-f", fs / "usr/bin/mujina-s9-setup", fs / "etc/init.d/mujina-setup",
          fs / "etc/rc.d/S13mujina-setup", fs / "etc/rc.d/K10mujina-setup")
@@ -162,6 +178,9 @@ def package(a, w, image):
     repo = CONTRIB.parent.parent
     install(repo / "NOTICE", fs / "usr/share/licenses/mujina-s9/NOTICE")
     install(repo / "LICENSE", fs / "usr/share/licenses/mujina-s9/LICENSE")
+    # Keep the license directory permissions used by the tested release.
+    sudo("chmod", "0700", fs / "usr/share/licenses", fs / "usr/share/licenses/mujina-s9",
+         fs / "usr/share/licenses/mtd-utils")
 
     # Set the default root password hash before writing the image; ship no SSH keys.
     shadow = subprocess.check_output(["sudo", "-n", "cat", str(fs / "etc/shadow")], text=True)
@@ -175,6 +194,11 @@ def package(a, w, image):
     for line in lines:
         fields = line.split(":")
         if fields[0] == "root":
+            # Older recipe versions omitted the empty last-change field.
+            if len(fields) == 8:
+                fields.insert(2, "")
+            if len(fields) != 9:
+                raise SystemExit("unexpected root shadow entry format")
             fields[1] = default_hash
         locked.append(":".join(fields))
     (w / "shadow").write_text("\n".join(locked) + "\n")
@@ -189,6 +213,7 @@ def package(a, w, image):
     components = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(components)
     components.install_components(a, w, fs, install, sudo)
+    components.finalize_metadata(w, fs, install, sudo)
 
     # Reuse or replace the kernel, and update its device tree.
     run("mcopy", "-o", "-i", fat, "::fit.itb", w / "old.itb")
@@ -237,8 +262,10 @@ def package(a, w, image):
 """)
     run("mkimage", "-q", "-f", w / "fit.its", w / "fit.itb", stdout=subprocess.DEVNULL)
 
+    sudo("python3", HERE / "image-reproducibility.py", "--normalize-tree", fs)
     run("sudo", "-n", "mksquashfs", fs, w / "root.sqfs", "-comp", "xz", "-Xbcj", "arm",
-        "-b", "256K", "-noappend", "-no-progress", "-processors", "4", stdout=subprocess.DEVNULL)
+        "-b", "256K", "-noappend", "-no-progress", "-processors", "4",
+        "-mkfs-time", str(repro.EPOCH), "-all-time", str(repro.EPOCH), stdout=subprocess.DEVNULL)
 
     # NAND keeps its settings in the writable UBIFS /boot directory.
     nandfs = w / "nandfs"
@@ -246,19 +273,21 @@ def package(a, w, image):
     # Miner settings can contain pool passwords and are readable only by root.
     install(HERE / "boot/mujina.env", nandfs / "boot/mujina.env", mode=0o600)
     install(HERE / "boot/README.txt", nandfs / "boot/README.txt")
+    sudo("python3", HERE / "image-reproducibility.py", "--normalize-tree", nandfs)
     run("sudo", "-n", "mkfs.ubifs", "-q", "-r", nandfs, "-m", "2048", "-e", "126976",
         "-c", "1800", "-F", "-x", "zlib", "-o", w / "rootfs.ubifs")
 
     # Return only the generated filesystem images to the invoking user.
     for generated in (w / "root.sqfs", w / "rootfs.ubifs"):
         sudo("chown", f"{os.getuid()}:{os.getgid()}", generated)
+    repro.normalize_ubifs(w / "rootfs.ubifs")
 
     nand = w / "nand"
     nand.mkdir()
     (w / "ubinize.cfg").write_text(
         "[ubifs]\nmode=ubi\nimage=" + str(w / "rootfs.ubifs") +
         "\nvol_id=0\nvol_type=dynamic\nvol_name=rootfs\nvol_flags=autoresize\n")
-    run("ubinize", "-o", nand / "rootfs.ubi", "-m", "2048", "-p", "128KiB", "-s", "2048",
+    run("ubinize", "-o", nand / "rootfs.ubi", "-m", "2048", "-p", "128KiB", "-s", "2048", "-Q", str(repro.UBI_SEQUENCE),
         w / "ubinize.cfg")
     for name in ("boot.bin", "u-boot.img"):
         shutil.copyfile(a.nand_boot / name, nand / name)
@@ -292,6 +321,7 @@ def package(a, w, image):
     for f in sorted(nand.iterdir()):
         run("mcopy", "-i", fat, f, "::nand/" + f.name)
 
+    repro.normalize_fat(w / "p1.fat")
     partial = image.with_suffix(".img.partial")
     with open(partial, "wb") as out:
         out.write(prefix)

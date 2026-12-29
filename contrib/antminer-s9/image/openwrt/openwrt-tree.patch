@@ -23,10 +23,9 @@ index 7861af92c2..e8779f93d5 100644
  define Build/InstallDev
  	$(INSTALL_DIR) $(STAGING_DIR_IMAGE)
 diff --git a/target/linux/zynq/config-6.18 b/target/linux/zynq/config-6.18
-index 29f3e7af64..b52f04df53 100644
 --- a/target/linux/zynq/config-6.18
 +++ b/target/linux/zynq/config-6.18
-@@ -543,3 +543,41 @@ CONFIG_ZBOOT_ROM_BSS=0x0
+@@ -543,3 +543,46 @@
  CONFIG_ZBOOT_ROM_TEXT=0x0
  CONFIG_ZLIB_DEFLATE=y
  CONFIG_ZLIB_INFLATE=y
@@ -68,11 +67,21 @@ index 29f3e7af64..b52f04df53 100644
 +# CONFIG_INET6_AH is not set
 +# CONFIG_INET6_ESP is not set
 +# CONFIG_INET6_IPCOMP is not set
++# Explicit UBI options prevent interactive kernel configuration.
++# CONFIG_MTD_UBI_FASTMAP is not set
++# CONFIG_MTD_UBI_GLUEBI is not set
++# CONFIG_MTD_UBI_BLOCK is not set
++# CONFIG_MTD_UBI_NVMEM is not set
 diff --git a/target/linux/zynq/image/Makefile b/target/linux/zynq/image/Makefile
-index 41fe7325de..932f7a871c 100644
 --- a/target/linux/zynq/image/Makefile
 +++ b/target/linux/zynq/image/Makefile
-@@ -15,6 +15,7 @@ define Build/zynq-sdcard
+@@ -10,11 +10,12 @@
+ 
+ define Build/zynq-sdcard
+ 	rm -f $@.boot
+-	mkfs.fat $@.boot -C $(FAT32_BLOCKS)
++	mkfs.fat --invariant -i 6B22C71C $@.boot -C $(FAT32_BLOCKS)
+ 	mcopy -i $@.boot $(STAGING_DIR_IMAGE)/$(DEVICE_NAME)-boot.bin ::boot.bin
  	mcopy -i $@.boot $(STAGING_DIR_IMAGE)/$(DEVICE_NAME)-u-boot.img ::u-boot.img
  	mcopy -i $@.boot $(STAGING_DIR_IMAGE)/$(DEVICE_NAME)-uEnv.txt ::uEnv.txt
  	mcopy -i $@.boot $(IMAGE_KERNEL) ::fit.itb
@@ -80,15 +89,6 @@ index 41fe7325de..932f7a871c 100644
  	./gen_zynq_sdcard_img.sh $@ \
  		$@.boot \
  		$(IMAGE_ROOTFS) \
-diff --git a/package/base-files/files/etc/shadow b/package/base-files/files/etc/shadow
---- a/package/base-files/files/etc/shadow
-+++ b/package/base-files/files/etc/shadow
-@@ -1,4 +1,4 @@
--root:::0:99999:7:::
-+root:!:0:99999:7:::
- daemon:*:0:0:99999:7:::
- network:*:0:0:99999:7:::
- nobody:*:0:0:99999:7:::
 diff --git a/package/utils/mtd-utils/Makefile b/package/utils/mtd-utils/Makefile
 --- a/package/utils/mtd-utils/Makefile
 +++ b/package/utils/mtd-utils/Makefile
@@ -121,3 +121,118 @@ diff --git a/target/linux/zynq/Makefile b/target/linux/zynq/Makefile
 +	kmod-fs-msdos
  
  $(eval $(call BuildTarget))
+diff --git a/include/kernel.mk b/include/kernel.mk
+--- a/include/kernel.mk
++++ b/include/kernel.mk
+@@ -100,16 +100,21 @@
+ 
+ KERNEL_MAKE = $(MAKE) $(KERNEL_MAKEOPTS)
+ 
++MUJINA_BUILD_TIMESTAMP := $(shell LC_ALL=C perl -e 'print scalar gmtime(1797441308)')
++export KBUILD_BUILD_USER=builder
++export KBUILD_BUILD_HOST=buildhost
++export KBUILD_BUILD_TIMESTAMP=$(MUJINA_BUILD_TIMESTAMP)
++
+ KERNEL_MAKE_FLAGS = \
+-	KCFLAGS="$(call iremap,$(BUILD_DIR),$(notdir $(BUILD_DIR))) $(IREMAP_STAGING_DIR) $(IREMAP_TOOLCHAIN_DIR) $(filter-out -fno-plt,$(call qstrip,$(CONFIG_EXTRA_OPTIMIZATION))) $(call qstrip,$(CONFIG_KERNEL_CFLAGS))" \
++	KCFLAGS="$(call iremap,$(BUILD_DIR),$(notdir $(BUILD_DIR))) $(IREMAP_STAGING_DIR) $(IREMAP_TOOLCHAIN_DIR) $(filter-out -fno-plt,$(call qstrip,$(CONFIG_EXTRA_OPTIMIZATION))) $(call qstrip,$(CONFIG_KERNEL_CFLAGS)) -fno-caller-saves" \
+ 	KAFLAGS="$(call iremap,$(BUILD_DIR),$(notdir $(BUILD_DIR))) $(IREMAP_STAGING_DIR) $(IREMAP_TOOLCHAIN_DIR)" \
+ 	HOSTCFLAGS="$(HOST_CFLAGS) -Wall -Wmissing-prototypes -Wstrict-prototypes" \
+ 	CROSS_COMPILE="$(KERNEL_CROSS)" \
+ 	ARCH="$(LINUX_KARCH)" \
+ 	KBUILD_HAVE_NLS=no \
+-	KBUILD_BUILD_USER="$(call qstrip,$(CONFIG_KERNEL_BUILD_USER))" \
+-	KBUILD_BUILD_HOST="$(call qstrip,$(CONFIG_KERNEL_BUILD_DOMAIN))" \
+-	KBUILD_BUILD_TIMESTAMP="$(KBUILD_BUILD_TIMESTAMP)" \
++	KBUILD_BUILD_USER="builder" \
++	KBUILD_BUILD_HOST="buildhost" \
++	KBUILD_BUILD_TIMESTAMP="$(MUJINA_BUILD_TIMESTAMP)" \
+ 	KBUILD_BUILD_VERSION="0" \
+ 	KBUILD_HOSTLDFLAGS="-L$(STAGING_DIR_HOST)/lib" \
+ 	CONFIG_SHELL="$(BASH)" \
+diff --git a/include/u-boot.mk b/include/u-boot.mk
+--- a/include/u-boot.mk
++++ b/include/u-boot.mk
+@@ -82,6 +82,10 @@
+ 	HOSTCFLAGS="$(HOST_CFLAGS) $(HOST_CPPFLAGS) -std=gnu11" \
+ 	HOSTLDFLAGS="$(HOST_LDFLAGS)" \
+ 	LOCALVERSION="-OpenWrt-$(REVISION)" \
++	KBUILD_BUILD_USER="builder" \
++	KBUILD_BUILD_HOST="buildhost" \
++	KBUILD_BUILD_TIMESTAMP="$(MUJINA_BUILD_TIMESTAMP)" \
++	SOURCE_DATE_EPOCH=1797441308 \
+ 	STAGING_PREFIX="$(STAGING_DIR_HOST)" \
+ 	PKG_CONFIG_PATH="$(STAGING_DIR_HOST)/lib/pkgconfig" \
+ 	PKG_CONFIG_LIBDIR="$(STAGING_DIR_HOST)/lib/pkgconfig" \
+diff --git a/include/toplevel.mk b/include/toplevel.mk
+--- a/include/toplevel.mk
++++ b/include/toplevel.mk
+@@ -17,6 +17,8 @@
+   SOURCE_DATE_EPOCH:=$(shell $(TOPDIR)/scripts/get_source_date_epoch.sh)
+ endif
+ 
++# Use the commit time of the pinned OpenWrt source.
++override SOURCE_DATE_EPOCH := 1797441308
+ export REVISION
+ export SOURCE_DATE_EPOCH
+ export GIT_CONFIG_PARAMETERS='core.autocrlf=false'
+diff --git a/rules.mk b/rules.mk
+--- a/rules.mk
++++ b/rules.mk
+@@ -17,6 +17,12 @@
+ DUMP:=1
+ endif
+ 
++# Fixed time, locale and archive settings for every recursive build.
++override SOURCE_DATE_EPOCH := 1797441308
++export SOURCE_DATE_EPOCH
++export LC_ALL=C
++export LANG=C
++export TZ=UTC
+ export TMP_DIR:=$(TOPDIR)/tmp
+ export TMPDIR:=$(TMP_DIR)
+ 
+diff --git a/package/Makefile b/package/Makefile
+--- a/package/Makefile
++++ b/package/Makefile
+@@ -99,13 +99,13 @@
+ ifndef SDK
+   $(curdir)//compile = $(STAGING_DIR)/.prepared $(BIN_DIR)
+ ifneq ($(CONFIG_USE_APK),)
+-  $(curdir)//compile += $(curdir)/system/apk/host/compile $(BUILD_KEY_APK_SEC) $(BUILD_KEY_APK_PUB)
++  $(curdir)//compile += $(curdir)/system/apk/host/compile $(if $(CONFIG_SIGNED_PACKAGES)$(CONFIG_SIGN_EACH_PACKAGE),$(BUILD_KEY_APK_SEC) $(BUILD_KEY_APK_PUB))
+ else
+   $(curdir)/compile: $(curdir)/system/opkg/host/compile
+ endif
+ else
+ ifneq ($(CONFIG_USE_APK),)
+-  $(curdir)//compile += $(BUILD_KEY_APK_SEC) $(BUILD_KEY_APK_PUB)
++  $(curdir)//compile += $(if $(CONFIG_SIGNED_PACKAGES)$(CONFIG_SIGN_EACH_PACKAGE),$(BUILD_KEY_APK_SEC) $(BUILD_KEY_APK_PUB))
+ endif
+ endif
+ 
+diff --git a/package/base-files/Makefile b/package/base-files/Makefile
+--- a/package/base-files/Makefile
++++ b/package/base-files/Makefile
+@@ -124,10 +124,12 @@
+ 
+ ifneq ($(CONFIG_USE_APK),)
+ ifndef CONFIG_BUILDBOT
++  ifdef CONFIG_SIGNED_PACKAGES
+   define Package/base-files/install-key
+ 	mkdir -p $(1)/etc/apk/keys
+ 	$(CP) $(BUILD_KEY_APK_PUB) $(1)/etc/apk/keys/
+   endef
++  endif
+ endif
+ else
+ ifdef CONFIG_SIGNED_PACKAGES
+diff --git a/package/base-files/files/etc/shadow b/package/base-files/files/etc/shadow
+--- a/package/base-files/files/etc/shadow
++++ b/package/base-files/files/etc/shadow
+@@ -1,4 +1,4 @@
+-root:::0:99999:7:::
++root:!::0:99999:7:::
+ daemon:*:0:0:99999:7:::
+ network:*:0:0:99999:7:::
+ nobody:*:0:0:99999:7:::

@@ -6,6 +6,7 @@
 # The LORD lift up his countenance upon thee, and give thee peace.
 # Create a separate private restore-card image from an RC3 SD image.
 # Usage: make-restore-image.py RC3_IMAGE NEW_RESTORE_IMAGE
+import importlib.util
 import os
 import shutil
 import struct
@@ -18,6 +19,11 @@ if len(sys.argv) != 3:
     raise SystemExit("usage: make-restore-image.py RC3_IMAGE NEW_RESTORE_IMAGE")
 src, dst = Path(sys.argv[1]), Path(sys.argv[2])
 os.umask(0o077)
+sys.dont_write_bytecode = True
+spec = importlib.util.spec_from_file_location(
+    "image_reproducibility", Path(__file__).resolve().parent / "image-reproducibility.py")
+repro = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(repro)
 
 with src.open("rb") as f:
     mbr = bytearray(f.read(512))
@@ -41,7 +47,10 @@ with tempfile.TemporaryDirectory(prefix="mujina-restore-") as temp:
     fs = Path(temp) / "data.ext4"
     with fs.open("wb") as f:
         f.truncate(size * 512)
-    subprocess.run([mkfs, "-q", "-F", "-L", "nanddata", str(fs)], check=True)
+    subprocess.run([mkfs, "-q", "-F", "-L", "nanddata",
+                    "-U", str(repro.fixed_uuid("restore-ext4")),
+                    "-E", f"hash_seed={repro.fixed_uuid('restore-ext4-hash')}",
+                    str(fs)], check=True, env=repro.environment())
     # Linux partition; mark CHS as unused because the layout uses LBA.
     mbr[478:494] = struct.pack("<B3sB3sII", 0, b"\xfe\xff\xff", 0x83, b"\xfe\xff\xff", start, size)
     with dst.open("xb") as out, src.open("rb") as source:
