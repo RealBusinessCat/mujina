@@ -165,6 +165,8 @@ lines=['# Release 2026-12-29: Linux 6.18.67 kernel CVE matches','',
  'See CVE-REPORT.md for the method. CVE-KERNEL.csv contains detailed file, object and CONFIG evidence.',
  'Priority 1: open risk with no later 6.18 fix listed, or with network, wireless, USB or storage exposure.',
  'Priority 2: other open risks. Priority 3: not applicable.','',
+ 'Disabled kernel features: Multipath TCP, IPv4 and IPv6 multicast routing, IPsec/XFRM (already disabled previously) and USB. USB sticks do not work with this image.',
+ 'Dropbear starts with -j and -k on SD and NAND boots in normal and failsafe mode; password login is unchanged.','',
  f'Total: {len(rows)}. '+'. '.join(f'{k}: {counts[k]}' for k in ('Not applicable','Mitigated','Open risk'))+'.','',
  '| CVE | Description | Later 6.18 fixes | Triage | Priority | Exposure |',
  '|---|---|---|---|---|---|']

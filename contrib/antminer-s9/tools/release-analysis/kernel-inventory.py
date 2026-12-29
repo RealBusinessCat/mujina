@@ -9,12 +9,14 @@ ap.add_argument('output',type=Path)
 ap.add_argument('upper',type=Path)
 ap.add_argument('base',type=Path)
 ap.add_argument('image_root',type=Path)
+ap.add_argument('--middle',type=Path,action='append',default=[],
+                help='Intermediate overlay layer between UPPER_BUILD and BASE_BUILD; repeat if needed')
 ap.add_argument('--kernel-image',type=Path,help='Released compressed kernel, recorded by hash')
 a=ap.parse_args()
 os.umask(0o077)
 
 def locate(rel):
-    for root in (a.upper,a.base):
+    for root in (a.upper,*a.middle,a.base):
         p=root/rel
         if p.exists():
             return p
@@ -100,7 +102,7 @@ for module in modules:
 assert len(shipped)==sum(1 for m in modules if any(p.name==Path(m).name.replace('.o','.ko') for p in shipped))
 
 # Include additional compiled targets such as the ARM vDSO, conservatively.
-for root in (a.upper,):
+for root in (a.upper,*a.middle):
     for record in sorted((root/'arch/arm/vdso').glob('.*.o.cmd')):
         name=record.name[1:-4]
         walk(str(record.parent.relative_to(root)/name))
