@@ -146,6 +146,34 @@ Release 2026-12-29 uses mujina source commit `14b3f6bc6cc6d24ef4a045f2cc9f9fb7ce
 
 The web UI/API has no login yet; one is planned for a future release.
 
+## Verify downloads
+
+The release signing key is RealBusinessCat's Ed25519 public key, supplied as
+`mujina-s9-release-signing-key.asc` in the distribution files. Its fingerprint is:
+
+```text
+4DCE53B1F3E884F5EB74697B13249B8E42580A9D
+```
+
+`SHA256SUMS.asc` will be added after signing. After downloading the release
+files, import the key and check its fingerprint:
+
+```sh
+gpg --import mujina-s9-release-signing-key.asc
+gpg --fingerprint 4DCE53B1F3E884F5EB74697B13249B8E42580A9D
+```
+
+Continue only if the fingerprint shown is exactly
+`4DCE53B1F3E884F5EB74697B13249B8E42580A9D`. Then verify the signature and the files:
+
+```sh
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
+Do not use the files unless GPG reports a good signature from this key and
+every file passes the checksum check.
+
 ## No warranty
 
 Mujina S9 is distributed under GPL-3.0-or-later. See LICENSE and NOTICE.
