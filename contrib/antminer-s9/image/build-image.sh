@@ -134,6 +134,8 @@ echo "Applying the Mujina changes to OpenWrt"
 cd "$TREE"
 patch -p1 -s < "$HERE/openwrt/openwrt-tree.patch"
 cp "$HERE/openwrt/patches-linux/"*.patch target/linux/zynq/patches-6.18/
+# Apply the Debian security backports after OpenWrt's existing BusyBox patches.
+cp "$HERE"/openwrt/patches-busybox/*.patch package/utils/busybox/patches/
 mkdir -p package/boot/uboot-zynq/patches
 cp "$HERE/openwrt/patches-uboot/"*.patch package/boot/uboot-zynq/patches/
 cp "$HERE/openwrt/files-uboot/uEnv-mujina.txt" package/boot/uboot-zynq/files/uEnv-mujina.txt
