@@ -71,6 +71,30 @@ starting point:
 
 APIs are still moving and parts of the docs lag the code.
 
+## Antminer S9 first login
+
+There is no default root password on the Mujina S9 image.
+Set up SSH with an Ed25519, RSA (2048 bits or more) or ECDSA public key
+through either of these methods:
+
+- **SD card:** before first boot, copy your public key to
+  `authorized_keys` at the top of the SD card's FAT boot partition.
+  The miner validates and imports the keys and skips the setup page.
+  If the page is already open, adding a valid key closes it.
+  Invalid keys are ignored and logged without their contents.
+- **Setup page:** if no valid key or password exists, get the one-time code
+  from the serial console or from `setup-code.txt` on the SD boot partition.
+  Within 30 minutes of boot, open `http://<miner-ip>:8081/` and enter the
+  code and an SSH public key and/or a local password of at least 12 characters.
+  The page closes after five unsuccessful submissions or when time expires;
+  reboot for a new code. This page is unencrypted HTTP, so use a trusted LAN.
+  After setup, the page stays closed.
+
+SSH accepts public keys only. A password is only for local login.
+Installing to NAND carries over valid keys from the SD card and the setup
+page, any local password hash, and the completed setup state.
+See [BUILD.md](BUILD.md#first-access) for details.
+
 ## Quick Start
 
 Build Mujina and start it with no mining hardware. With no pool it

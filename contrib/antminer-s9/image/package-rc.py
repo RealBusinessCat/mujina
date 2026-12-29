@@ -79,7 +79,7 @@ def update_dt(dts):
 
 def main():
     ap = argparse.ArgumentParser(description="Package an SD image with NAND installation payloads.")
-    for name in ("base", "miner", "guard", "kernel", "fpga", "nand-boot", "mtd-tools", "out"):
+    for name in ("base", "miner", "guard", "kernel", "fpga", "nand-boot", "mtd-tools", "out", "setup"):
         ap.add_argument("--" + name, required=True, type=lambda p: Path(p).resolve())
     ap.add_argument("--work", required=True, type=lambda p: Path(p).resolve(),
                     help="existing folder for temporary files")
@@ -91,7 +91,7 @@ def main():
                   "dumpimage", "dtc", "mcopy", "mmd", "sudo"):
         if not shutil.which(tool):
             raise SystemExit("missing tool: " + tool)
-    image = a.out / "mujina-s9-sdcard-rc1.img"
+    image = a.out / "mujina-s9-sdcard-rc2.img"
     if image.exists():
         raise SystemExit("output already exists: " + str(image))
     a.out.mkdir(parents=True, exist_ok=True)
@@ -135,6 +135,10 @@ def package(a, w, image):
             install(src, fs / rel, mode)
     install(a.miner, fs / "usr/bin/mujina-minerd", 0o755)
     install(a.guard, fs / "usr/bin/mujina-s9-guard", 0o755)
+    install(a.setup, fs / "usr/bin/mujina-s9-setup", 0o755)
+    sudo("mkdir", "-p", fs / "etc/rc.d")
+    sudo("ln", "-sf", "../init.d/mujina-setup", fs / "etc/rc.d/S13mujina-setup")
+    sudo("ln", "-sf", "../init.d/mujina-setup", fs / "etc/rc.d/K10mujina-setup")
     install(CONTRIB / "pin-mac.sh", fs / "usr/sbin/pin-mac.sh", 0o755)
     install(CONTRIB / "install-nand.sh", fs / "usr/sbin/install-nand.sh", 0o755)
     sudo("ln", "-sf", "install-nand.sh", fs / "usr/sbin/mujina-install-nand")
@@ -160,7 +164,9 @@ def package(a, w, image):
         locked.append(":".join(fields))
     (w / "shadow").write_text("\n".join(locked) + "\n")
     install(w / "shadow", fs / "etc/shadow", 0o600)
-    sudo("rm", "-f", fs / "etc/shadow-", fs / "etc/dropbear/authorized_keys")
+    sudo("rm", "-f", fs / "etc/shadow-", fs / "etc/dropbear/authorized_keys",
+         fs / "etc/mujina-setup-done", fs / "boot/setup-code.txt", fs / "boot/authorized_keys",
+         fs / "tmp/mujina-setup-started")
 
     # Reuse or replace the kernel, and update its device tree.
     run("mcopy", "-o", "-i", fat, "::fit.itb", w / "old.itb")
@@ -255,7 +261,7 @@ def package(a, w, image):
     present = {line.strip()[3:].lower() for line in listing.splitlines()}
     if "nand" in present:
         run("mdeltree", "-i", fat, "::nand")
-    for name in ("authorized_keys", "mac-address.txt", "boot.log", "boot-prev.log", "mujina.log", "uboot.env"):
+    for name in ("authorized_keys", "setup-code.txt", "mac-address.txt", "boot.log", "boot-prev.log", "mujina.log", "uboot.env"):
         if name in present:
             run("mdel", "-i", fat, "::" + name)
     run("mmd", "-i", fat, "::nand")

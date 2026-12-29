@@ -139,6 +139,7 @@ for pair in \
 	"rootfs/lib/functions/mujina.sh:lib/functions/mujina.sh" \
 	"rootfs/usr/libexec/mujina-logtap:usr/libexec/mujina-logtap" \
 	"rootfs/etc/init.d/mujina-bootlog:etc/init.d/mujina-bootlog" \
+	"rootfs/etc/init.d/mujina-setup:etc/init.d/mujina-setup" \
 	"rootfs/etc/init.d/mujina-minerd:etc/init.d/mujina-minerd" \
 	"rootfs/etc/init.d/sysntpd:etc/init.d/sysntpd" \
 	"rootfs/etc/uci-defaults/99-mujina-s9:etc/uci-defaults/99-mujina-s9" \
@@ -176,6 +177,36 @@ grep -qx 'PROG=/usr/bin/mujina-s9-guard' "$ROOT/etc/init.d/mujina-minerd" &&
 for tool in flash_erase nandwrite nanddump ubiattach ubidetach; do
 	[ -x "$ROOT/usr/sbin/$tool" ] || bad "$tool missing"
 done
+# Fresh images must offer first-boot setup and contain no credentials.
+setup_bin="$ROOT/usr/bin/mujina-s9-setup"
+if [ -x "$setup_bin" ] &&
+   [ "$(od -An -tx1 -N4 "$setup_bin" | tr -d ' \n')" = 7f454c46 ] &&
+   [ "$(od -An -tu1 -j18 -N1 "$setup_bin" | tr -d ' ')" = 40 ]; then
+	ok "first-boot setup is an ARM binary"
+else
+	bad "first-boot setup ARM binary missing"
+fi
+if [ -f "$setup_bin" ] && grep -aq 'MUJINA_SETUP_TEST_' "$setup_bin"; then
+	bad "first-boot setup contains test overrides"
+else
+	ok "first-boot setup has no test overrides"
+fi
+[ "$(readlink "$ROOT/etc/rc.d/S13mujina-setup" || true)" = ../init.d/mujina-setup ] &&
+	ok "first-boot setup starts before SSH" || bad "first-boot setup is not enabled at boot"
+grep -Fq '/usr/bin/mujina-s9-setup --import' "$ROOT/etc/init.d/mujina-bootlog" &&
+	ok "boot partition SSH keys are validated" || bad "boot partition SSH keys are not validated"
+if [ -e "$ROOT/etc/mujina-setup-done" ] || [ -e "$ROOT/boot/setup-code.txt" ] ||
+   [ -e "$ROOT/boot/authorized_keys" ] || [ -e "$ROOT/tmp/mujina-setup-started" ]; then
+	bad "image contains previous setup state"
+else
+	ok "image starts with fresh first-boot setup state"
+fi
+if mdir -i "$WORK/p1.fat" ::setup-code.txt >/dev/null 2>&1 ||
+   mdir -i "$WORK/p1.fat" ::authorized_keys >/dev/null 2>&1; then
+	bad "boot partition contains setup credentials"
+else
+	ok "boot partition contains no setup code or SSH key"
+fi
 hostkeys=$(find "$ROOT/etc/dropbear" -name '*host_key*' 2>/dev/null || true)
 [ -z "$hostkeys" ] && ok "no SSH host keys baked in" || bad "image contains SSH host keys"
 if grep -qE '^MUJINA_API_LISTEN=' "$WORK/mujina.env"; then

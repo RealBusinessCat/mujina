@@ -37,9 +37,14 @@ uci -q set dropbear.@dropbear[0].RootPasswordAuth='off'
 uci -q delete dropbear.@dropbear[0].Interface || true
 uci -q commit dropbear
 
-# There is no default password; root logs in with an SSH public key.
-sed -i 's|^root:[^:]*:|root:!:|' /etc/shadow
+# There is no default password. Root uses an SSH public key, or a password
+# chosen during setup for the serial console. Preserve credentials carried
+# over by the SD-to-NAND installer.
+if [ ! -f /etc/mujina-setup-done ]; then
+	sed -i 's|^root:[^:]*:|root:!:|' /etc/shadow
+fi
 
 /etc/init.d/mujina-bootlog enable
+/etc/init.d/mujina-setup enable
 /etc/init.d/mujina-minerd enable
 exit 0

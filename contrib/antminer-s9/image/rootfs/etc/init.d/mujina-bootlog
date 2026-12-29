@@ -42,14 +42,8 @@ setup_mac() {
 }
 
 setup_keys() {
-	[ -s /boot/authorized_keys ] || return 0
-	local tmp=""
-	mkdir -p /etc/dropbear
-	chmod 700 /etc/dropbear
-	tmp="$(mktemp /etc/dropbear/.authorized_keys.XXXXXX)" || return 1
-	chmod 600 "$tmp"
-	tr -d '\r' < /boot/authorized_keys > "$tmp"
-	mv -f "$tmp" /etc/dropbear/authorized_keys
+	# Validate and import only supported SSH public keys.
+	/usr/bin/mujina-s9-setup --import
 }
 
 section() { printf '\n===== %s =====\n' "$*"; }

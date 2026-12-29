@@ -42,6 +42,9 @@ DEV_DIR=${MUJINA_NAND_DEV_DIR:-/dev}
 SYSFS_MTD_DIR=${MUJINA_NAND_SYSFS_MTD:-/sys/class/mtd}
 SYSFS_UBI_DIR=${MUJINA_NAND_SYSFS_UBI:-/sys/class/ubi}
 KEY_FALLBACK=${MUJINA_NAND_KEY_FALLBACK:-/etc/dropbear/authorized_keys}
+SETUP_TOOL=${MUJINA_NAND_SETUP_TOOL:-/usr/bin/mujina-s9-setup}
+SETUP_SERVICE=${MUJINA_NAND_SETUP_SERVICE:-/etc/init.d/mujina-setup}
+SHADOW_FILE=${MUJINA_NAND_SHADOW:-/etc/shadow}
 
 # Defaults.
 PAYLOAD_DIR=/boot/nand
@@ -509,15 +512,13 @@ build_wipe_plan() {
 	awk -F '\t' '$4 == "u-boot-env" { found=1 } END { exit !found }' "$TMPDIR_WORK/mtd.tsv" ||
 		die "expected MTD partition 'u-boot-env' not found; cannot guarantee a clean install"
 
+	# Check transfer tools before erasing anything.
 	# An attached UBI device could write old data back after the erase.
-	for candidate in "$BOOT_DIR/authorized_keys" "$KEY_FALLBACK"; do
-		if [ -s "$candidate" ]; then
-			for cmd in ubiattach ubidetach mount umount; do
-				command -v "$cmd" >/dev/null 2>&1 || die "missing required tool for copying SSH keys to NAND: $cmd"
-			done
-			break
-		fi
-	done
+	if [ -s "$BOOT_DIR/authorized_keys" ] || [ -s "$KEY_FALLBACK" ] || has_current_password; then
+		for cmd in ubiattach ubidetach mount umount "$SETUP_TOOL"; do
+			command -v "$cmd" >/dev/null 2>&1 || die "missing required tool for copying credentials to NAND: $cmd"
+		done
+	fi
 
 	for ubi in "$SYSFS_UBI_DIR"/ubi[0-9]*; do
 		[ ! -e "$ubi" ] || die "a UBI device is attached ($ubi); detach it before installing to NAND"
@@ -894,36 +895,74 @@ flash_nand() {
 	done < "$TMPDIR_WORK/plan.tsv"
 }
 
-# Copy only the current owner's SSH public keys into the newly installed
-# NAND filesystem, so the owner can log in after booting from NAND.
-# Pool settings and all other SD settings are not copied.
+# Return successfully if root has a password hash for local login.
+current_password_hash() {
+	[ -r "$SHADOW_FILE" ] || return 0
+	awk -F: '$1 == "root" {
+		h = $2
+		if (h != "" && h != "x" && h !~ /^[!*]/) print h
+	}' "$SHADOW_FILE"
+}
+
+has_current_password() {
+	[ -n "$(current_password_hash)" ]
+}
+
+# Carry only the owner's current login credentials into the new NAND system.
+# Keys on the SD card and keys created by web setup are validated and merged.
+# With no credentials, NAND is left unmarked and starts first-boot setup.
 provision_nand_keys() {
 	[ -z "$MAP_FILE" ] || return 0
-	key_src=""
-	for candidate in "$BOOT_DIR/authorized_keys" "$KEY_FALLBACK"; do
-		if [ -f "$candidate" ] && [ ! -L "$candidate" ] && [ -s "$candidate" ]; then
-			key_src="$candidate"
-			break
-		fi
-	done
-	if [ -z "$key_src" ]; then
-		warn "no SSH public key found on the SD card; NAND will have no SSH login key"
+	key_src="$TMPDIR_WORK/nand-keys"
+	hash_file="$TMPDIR_WORK/nand-password"
+	: > "$key_src"
+	current_password_hash > "$hash_file"
+
+	if [ -s "$BOOT_DIR/authorized_keys" ] || [ -s "$KEY_FALLBACK" ]; then
+		"$SETUP_TOOL" --merge-keys "$BOOT_DIR/authorized_keys" "$KEY_FALLBACK" > "$key_src" ||
+			die "NAND was written, but reading SSH keys failed; keep booting from SD"
+	fi
+	if [ ! -s "$key_src" ] && [ ! -s "$hash_file" ]; then
+		warn "no SSH key or password found; NAND will start first-boot setup"
 		return 0
 	fi
+
 	root_dev=$(awk -F '\t' '$4 == "rootfs" { print $1 }' "$TMPDIR_WORK/mtd.tsv")
 	root_num=${root_dev#mtd}
 	key_mnt="$TMPDIR_WORK/nand-root"
 	mkdir -p "$key_mnt"
 	if ! ubiattach -m "$root_num" -d 7 "$DEV_DIR/ubi_ctrl"; then
-		die "NAND was written, but attaching it to copy SSH keys failed; keep booting from SD"
+		die "NAND was written, but attaching it to copy credentials failed; keep booting from SD"
 	fi
 	key_ok=1
 	if mount -t ubifs -o rw "$DEV_DIR/ubi7_0" "$key_mnt"; then
-		if [ -d "$key_mnt/boot" ] && [ ! -L "$key_mnt/boot" ] && [ ! -L "$key_mnt/boot/authorized_keys" ]; then
+		if [ -d "$key_mnt/boot" ] && [ ! -L "$key_mnt/boot" ] &&
+		   [ -d "$key_mnt/etc" ] && [ ! -L "$key_mnt/etc" ] &&
+		   [ ! -L "$key_mnt/boot/authorized_keys" ] &&
+		   [ ! -L "$key_mnt/etc/dropbear" ] &&
+		   [ ! -L "$key_mnt/etc/dropbear/authorized_keys" ] &&
+		   [ -f "$key_mnt/etc/shadow" ] && [ ! -L "$key_mnt/etc/shadow" ] &&
+		   [ ! -L "$key_mnt/etc/mujina-setup-done" ]; then
 			(
+				# The shell ignores set -e here because this subshell is in a conditional.
 				umask 077
-				cp "$key_src" "$key_mnt/boot/authorized_keys" &&
-				chmod 600 "$key_mnt/boot/authorized_keys"
+				if [ -s "$key_src" ]; then
+					mkdir -p "$key_mnt/etc/dropbear" &&
+					chmod 700 "$key_mnt/etc/dropbear" &&
+					cp "$key_src" "$key_mnt/boot/authorized_keys" &&
+					cp "$key_src" "$key_mnt/etc/dropbear/authorized_keys" &&
+					chmod 600 "$key_mnt/boot/authorized_keys" "$key_mnt/etc/dropbear/authorized_keys" || exit 1
+				fi
+				if [ -s "$hash_file" ]; then
+					# Read the hash from a file so it never appears in a command line.
+					awk -F: -v OFS=: 'NR == FNR { h = $0; next }
+						$1 == "root" { $2 = h }
+						{ print }' "$hash_file" "$key_mnt/etc/shadow" > "$key_mnt/etc/shadow.setup" &&
+					chmod 600 "$key_mnt/etc/shadow.setup" &&
+					mv "$key_mnt/etc/shadow.setup" "$key_mnt/etc/shadow" || exit 1
+				fi
+				rm -f "$key_mnt/boot/setup-code.txt" &&
+					printf 'done\n' > "$key_mnt/etc/mujina-setup-done" || exit 1
 			) || key_ok=0
 		else
 			key_ok=0
@@ -934,8 +973,9 @@ provision_nand_keys() {
 		key_ok=0
 	fi
 	ubidetach -d 7 "$DEV_DIR/ubi_ctrl" || key_ok=0
-	[ "$key_ok" -eq 1 ] || die "NAND was written, but copying SSH keys failed; keep booting from SD"
-	info "copied current SSH public keys to NAND"
+	rm -f "$key_src" "$hash_file"
+	[ "$key_ok" -eq 1 ] || die "NAND was written, but copying credentials failed; keep booting from SD"
+	info "copied current login credentials and setup-done state to NAND"
 }
 
 main() {
@@ -957,6 +997,10 @@ main() {
 	confirm_flash
 	backup_nand
 	confirm_erase
+	# Close setup while flashing so credentials cannot change during the install.
+	if [ -z "$MAP_FILE" ] && [ -x "$SETUP_SERVICE" ]; then
+		"$SETUP_SERVICE" stop || die "could not stop first-boot setup; NAND has not been changed"
+	fi
 	flash_nand
 	provision_nand_keys
 	sync

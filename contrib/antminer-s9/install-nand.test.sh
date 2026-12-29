@@ -105,11 +105,20 @@ EOF
 
 chmod +x "$T/bin/flash_erase" "$T/bin/nandwrite" "$T/bin/nanddump"
 
+# Build host versions of the setup service to test credential transfers.
+CC_TEST=${CC:-cc}
+"$CC_TEST" -std=c11 -Wall -Wextra -Werror -O2 -o "$T/setup" "$HERE"/setup/*.c -lcrypt || exit 1
+"$CC_TEST" -std=c11 -Wall -Wextra -Werror -O2 -DSETUP_TEST -o "$T/setup-test" "$HERE"/setup/*.c -lcrypt || exit 1
+# Two structurally valid Ed25519 public keys, used only as test data.
+K1='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g'
+K2='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICAhIiMkJSYnKCkqKywtLi8wMTIzNDU2Nzg5Ojs8PT4/'
+
 # Helper to build a fresh mock S9 SD-booted environment in $T/env_<name>.
 setup_env() {
 	envdir="$T/env_$1"
 	rm -rf "$envdir"
-	mkdir -p "$envdir/proc" "$envdir/dev" "$envdir/boot/nand" "$envdir/orig"
+	mkdir -p "$envdir/proc" "$envdir/dev" "$envdir/boot/nand" "$envdir/orig" "$envdir/etc" "$envdir/tmp"
+	printf 'root:!:19000:0:99999:7:::\n' > "$envdir/etc/shadow"
 
 	# Zynq-7010 / Antminer S9 compatible string with NUL separators.
 	printf 'bitmain,antminer-s9\0xlnx,zynq-7000\0' > "$envdir/proc/compatible"
@@ -169,7 +178,10 @@ run_inst() {
 	MUJINA_NAND_DT_COMPAT="$envdir/proc/compatible" \
 	MUJINA_NAND_DEV_DIR="$envdir/dev" \
 	MUJINA_NAND_SYSFS_UBI="$envdir/ubi" \
-	MUJINA_NAND_KEY_FALLBACK="$envdir/no-key" \
+	MUJINA_NAND_KEY_FALLBACK="$envdir/etc/dropbear/authorized_keys" \
+	MUJINA_NAND_SETUP_TOOL="$T/setup" \
+	MUJINA_NAND_SETUP_SERVICE="$envdir/no-service" \
+	MUJINA_NAND_SHADOW="$envdir/etc/shadow" \
 	sh "$INST" --payload-dir "$envdir/boot/nand" --boot-dir "$envdir/boot" "$@"
 }
 
@@ -603,12 +615,9 @@ if run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then bad "attached UB
 	[ ! -s "$E/mock.log" ] && ok || bad "attached UBI test changed NAND"
 fi
 
-# The default install transfers only the owner's current SSH public keys to NAND.
-E=$(setup_env nandkeys)
-mkdir -p "$E/nand-root/boot" "$E/nand-root/etc"
-printf 'ssh-ed25519 TESTKEY test\n' > "$E/boot/authorized_keys"
+# Default installs transfer current credentials to NAND.
 cat > "$T/bin/ubiattach" <<'MOCK'
-[ "$#" -eq 7 ] && [ "$1" = -m ] && [ "$3" = -d ] && [ "$5" = -U ] && exit 1
+#!/bin/sh
 [ "$#" -eq 5 ] || exit 1
 case "$5" in */ubi_ctrl) ;; *) exit 1 ;; esac
 printf 'ubiattach %s\n' "$*" >> "$MOCK_LOG"
@@ -631,9 +640,125 @@ cat > "$T/bin/umount" <<'MOCK'
 rm "$1"
 MOCK
 chmod +x "$T/bin/ubiattach" "$T/bin/ubidetach" "$T/bin/mount" "$T/bin/umount"
-if MOCK_NAND_ROOT="$E/nand-root" run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then ok; else bad "NAND key transfer failed: $(cat "$E/err")"; fi
-cmp -s "$E/boot/authorized_keys" "$E/nand-root/boot/authorized_keys" && ok || bad "SSH keys not transferred to NAND"
+
+prep_nand() {
+	E=$(setup_env "$1")
+	mkdir -p "$E/nand-root/boot" "$E/nand-root/etc"
+	printf 'root:!:19000:0:99999:7:::\n' > "$E/nand-root/etc/shadow"
+}
+
+install_to_mock_nand() {
+	if MOCK_NAND_ROOT="$E/nand-root" run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+		ok
+	else
+		bad "$1: NAND install failed: $(cat "$E/err")"
+	fi
+}
+
+# Start the web setup service against the mock environment.
+start_web_setup() {
+	mkdir -p "$E/dev"
+	: > "$E/dev/console"
+	MUJINA_SETUP_TEST_ROOT="$E" "$T/setup-test" >/dev/null 2>&1 &
+	setup_pid=$!
+	tries_wait=0
+	while [ ! -f "$E/tmp/setup-ready" ] && [ "$tries_wait" -lt 100 ]; do
+		sleep .05
+		tries_wait=$((tries_wait + 1))
+	done
+	[ -f "$E/tmp/setup-ready" ] && ok || bad "web setup did not start for NAND test"
+}
+
+submit_web_setup() {
+	python3 - "$E" "$1" "$2" <<'PY'
+import socket, sys, time
+from pathlib import Path
+from urllib.parse import urlencode
+e = Path(sys.argv[1])
+for _ in range(100):
+    if (e / "tmp/setup-ready").exists():
+        break
+    time.sleep(.05)
+port = int((e / "tmp/setup-ready").read_text())
+code = (e / "boot/setup-code.txt").read_text().splitlines()[0].split(": ", 1)[1]
+body = urlencode(dict(code=code, ssh_key=sys.argv[2], password=sys.argv[3], confirm=sys.argv[3])).encode()
+with socket.create_connection(("127.0.0.1", port), timeout=5) as s:
+    s.sendall((f"POST /setup HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+               "Content-Type: application/x-www-form-urlencoded\r\n"
+               f"Content-Length: {len(body)}\r\n\r\n").encode() + body)
+    response = b""
+    while True:
+        data = s.recv(4096)
+        if not data:
+            break
+        response += data
+sys.exit(0 if response.startswith(b"HTTP/1.1 200 ") else 1)
+PY
+}
+
+check_nand_keys() {
+	printf '%s' "$2" > "$E/expected-keys"
+	cmp -s "$E/expected-keys" "$E/nand-root/boot/authorized_keys" &&
+	cmp -s "$E/expected-keys" "$E/nand-root/etc/dropbear/authorized_keys" &&
+		ok || bad "$1: SSH keys not transferred to NAND"
+	[ -f "$E/nand-root/etc/mujina-setup-done" ] && ok || bad "$1: setup-done marker missing"
+}
+
+prep_nand nandkeys
+printf '%s test\r\ninvalid key\n' "$K1" > "$E/boot/authorized_keys"
+MUJINA_SETUP_TEST_ROOT="$E" "$T/setup-test" --import && ok || bad "SD key import failed"
+install_to_mock_nand "SD keys"
+check_nand_keys "SD keys" "$K1
+"
 [ ! -e "$E/nand-root/boot/mujina.env" ] && ok || bad "SD pool settings were copied to NAND"
+[ "$(awk -F: '$1 == "root" {print $2}' "$E/nand-root/etc/shadow")" = '!' ] && ok || bad "unexpected NAND password"
+
+prep_nand nandweb
+start_web_setup
+submit_web_setup "$K2" "" && ok || bad "web key setup failed"
+wait "$setup_pid" || kill "$setup_pid" 2>/dev/null || true
+install_to_mock_nand "web key"
+check_nand_keys "web key" "$K2
+"
+
+prep_nand nandboth
+start_web_setup
+submit_web_setup "$K2" "" && ok || bad "combined web key setup failed"
+wait "$setup_pid" || kill "$setup_pid" 2>/dev/null || true
+printf '%s\n%s\n' "$K1" "$K2" > "$E/boot/authorized_keys"
+install_to_mock_nand "combined keys"
+check_nand_keys "combined keys" "$K1
+$K2
+"
+
+prep_nand nandmerged
+printf '%s\n' "$K1" > "$E/boot/authorized_keys"
+mkdir -p "$E/etc/dropbear"
+printf '%s\n' "$K2" > "$E/etc/dropbear/authorized_keys"
+install_to_mock_nand "distinct keys"
+check_nand_keys "distinct keys" "$K1
+$K2
+"
+
+prep_nand nandpassword
+start_web_setup
+submit_web_setup "" "a long console password" && ok || bad "web password setup failed"
+wait "$setup_pid" || kill "$setup_pid" 2>/dev/null || true
+install_to_mock_nand "password"
+cmp -s "$E/etc/shadow" "$E/nand-root/etc/shadow" &&
+grep -q '^root:[$]6[$]' "$E/nand-root/etc/shadow" && ok || bad "password hash not transferred to NAND"
+[ -f "$E/nand-root/etc/mujina-setup-done" ] && ok || bad "password setup marker missing in NAND"
+[ ! -e "$E/nand-root/boot/authorized_keys" ] && ok || bad "unexpected NAND SSH key"
+
+for scenario in nandfresh nandinvalid; do
+	prep_nand "$scenario"
+	if [ "$scenario" = nandinvalid ]; then printf 'invalid key\n' > "$E/boot/authorized_keys"; fi
+	install_to_mock_nand "$scenario"
+	[ ! -e "$E/nand-root/etc/mujina-setup-done" ] &&
+	[ ! -e "$E/nand-root/boot/authorized_keys" ] &&
+	[ "$(awk -F: '$1 == "root" {print $2}' "$E/nand-root/etc/shadow")" = '!' ] &&
+		ok || bad "$scenario: fresh NAND unexpectedly contains credentials"
+done
 rm -f "$T/bin/ubiattach" "$T/bin/ubidetach" "$T/bin/mount" "$T/bin/umount"
 
 printf '%d passed, %d failed\n' "$pass" "$fail"

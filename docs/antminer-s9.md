@@ -52,7 +52,8 @@ UI so a pool can be entered there.
 >   The
 >   [SD card image](../contrib/antminer-s9/image/README.md#defaults-and-warnings)
 >   has no default password and accepts only SSH public keys. Copy your
->   public key to `authorized_keys` on the SD boot partition before first boot.
+>   public key to `authorized_keys` on the SD boot partition before first boot,
+>   or use the [first-boot setup page](../BUILD.md#first-access).
 > - **Not affiliated.** Antminer and Bitmain are names of Bitmain
 >   Technologies; Braiins and Braiins OS are names of Braiins Systems.
 >   They are used only to identify compatible hardware and software.

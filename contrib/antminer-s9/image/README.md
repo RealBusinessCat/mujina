@@ -90,14 +90,21 @@ Sudo is needed to read protected files such as `/etc/shadow`.
 ## Defaults and warnings
 
 - The miner gets its address by DHCP. The hostname is `mujina-s9`.
-- **SSH keys only.** Root has no default password and is locked. Before
-  first boot, copy your SSH public key to `authorized_keys` at the top of
-  the SD card's FAT boot partition. Then connect with
-  `ssh root@mujina-s9`. Password login over SSH is disabled, including in
-  failsafe mode, and the serial console does not log in automatically.
-  If you lose access, power off and correct `authorized_keys` on the card
-  from a computer.
-- **No firewall.** The image runs no firewall. Never forward port 22 or 80 to the internet, and never put the miner on a guest, public or shared network.
+- **SSH keys only.** Root has no default password and starts locked.
+  Before first boot, copy your SSH public key to `authorized_keys` at the
+  top of the SD card's FAT boot partition. The miner imports valid Ed25519,
+  RSA (2048 bits or more) and ECDSA keys, ignores invalid ones, and skips
+  web setup. If no valid key is present, get the one-time code from the
+  serial console or `setup-code.txt` and open `http://<miner-ip>:8081/`
+  within 30 minutes of boot. Adding a valid SD key while this page is open
+  imports the key and closes the page. The unencrypted setup page lets you
+  enter an SSH key and/or a local password of at least 12 characters.
+  Then connect with `ssh root@mujina-s9`. Password login over SSH is
+  disabled, including in failsafe mode, and the serial console does not log
+  in automatically. If you lose access, power off and correct
+  `authorized_keys` on the card from a computer.
+  See [BUILD.md](../../../BUILD.md#first-access).
+- **No firewall.** The image runs no firewall. Never forward port 22, 80 or 8081 to the internet, and never put the miner on a guest, public or shared network.
 - **Web UI and API have no login.** By default the web UI, JSON feed and
   metrics listen only on `127.0.0.1:80`. Use
   `ssh -L 8080:127.0.0.1:80 root@mujina-s9` and open

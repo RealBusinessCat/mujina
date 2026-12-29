@@ -3,12 +3,20 @@ Mujina for Antminer S9 - SD card
 
 Files you may edit on this partition:
   mujina.env        Pool URL, worker and miner settings (start here).
-  authorized_keys   Required for SSH: put your SSH public key(s) here
-                    before first boot (copied to the miner at boot).
+  authorized_keys   Optional way to set up SSH: put your SSH public key(s)
+                    here before first boot. Valid Ed25519, RSA (2048+ bits)
+                    and ECDSA keys are imported; invalid keys are ignored.
+                    A valid key skips or closes first-boot web setup.
   mac-address.txt   Created on first boot: the miner's Ethernet MAC
                     address. Edit it to use a different address.
 
 Files the miner writes here (read them on your computer):
+  setup-code.txt    One-time code for first-boot web setup, if needed.
+                    Open http://<miner-ip>:8081/ within 30 minutes of boot
+                    to set an SSH key and/or a local password (12+ characters).
+                    This page uses unencrypted HTTP; use a trusted LAN.
+                    The code is also printed on the serial console and is
+                    removed when setup finishes or the page closes.
   boot.log          Network, hardware and kernel diagnostics from the
                     last boot (written at boot, ~20 s and ~90 s later).
                     boot.log and mujina.log show your pool user and
