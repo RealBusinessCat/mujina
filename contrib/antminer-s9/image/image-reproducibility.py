@@ -99,6 +99,46 @@ def normalize_ubifs(path):
         f.seek(0)
         f.write(node)
 
+def normalize_kernel(source, destination):
+    # Linker IDs also hash debug information, which records the build directory.
+    # Derive both IDs only from the stripped kernel that is actually shipped.
+    import gzip
+    data = bytearray(gzip.decompress(Path(source).read_bytes()))
+    marker = struct.pack("<III", 4, 20, 3) + b"GNU\0"
+    offsets = []
+    start = 0
+    while True:
+        found = data.find(marker, start)
+        if found < 0:
+            break
+        offset = found + len(marker)
+        if offset + 20 > len(data):
+            raise SystemExit("truncated kernel build ID")
+        offsets.append(offset)
+        start = offset + 20
+    if len(offsets) != 2:
+        raise SystemExit(f"expected two kernel build IDs (vDSO and kernel), found {len(offsets)}")
+    for offset in offsets:
+        data[offset:offset + 20] = bytes(20)
+    # The first ID belongs to the embedded vDSO; the second belongs to the kernel.
+    vdso = data.rfind(b"\x7fELF", max(0, offsets[0] - 65536), offsets[0])
+    if vdso is None or vdso < 0:
+        raise SystemExit("kernel vDSO not found")
+    header = data[vdso:vdso + 52]
+    if len(header) != 52 or header[:6] != b"\x7fELF\x01\x01":
+        raise SystemExit("unexpected kernel vDSO format")
+    section_offset = struct.unpack_from("<I", header, 32)[0]
+    section_size, section_count = struct.unpack_from("<HH", header, 46)
+    end = vdso + section_offset + section_size * section_count
+    if not vdso <= offsets[0] < offsets[0] + 20 <= end <= offsets[1] < len(data):
+        raise SystemExit("unexpected kernel vDSO layout")
+    vdso_id = hashlib.sha1(data[vdso:end]).digest()
+    data[offsets[0]:offsets[0] + 20] = vdso_id
+    kernel_id = hashlib.sha1(b"mujina-s9-kernel\0" + data).digest()
+    data[offsets[1]:offsets[1] + 20] = kernel_id
+    Path(destination).write_bytes(gzip.compress(bytes(data), compresslevel=9, mtime=0))
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 3 or sys.argv[1] != "--normalize-tree":
         raise SystemExit("usage: image-reproducibility.py --normalize-tree DIRECTORY")

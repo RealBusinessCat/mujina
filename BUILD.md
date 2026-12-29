@@ -209,6 +209,10 @@ with `umask 022`. Kernel and U-Boot builds use the identity `builder` and
 `buildhost` and a timestamp derived from that epoch. The kernel and its modules
 always use `-fno-caller-saves`.
 
+Packaging recalculates the kernel and vDSO build IDs from the stripped kernel,
+because the linker also includes debug information that records the build directory.
+It then compresses the kernel with a zero gzip timestamp.
+
 Packaging fixes the FAT volume identifier and directory times, SquashFS times,
 UBIFS UUID, UBI image sequence and FIT timestamp. The restore image also uses
 fixed ext4 UUID, directory hash seed and timestamps. Put the full build's

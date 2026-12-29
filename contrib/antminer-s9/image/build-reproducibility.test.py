@@ -102,5 +102,35 @@ class BuildReproducibilityTest(unittest.TestCase):
         self.repro["normalize_fat"](p)
         self.assertEqual(p.read_bytes(), first)
 
+    def kernel(self, identity):
+        marker = struct.pack("<III", 4, 20, 3) + b"GNU\0"
+        vdso = bytearray(128)
+        vdso[:6] = b"\x7fELF\x01\x01"
+        struct.pack_into("<I", vdso, 32, 88)
+        struct.pack_into("<HH", vdso, 46, 40, 1)
+        vdso[52:52 + len(marker) + 20] = marker + identity
+        return b"kernel prefix" + bytes(vdso) + marker + identity + b"kernel end"
+
+    def test_kernel_build_ids_depend_only_on_shipped_content(self):
+        outputs = []
+        for i, identity in enumerate((b"a" * 20, b"b" * 20)):
+            source = Path(self.temp.name) / f"source-{i}.gz"
+            output = Path(self.temp.name) / f"output-{i}.gz"
+            source.write_bytes(gzip.compress(self.kernel(identity), mtime=123))
+            self.repro["normalize_kernel"](source, output)
+            outputs.append(output.read_bytes())
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertNotIn(b"a" * 20, gzip.decompress(outputs[0]))
+        again = Path(self.temp.name) / "again.gz"
+        again_source = Path(self.temp.name) / "output-0.gz"
+        self.repro["normalize_kernel"](again_source, again)
+        self.assertEqual(outputs[0], again.read_bytes())
+
+    def test_kernel_without_build_ids_fails(self):
+        source = Path(self.temp.name) / "source.gz"
+        source.write_bytes(gzip.compress(b"not a kernel", mtime=0))
+        with self.assertRaises(SystemExit):
+            self.repro["normalize_kernel"](source, Path(self.temp.name) / "output.gz")
+
 if __name__ == "__main__":
     unittest.main()

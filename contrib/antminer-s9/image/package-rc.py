@@ -222,7 +222,7 @@ def package(a, w, image):
     run("dtc", "-q", "-I", "dtb", "-O", "dts", "-o", w / "board.dts", w / "board.dtb")
     (w / "board.dts").write_text(update_dt((w / "board.dts").read_text()))
     run("dtc", "-q", "-I", "dts", "-O", "dtb", "-o", w / "board.dtb", w / "board.dts")
-    shutil.copyfile(a.kernel, w / "kernel.gz")
+    repro.normalize_kernel(a.kernel, w / "kernel.gz")
     (w / "fit.its").write_text("""/dts-v1/;
 / {
     description = "ARM OpenWrt FIT - Mujina S9";
