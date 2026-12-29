@@ -31,6 +31,10 @@ partition from a computer before booting. To open the web UI to the network
 again, set `MUJINA_API_LISTEN=0.0.0.0:80` or remove that line, then restart
 the service.
 
+## SSH remote forwarding
+
+Dropbear (the SSH server) runs with `-k`, which turns off remote port forwarding. This mitigates CVE-2026-159627 (medium severity; needs an authenticated login). No upstream fix was available when this was released.
+
 This folder builds the bootable Mujina microSD card image for the
 Antminer S9 control board (Zynq-7010) from source. `build-image.sh`
 creates a base SD image. `package-rc.py` adds the FPGA bitstream and

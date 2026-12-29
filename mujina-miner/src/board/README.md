@@ -4,6 +4,10 @@ This module contains board-specific implementations for various Bitcoin mining
 hardware platforms. Each board implementation provides the necessary logic to
 initialize, control, and communicate with specific mining hardware.
 
+## Antminer S9 SSH remote forwarding
+
+Dropbear (the SSH server) runs with `-k`, which turns off remote port forwarding. This mitigates CVE-2026-159627 (medium severity; needs an authenticated login). No upstream fix was available when this was released.
+
 ## Board Implementations
 
 - [`bitaxe.rs`](bitaxe.rs) - Implementation for Bitaxe Gamma boards

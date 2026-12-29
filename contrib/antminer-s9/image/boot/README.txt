@@ -19,6 +19,10 @@ To allow network access again, set MUJINA_API_LISTEN=0.0.0.0:80 or remove
 the line, and restart the same service.
 The image runs no firewall.
 
+SSH REMOTE FORWARDING
+---------------------
+Dropbear (the SSH server) runs with -k, which turns off remote port forwarding. This mitigates CVE-2026-159627 (medium severity; needs an authenticated login). No upstream fix was available when this was released.
+
 Files you may edit on this partition:
   mujina.env        Pool URL, worker and miner settings (start here).
   authorized_keys   Optional way to set up SSH: put your SSH public key(s)
