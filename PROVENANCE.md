@@ -1,20 +1,21 @@
 # Provenance of the pinned Release 2026-12-29 inputs
 
-The Release 2026-12-29 SD and restore images were built with recipe commit
-`b811ef59a8948de9288fe6bb3a4ea95357ce66fe`: a full clean OpenWrt build with
-`build-image.sh`, then packaging with `package-rc.py`. Packaging adds the pinned,
-prebuilt inputs below. This file records where each comes from, how to verify it,
-and whether it can currently be rebuilt bit for bit.
+The Release 2026-12-29 SD and restore images are built by a full clean build
+with `build-image.sh`, then packaged with `package-rc.py`. The full build compiles
+the guard and the NAND boot stage from source and checks them against pinned hashes.
+The miner, the FPGA bitstream and the five static mtd-utils programs remain pinned
+prebuilt inputs. This file records where each input comes from, how to verify it,
+and whether it can be rebuilt bit for bit.
 
 Every hash below is SHA-256. The same hashes appear in the release `bom.json`.
 
 | Input | Installed as | SHA-256 | Rebuilt bit for bit? |
 |---|---|---|---|
 | `mujina-minerd` | `/usr/bin/mujina-minerd` | `625f60ee89e1eeacb4662e5598449d5b753eeaf68f1ae6dc7ba22486e3b6be13` | Yes, two independent builds |
-| `mujina-s9-guard.arm` (pinned, not in git) | `/usr/bin/mujina-s9-guard` | `f40966e51ebfcf9bef589377ff29d486250de2f8f431b98c413c091f4504e243` | Not yet shown |
+| `mujina-s9-guard.arm` (built by `build-image.sh`) | `/usr/bin/mujina-s9-guard` | `f40966e51ebfcf9bef589377ff29d486250de2f8f431b98c413c091f4504e243` | Yes |
 | `system.bit.gz` (FPGA Build 4) | `/boot/system.bit.gz` | `bd1206a9fcb1258bcbec9b79271f17471fafedb96a449d60bce9bbe6e8fdcfef` | No (proprietary toolchain, build ID embedded) |
-| NAND `boot.bin` | NAND payload | `462ebd154e2fdb11bb52728a0f8820404797abb5512a16d5025d5a9b7d7e351b` | No (build time embedded) |
-| NAND `u-boot.img` | NAND payload | `ed37cae1e9a07f2cafa5dd14bc0f2c56e0f4b322106ca1ec06fc06df2e7a395f` | No (build time embedded) |
+| NAND `boot.bin` (built by `build-image.sh`) | NAND payload | `d119667c90f7cc6025bdc25b5d653ea28de1e856a4ca9545f747e7d6b8679cf6` | Yes |
+| NAND `u-boot.img` (built by `build-image.sh`) | NAND payload | `3451cdf80206c5f890325f157d82af88d2762d0935d127928823e788b725ef42` | Yes |
 | `flash_erase` | `/usr/sbin/flash_erase` | `dac93db61f09f2d498592aa98d9a09fde54b16ab48d77cf42fc843374b2eaff0` | Yes |
 | `nandwrite` | `/usr/sbin/nandwrite` | `2426586ad82a20936d4ff06cd65705be509786bb9e69755dc4ce3929eda7317d` | Yes |
 | `nanddump` | `/usr/sbin/nanddump` | `9d42105bf1a0a1bb0f6fa78978e31d3279a17624ea8e96797a08bcc80af1c4da` | Yes |
@@ -42,24 +43,16 @@ Verify any installed copy with `sha256sum` and compare it with this table.
 
 ## mujina-s9-guard
 
-- Source: `contrib/antminer-s9/guard/mujina-s9-guard.c` and its `Makefile` (target `arm`).
-  The source was committed in `3911020` (2026-12-26) and has not changed since.
-- Binary: the FPGA Build 4 guard, built on 2026-12-26 shortly before that commit. It is a
-  pinned local input, not tracked in git (`contrib/antminer-s9/guard/.gitignore` lists
-  `mujina-s9-guard.arm`). Packaging takes it with `--guard`.
-- Toolchain: the binary records `OpenWrt GCC 15.3.0 toolchain-357d8dbb03`, the musl
-  toolchain of the pinned OpenWrt commit. It is a static, stripped ARMv7 program.
-- Rebuild: after a full build, run
-  `make -C contrib/antminer-s9/guard arm CROSS=<OpenWrt toolchain>/bin/arm-openwrt-linux-muslgnueabi-gcc`,
-  then strip the result.
-- **Not yet reproduced bit for bit.** The exact compiler command used for the shipped
-  binary was not recorded, and no rebuild with the OpenWrt toolchain has been compared
-  with it. All 25 string literals of the committed source appear in the binary, which is
-  consistent with it but does not prove they match. `build-image.sh` builds a guard with the
-  musl.cc 11.2.1 compiler (`b261d2682f2a97945751c6a76a9f34e20ba74e164202346e48cd4cbd14e76a3f`,
-  identical in both clean builds), but packaging ships the pinned binary. Until a rebuild
-  matches, verify the guard by its hash, by `make -C contrib/antminer-s9/guard test`,
-  and by reviewing the source.
+- Source: `contrib/antminer-s9/guard/mujina-s9-guard.c` and its `Makefile` (target `arm`:
+  `-std=c11 -Wall -Wextra -Werror -O2 -static`), unchanged since commit `3911020`.
+- Toolchain: OpenWrt GCC 15.3.0 (`toolchain-357d8dbb03`), built by the full build from the
+  pinned OpenWrt commit.
+- Build: `build-image.sh` builds the OpenWrt tools and toolchain first, then runs
+  `make -C WORK/guard arm CROSS="TOOLCHAIN/bin/arm-openwrt-linux-muslgnueabi-gcc -ffile-prefix-map=WORK=/build"`
+  and `arm-openwrt-linux-muslgnueabi-strip`. It stops unless the result matches
+  `contrib/antminer-s9/guard/mujina-s9-guard.arm.sha256`.
+- Reproducibility: builds in different folders produce `f40966e5…`, byte-identical to the
+  FPGA Build 4 guard used in earlier images. The image's guard is therefore unchanged.
 
 ## FPGA bitstream (Build 4)
 
@@ -72,24 +65,32 @@ Verify any installed copy with `sha256sum` and compare it with this table.
   Verify with `sha256sum system.bit.gz` and `gzip -dc system.bit.gz | sha256sum`.
 - The design includes code published by Braiins (Copyright (C) 2019-2020 Braiins
   Systems s.r.o.) under GPL-3.0. See `NOTICE-FPGA` and `LICENSE-FPGA`.
-- **Not reproducible bit for bit.** Vivado is proprietary, and each run embeds a new
-  build ID. A rebuild from the same source gives a different bitstream hash.
+- **Not reproducible bit for bit.** Vivado is proprietary, and each run stamps a new
+  build ID into the bitstream. A rebuild from the same source gives a different bitstream hash.
   Verify the shipped bitstream by its hashes.
 
 ## NAND boot stage (boot.bin and u-boot.img)
 
-- Source: U-Boot v2026.04 with OpenWrt's `uboot-zynq` Antminer S9 patch and the NAND
-  boot changes. The recipe records these as
-  `contrib/antminer-s9/u-boot/antminer-s9-nand-boot.patch` and `nand-boot.config`.
-  Build steps are in [contrib/antminer-s9/u-boot/README.md](contrib/antminer-s9/u-boot/README.md).
-  The U-Boot 2026.04 source archive is in the release `upstream-sources`.
-- Toolchain: Debian `arm-linux-gnueabihf-gcc` 14.2.0-19.
-- The binaries report `U-Boot 2026.04 (Dec 22 2026 - 15:16:18 -0500)` and
-  `U-Boot SPL 2026.04 (Dec 22 2026 - 15:16:18 -0500)`.
-- **Not reproducible bit for bit.** The build embedded the local build time and time
-  zone, because `SOURCE_DATE_EPOCH` was not set. It has not been rebuilt from the
-  recipe's combined patch for comparison. Verify the shipped files by their hashes and
-  version strings. A future rebuild should set `SOURCE_DATE_EPOCH`.
+- Source: U-Boot v2026.04 (`u-boot-2026.04.tar.bz2`, the archive OpenWrt downloads; the
+  release `upstream-sources` include it) with
+  `contrib/antminer-s9/u-boot/antminer-s9-nand-boot.patch` (OpenWrt's Antminer S9 patch plus
+  the NAND boot changes). Applied to the pristine archive, this patch gives exactly the source
+  tree of the hardware-tested NAND boot stage.
+- Configuration: `bitmain_antminer_s9_defconfig` merged with `nand-boot.config`. The resolved
+  `.config` must equal `nand-boot.full.config`, the configuration of the hardware-tested build.
+- Toolchain: Debian `gcc-arm-linux-gnueabihf` 14.2.0-19 and binutils 2.44, the compiler of the
+  hardware-tested build. `build-nand-uboot.sh` checks both version strings.
+- Build: `build-image.sh` runs `contrib/antminer-s9/u-boot/build-nand-uboot.sh` with
+  `SOURCE_DATE_EPOCH=1797441308`, `TZ=UTC` and an empty `.scmversion`. It stops unless the
+  outputs match `nand-boot.sha256`.
+- Reproducibility: builds in different folders are byte-identical. Compared with the earlier
+  prebuilt stage (`boot.bin` `462ebd15…`, `u-boot.img` `ed37cae1…`), only the build date
+  differs: `Dec 16 2026 - 17:15:08 +0000` instead of `Dec 22 2026 - 15:16:18 -0500`. That is
+  7 bytes of the version string in `boot.bin`, and in `u-boot.img` the same string plus the
+  image header's timestamp and its two CRCs (18 bytes). Code, default environment, load and
+  entry address (`0x4000000`) and sizes are identical.
+- The SD card's own `boot.bin` and `u-boot.img` come from OpenWrt's `uboot-zynq` package,
+  which the full build already compiles from source.
 
 ## Static mtd-utils programs
 

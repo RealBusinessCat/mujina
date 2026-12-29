@@ -48,6 +48,18 @@ that `install-nand.sh` writes to NAND `mtd0` and `mtd1`.
 
 ## Build
 
+`build-image.sh` runs `build-nand-uboot.sh`, which performs these steps with
+`SOURCE_DATE_EPOCH=1797441308`, `TZ=UTC`, an empty `.scmversion` and Debian's
+`arm-linux-gnueabihf` gcc 14.2.0-19 with binutils 2.44 (the compiler of the
+hardware-tested NAND boot stage). It stops if the resolved `.config` differs from
+`nand-boot.full.config` or the outputs differ from `nand-boot.sha256`:
+
+```sh
+sh contrib/antminer-s9/u-boot/build-nand-uboot.sh u-boot-2026.04.tar.bz2 OUTDIR WORKDIR
+```
+
+The equivalent manual steps are:
+
 ```sh
 cd u-boot-2026.04
 patch -p1 < .../contrib/antminer-s9/u-boot/antminer-s9-nand-boot.patch

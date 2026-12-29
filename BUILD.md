@@ -128,8 +128,13 @@ for host requirements.
 sh contrib/antminer-s9/image/build-image.sh --work /path/to/build
 ```
 
-This builds OpenWrt, a NAND-capable kernel, the miner and
-`mujina-s9-guard`, and produces a base SD image. Compiler flags replace
+This builds OpenWrt, a NAND-capable kernel, the miner,
+`mujina-s9-guard` (with the OpenWrt GCC 15.3.0 toolchain) and the NAND boot
+stage (`WORK/nand-boot/boot.bin` and `u-boot.img`, with Debian's
+`arm-linux-gnueabihf` gcc 14.2.0-19 and binutils 2.44), and produces a base SD
+image. The guard and NAND boot stage must match the pinned hashes in
+`contrib/antminer-s9/guard/mujina-s9-guard.arm.sha256` and
+`contrib/antminer-s9/u-boot/nand-boot.sha256`, or the build stops. Compiler flags replace
 local build folders with neutral names in the miner and guard binaries.
 Package that base image as described below to add the FPGA bitstream and
 NAND payloads.
@@ -161,7 +166,8 @@ how to verify it, and whether it can currently be rebuilt bit for bit.
 
   The Release 2026-12-29 ARM `mujina-minerd` binary has SHA-256 `625f60ee89e1eeacb4662e5598449d5b753eeaf68f1ae6dc7ba22486e3b6be13`.
 
-- `--guard`: build with `make -C contrib/antminer-s9/guard arm CROSS=armv7l-linux-musleabihf-gcc`.
+- `--guard`: `WORK/guard/mujina-s9-guard.arm` from the full build (OpenWrt GCC 15.3.0, stripped;
+  SHA-256 `f40966e51ebfcf9bef589377ff29d486250de2f8f431b98c413c091f4504e243`).
 - `--ssh-keys`: build the stripped static ARM SSH key importer with
   `make -C contrib/antminer-s9/ssh-keys arm CROSS=armv7l-linux-musleabihf-gcc`,
   then strip `contrib/antminer-s9/ssh-keys/mujina-s9-keys.arm` with
@@ -183,8 +189,9 @@ how to verify it, and whether it can currently be rebuilt bit for bit.
   the published `linux-6.18.67.config`. USB sticks do not work with this kernel.
 - `--fpga`: the Build 4 `system.bit.gz`. See the FPGA source archive's
   `BUILD.md` to build a bitstream with Vivado 2017.4.
-- `--nand-boot`: a folder containing `boot.bin` and `u-boot.img`, built as
-  described in [`contrib/antminer-s9/u-boot/README.md`](contrib/antminer-s9/u-boot/README.md).
+- `--nand-boot`: `WORK/nand-boot` from the full build, containing `boot.bin` and
+  `u-boot.img` built by `contrib/antminer-s9/u-boot/build-nand-uboot.sh` as described in
+  [`contrib/antminer-s9/u-boot/README.md`](contrib/antminer-s9/u-boot/README.md).
 - `--mtd-tools`: a folder with static ARMv7 `flash_erase`, `nandwrite`,
   `nanddump`, `ubiattach` and `ubidetach`, plus the mtd-utils `COPYING`
   file. These were built from mtd-utils 2.3.1.
@@ -193,10 +200,10 @@ how to verify it, and whether it can currently be rebuilt bit for bit.
 mkdir -p /path/to/work
 python3 contrib/antminer-s9/image/package-rc.py \
   --base /path/to/base.img --miner /path/to/mujina-minerd \
-  --guard contrib/antminer-s9/guard/mujina-s9-guard.arm \
+  --guard /path/to/build/guard/mujina-s9-guard.arm \
   --busybox /path/to/busybox --kernel-modules /path/to/modules \
   --kernel /path/to/Image.gz --fpga /path/to/system.bit.gz \
-  --nand-boot /path/to/nand-boot --mtd-tools /path/to/mtd-tools \
+  --nand-boot /path/to/build/nand-boot --mtd-tools /path/to/mtd-tools \
   --ssh-keys contrib/antminer-s9/ssh-keys/mujina-s9-keys.arm \
   --out /path/to/output --work /path/to/work
 

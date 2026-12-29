@@ -75,7 +75,7 @@ while [ $# -gt 0 ]; do
 done
 
 for tool in git make gcc g++ sha256sum patch gzip armv7l-linux-musleabihf-objcopy mcopy mdir mkfs.fat unzip \
-	cargo rustc armv7l-linux-musleabihf-gcc armv7l-linux-musleabihf-strip; do
+	cargo rustc armv7l-linux-musleabihf-gcc armv7l-linux-musleabihf-strip arm-linux-gnueabihf-gcc; do
 	command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool (see README.md, Requirements)"
 done
 
@@ -160,6 +160,16 @@ done
 grep -Fxq 'CONFIG_KERNEL_BUILD_USER="builder"' .config || die "unexpected kernel build user"
 grep -Fxq 'CONFIG_KERNEL_BUILD_DOMAIN="buildhost"' .config || die "unexpected kernel build host"
 
+# --- OpenWrt toolchain ---------------------------------------------------
+# Build the host tools and cross toolchain first; the guard is compiled with it.
+echo "Building the OpenWrt host tools and toolchain"
+make -j"$JOBS" tools/install toolchain/install </dev/null || {
+	echo "OpenWrt toolchain build failed; retrying with one job and full output" >&2
+	make -j1 V=s tools/install toolchain/install </dev/null
+}
+OWRT_TC=$TREE/staging_dir/toolchain-arm_cortex-a9+neon_gcc-15.3.0_musl_eabi/bin/arm-openwrt-linux-muslgnueabi
+[ -x "$OWRT_TC-gcc" ] || die "OpenWrt toolchain not found: $OWRT_TC-gcc"
+
 # --- Boot partition files ------------------------------------------------
 # No FPGA bitstream is included.
 mkdir -p "$TREE/mujina-boot"
@@ -185,11 +195,15 @@ BIN=$WORK/cargo-target/$TARGET/release/mujina-minerd
 armv7l-linux-musleabihf-strip -o "$WORK/mujina-minerd" "$BIN"
 
 # --- Guard program -------------------------------------------------------
-echo "Building mujina-s9-guard for $TARGET"
+# Built with the OpenWrt GCC 15.3.0 toolchain and checked against the pinned hash.
+echo "Building mujina-s9-guard with the OpenWrt toolchain"
+rm -rf "$WORK/guard"
 mkdir -p "$WORK/guard"
 cp "$CONTRIB/guard/Makefile" "$CONTRIB/guard/mujina-s9-guard.c" "$WORK/guard/"
-make -C "$WORK/guard" arm CROSS="armv7l-linux-musleabihf-gcc -ffile-prefix-map=$WORK=/build"
-armv7l-linux-musleabihf-strip "$WORK/guard/mujina-s9-guard.arm"
+STAGING_DIR=$TREE/staging_dir make -C "$WORK/guard" arm CROSS="$OWRT_TC-gcc -ffile-prefix-map=$WORK=/build"
+"$OWRT_TC-strip" "$WORK/guard/mujina-s9-guard.arm"
+(cd "$WORK/guard" && sha256sum -c "$CONTRIB/guard/mujina-s9-guard.arm.sha256") ||
+	die "mujina-s9-guard differs from contrib/antminer-s9/guard/mujina-s9-guard.arm.sha256"
 
 # --- Root filesystem overlay --------------------------------------------
 echo "Adding the Mujina files to the root filesystem"
@@ -230,6 +244,12 @@ IMG=$(find "$TREE/bin/targets/zynq/generic" -maxdepth 1 -name "*antminer-s9*sdca
 [ -n "$IMG" ] || die "OpenWrt did not produce the S9 SD card image"
 # Signing is disabled, so fail if OpenWrt still generated a package-signing key.
 sh "$HERE/check-build-keys.sh" "$TREE" || die "OpenWrt generated a package-signing key"
+
+# --- NAND boot stage -----------------------------------------------------
+# Build boot.bin and u-boot.img for NAND from the U-Boot archive OpenWrt downloaded.
+echo "Building the NAND boot stage (U-Boot)"
+rm -rf "$WORK/nand-uboot" "$WORK/nand-boot"
+JOBS=$JOBS sh "$CONTRIB/u-boot/build-nand-uboot.sh" "$DL/openwrt/u-boot-2026.04.tar.bz2" 	"$WORK/nand-boot" "$WORK/nand-uboot" || die "NAND boot stage build failed"
 gzip -dc "$IMG" > "$OUT.partial"
 # Overwrite the start of any old overlay left on a reused SD card.
 # OpenWrt creates its overlay at the next 64 KiB boundary after SquashFS.
@@ -241,3 +261,5 @@ echo "Image: $OUT ($(wc -c < "$OUT") bytes)"
 sha256sum "$OUT"
 echo "No FPGA bitstream is included. Without system.bit.gz on the boot partition, mujina-minerd does not start."
 echo "miner program: $(sha256sum "$WORK/mujina-minerd" | cut -d' ' -f1)"
+echo "guard program: $(sha256sum "$WORK/guard/mujina-s9-guard.arm" | cut -d' ' -f1)"
+echo "NAND boot stage: $WORK/nand-boot (boot.bin and u-boot.img)"

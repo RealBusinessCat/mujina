@@ -159,5 +159,38 @@ class BuildReproducibilityTest(unittest.TestCase):
         self.assertGreater(check, text.index('make -j"$JOBS"'))
         self.assertLess(check, text.index('gzip -dc "$IMG"'))
 
+    def test_nand_uboot_full_config_contains_fragment(self):
+        full = (HERE.parent / "u-boot" / "nand-boot.full.config").read_text().splitlines()
+        # Kconfig drops these geometry options for this board (ONFI detection is used);
+        # the hardware-tested build resolved them the same way.
+        dropped = ("CONFIG_SYS_NAND_PAGE_SIZE=", "CONFIG_SYS_NAND_OOBSIZE=", "CONFIG_SYS_NAND_PAGE_COUNT=")
+        for line in (HERE.parent / "u-boot" / "nand-boot.config").read_text().splitlines():
+            if line.startswith(dropped):
+                self.assertFalse(any(x.startswith(line.split("=")[0] + "=") for x in full))
+            elif line.startswith("CONFIG_") or line.endswith(" is not set"):
+                self.assertIn(line, full)
+
+    def test_source_builds_have_pinned_hashes(self):
+        pins = {"guard/mujina-s9-guard.arm.sha256": ["mujina-s9-guard.arm"],
+                "u-boot/nand-boot.sha256": ["boot.bin", "u-boot.img"]}
+        for path, names in pins.items():
+            lines = (HERE.parent / path).read_text().split("\n")
+            found = [line.split("  ")[1] for line in lines if line]
+            self.assertEqual(found, names)
+            for line in lines:
+                if line:
+                    self.assertRegex(line, "^[0-9a-f]{64}  ")
+
+    def test_build_image_builds_guard_and_nand_uboot_from_source(self):
+        text = (HERE / "build-image.sh").read_text()
+        self.assertIn('make -j"$JOBS" tools/install toolchain/install', text)
+        self.assertIn('arm CROSS="$OWRT_TC-gcc', text)
+        self.assertIn("mujina-s9-guard.arm.sha256", text)
+        self.assertIn("build-nand-uboot.sh", text)
+        self.assertLess(text.index("tools/install toolchain/install"), text.index('arm CROSS="$OWRT_TC-gcc'))
+        script = (HERE.parent / "u-boot" / "build-nand-uboot.sh").read_text()
+        for needle in ("nand-boot.full.config", "nand-boot.sha256", "SOURCE_DATE_EPOCH", "(Debian 14.2.0-19) 14.2.0"):
+            self.assertIn(needle, script)
+
 if __name__ == "__main__":
     unittest.main()

@@ -60,6 +60,7 @@ installation](https://openwrt.org/docs/guide-developer/toolchain/install-buildsy
 plus:
 
 - `git`, `patch`, `unzip`
+- Debian's `gcc-arm-linux-gnueabihf` (gcc 14.2.0-19, binutils 2.44) for the NAND boot stage
 - `mtools`, `dosfstools` (`mkfs.fat`)
 - for `verify-image.sh`: `squashfs-tools`, `device-tree-compiler`,
   `u-boot-tools`
