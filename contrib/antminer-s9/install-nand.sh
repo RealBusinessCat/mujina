@@ -1022,7 +1022,7 @@ announce_nand_credentials() {
 	fi
 	if [ "$(cat "$TMPDIR_WORK/nand-password")" = "$default_login" ]; then
 		warn "$credential_note"
-		printf '%s\n' 'SECURITY WARNING: This image ships with the default root password "root", enabled on the console and over SSH. Anyone who can reach the miner on your network can log in and take full control until you change it. Change it immediately with `passwd`, or disable password login and use the SD-card SSH key import. Never expose this miner directly to the internet.' >&2
+		printf '%s\n' 'SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see [Make the web UI local-only](#make-the-web-ui-local-only) to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.' >&2
 	else
 		info "$credential_note"
 	fi
@@ -1096,6 +1096,36 @@ provision_nand_keys() {
 					mv -f "$key_mnt/etc/dropbear/authorized_keys.setup" "$target_keys" || exit 1
 					cmp -s "$TMPDIR_WORK/target-keys" "$target_keys" || exit 1
 				fi
+
+				# Carry the SD card's device and miner settings into NAND /boot.
+				for cfg in mac-address.txt mujina-tune.conf mujina.env; do
+					cfg_src="$BOOT_DIR/$cfg"
+					if [ ! -e "$cfg_src" ] && [ ! -L "$cfg_src" ]; then
+						continue
+					fi
+					[ -d "$BOOT_DIR" ] && [ ! -L "$BOOT_DIR" ] || exit 1
+					[ -f "$cfg_src" ] && [ ! -L "$cfg_src" ] && [ -r "$cfg_src" ] || {
+						warn "cannot copy $cfg_src: expected a readable regular file"
+						exit 1
+					}
+					[ ! -L "$key_mnt/boot" ] || exit 1
+					[ -d "$key_mnt/boot" ] || mkdir -p "$key_mnt/boot" || exit 1
+					[ -d "$key_mnt/boot" ] || exit 1
+					cfg_dst="$key_mnt/boot/$cfg"
+					cfg_tmp="$key_mnt/boot/.$cfg.setup"
+					[ ! -L "$cfg_dst" ] || exit 1
+					{ [ ! -e "$cfg_dst" ] || [ -f "$cfg_dst" ]; } || exit 1
+					rm -f "$cfg_tmp" || exit 1
+					case "$cfg" in
+						mac-address.txt) cfg_mode=644 ;;
+						*) cfg_mode=600 ;;
+					esac
+					cp "$cfg_src" "$cfg_tmp" &&
+					chmod "$cfg_mode" "$cfg_tmp" &&
+					mv -f "$cfg_tmp" "$cfg_dst" &&
+					cmp -s "$cfg_src" "$cfg_dst" || exit 1
+					info "copied and verified $cfg to NAND /boot"
+				done
 
 				final_class=$(classify_shadow "$key_mnt/etc/shadow") || exit 1
 				cmp -s "$TMPDIR_WORK/new-shadow" "$key_mnt/etc/shadow" || exit 1

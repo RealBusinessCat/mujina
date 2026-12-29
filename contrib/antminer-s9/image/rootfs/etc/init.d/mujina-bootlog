@@ -79,7 +79,29 @@ write_log() {
 		section "/dev/uio*";           ls -l /dev/uio* 2>&1
 		section "/etc/config/network"; cat /etc/config/network 2>&1
 		section "mujina.env (secrets hidden)"
-		tr -d '\r' < /boot/mujina.env 2>/dev/null | grep -E '^[[:space:]]*MUJINA_' | sed -E 's/^([[:space:]]*MUJINA_[A-Z0-9_]*(PASS|SECRET|TOKEN)[A-Z0-9_]*=).*/\1(hidden)/'
+		tr -d '\r' < /boot/mujina.env 2>/dev/null | grep -E '^[[:space:]]*MUJINA_' | sed -E 's/^([[:space:]]*MUJINA_[A-Z0-9_]*(PASS|SECRET|TOKEN)[A-Z0-9_]*=).*/\1(hidden)/' |
+			sed -E \
+				-e 's/^([[:space:]]*MUJINA_[A-Z0-9_]*PUBKEY[A-Z0-9_]*=).*/\1(hidden)/' |
+			awk '
+{
+ n=split($0,a,"=")
+ if (a[1] ~ /^[[:space:]]*MUJINA_(FALLBACK_)?POOL_URL[[:space:]]*$/) {
+   p=index($0,"://")
+   if (p) {
+     out=substr($0,1,p+2)
+     for (j=p+3;j<=length($0);j++) {
+       c=substr($0,j,1)
+       if (index("/?#",c)) break
+       if (c==sprintf("%c",34) || c==sprintf("%c",39)) break
+       out=out c
+     }
+     $0=out
+   } else {
+     $0=a[1] "=(hidden)"
+   }
+ }
+ print
+}'
 		section "mujina-minerd service"
 		pgrep -l mujina-minerd 2>&1 || printf 'mujina-minerd is not running\n'
 		section "memory / disk";       free 2>&1; df -h 2>&1

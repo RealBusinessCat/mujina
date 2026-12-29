@@ -1,4 +1,4 @@
-# Mujina S9 release notes: RC3d
+# Mujina S9 release notes: Release 2026-12-29
 
 ## Security
 
@@ -33,7 +33,7 @@ the service.
 
 ## Login changes
 
-RC3 removes the first-boot setup page from RC2. The serial console and SSH
+This release has no first-boot setup page. The serial console and SSH
 accept the default root password, and SSH key login remains available.
 
 On every boot, the miner adds valid SD keys to
@@ -61,7 +61,19 @@ the installer stops before erasing NAND. If writing or verifying NAND
 credentials fails, the installer reports failure; keep booting from SD.
 A custom `--map` restore writes its payloads exactly as supplied and keeps
 the credentials stored in those backup payloads.
-The installer does not copy pool settings or SSH server configuration.
+Every default NAND installation also copies these files from the SD card's
+`/boot` to the same paths in the NAND filesystem and verifies each copy:
+
+- `/boot/mac-address.txt`: the miner's Ethernet MAC address.
+- `/boot/mujina-tune.conf`: the saved autotuning profile.
+- `/boot/mujina.env`: pool, worker, listener and other miner settings, including
+  any pool credentials stored there.
+
+`/boot/mujina.env` and `/boot/mujina-tune.conf` are stored on NAND with mode 600;
+`/boot/mac-address.txt` uses mode 644. An absent source file is skipped.
+A symbolic link or another non-regular source or destination file causes the
+copy to fail. The installer does not copy SSH server configuration.
+A custom `--map` restore does not transfer these files from SD.
 
 The SSH NAND backup procedure is in [docs/nand-ssh-backup.md](docs/nand-ssh-backup.md).
 The installer's dry run requires 4-bit ECC per 512 bytes on every affected
@@ -73,46 +85,62 @@ the procedure saves the kernel log before and after each run and stops on
 ECC errors. See BUILD.md for how the root filesystem is written.
 
 Before erasing NAND, collect the backup results package and wait for Auditor's
-check-off. A separate restore-card image,
-`mujina-s9-sdcard-rc3b-restore.img`, adds an empty 320 MiB partition to RC3
-for storing the backup used to restore NAND.
+check-off. A separate internal-only restore-card image,
+`mujina-s9-release-20261229-restore.img`, adds an empty 320 MiB partition to
+Release 2026-12-29 for storing the backup used to restore NAND.
 
-RC3b (`mujina-s9-sdcard-rc3b.img`) checks the default-password warning by
-hashing the default password with the salt of the current stored password.
-The earlier RC3 images retain their previous login-warning check.
+## Web UI and API
 
-## RC3c web UI and API
-
-Starting with RC3c, the web UI and API listen by default on all network
+The web UI and API listen by default on all network
 interfaces at `0.0.0.0:80`. Use `MUJINA_API_LISTEN=127.0.0.1:80` in
 `/boot/mujina.env` and restart `mujina-minerd` for local-only access.
 The combined security warning appears at every interactive login.
 If the default-password check fails, the login also reports that the default
 password could not be verified.
 
-RC3c images identify their release in `/etc/mujina-release`, the login banners,
-`/etc/openwrt_release` and `/etc/os-release`. The restore-card image for RC3c is `mujina-s9-sdcard-rc3c-restore.img`.
+If `MUJINA_API_LISTEN` is empty, invalid, or misspelled, the init script uses
+`127.0.0.1:80` and writes a warning to the system log and `/boot/mujina.log`.
+The fallback overrides any other listener entries in the same file. If the
+setting is absent entirely, the default remains `0.0.0.0:80`.
+Valid values are an IPv4 address or hostname, optionally followed by `:port`,
+or a bracketed IPv6 address followed by `:port`. Ports must be from 1 to 65535.
 
-## RC3d fixes
+## Release 2026-12-29 changes
 
-RC3d contains two fixes on top of RC3c:
-
-- **Stratum V2 group channels:** The miner now accepts jobs, previous block
+- **Stratum V2 group channels:** The miner accepts jobs, previous block
   hashes and share targets sent to the group channel as well as to its own
-  channel. Previously, ignored group messages could leave the miner without
-  work. The web UI also shows an SV2 pool as connected as soon as its mining
+  channel. The web UI shows an SV2 pool as connected as soon as its mining
   channel opens.
 - **Pool URL display:** The Pool & Shares view shows only the scheme, host
   and port of the pool URL, with a small "key set" badge when the URL contains
-  an authority key. Long URLs are shortened with an ellipsis so they no longer
-  overlap the Worker column. The tooltip also omits the key.
+  an authority key.
+- **Pool authentication:** The miner logs `SV2 pool authority key verified`
+  with a short fingerprint after a verified handshake, or logs that the
+  connection is unauthenticated when no key is configured. SV2 connection
+  logs, the init log and diagnostic configuration logs omit authority keys.
+- **Startup work:** The miner logs a warning when a startup `SetNewPrevHash`
+  names a different job from the one it activates.
+- **Pool disconnection:** The dashboard now shows a disconnected Stratum V1
+  pool even after shares were submitted. Stratum V1 and V2 reconnect
+  automatically; see README.md for detection and reconnection times.
+- **NAND settings:** Default NAND installation carries over the SD card's
+  MAC address, tuning profile and miner settings.
+- **Backup results:** The SSH backup procedure can append another results
+  report without overwriting earlier reports.
 
-RC3d identifies its release in the same files as RC3c. Its restore-card image
-is `mujina-s9-sdcard-rc3d-restore.img`. The guard, NAND installer, FPGA
-bitstream, kernel and device tree are unchanged from RC3c.
+Braiins worker names are case-sensitive: `MyWorker` and `myworker` are different
+names. Enter the worker name exactly as it is registered with the pool.
 
-RC3d uses mujina source commit `e4ee656e6cc1077f09a37bda2abda7146117da14`.
-`mujina-minerd` SHA-256: `2b3d7312a736986f1e00b5639245fa48007f5b224b6a397fe65b7310b7180651`.
+The release identifies itself in `/etc/mujina-release`, the login banners,
+`/etc/openwrt_release` and `/etc/os-release`.
+
+Release 2026-12-29 uses mujina source commit `14b3f6bc6cc6d24ef4a045f2cc9f9fb7ce674ac8`.
+`mujina-minerd` SHA-256: `96d858b04ff5db7acef9588d81995649cab3bd56a1531428f7ced99cc4dbcf31`.
+
+| FPGA file | SHA-256 |
+|---|---|
+| Packed `system.bit.gz` | `bd1206a9fcb1258bcbec9b79271f17471fafedb96a449d60bce9bbe6e8fdcfef` |
+| Unpacked `system.bit` | `08e62eac5ebd143a1ce780666ad7ca5a8d9acee38d9c4a9532dd3e5e44138d00` |
 
 ## Known limitations
 

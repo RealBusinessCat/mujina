@@ -27,8 +27,8 @@ the SD position.
 First prepare a separate restore card by following step 1 of
 [Restoring NAND](#restoring-nand). Boot the miner from that restore card to take
 the backup, so the backup can then be copied to the same card and checked
-before any NAND erase. The restore card boots the same RC3 system as the
-original RC3 image.
+before any NAND erase. The restore card boots the same Release 2026-12-29 system as the
+release SD image.
 
 First set `BACKUP_DIR`, for example with `BACKUP_DIR="/path/to/private/nand-backup"`. Use an absolute path.
 Then replace the example miner address and second-disk path below:
@@ -331,7 +331,7 @@ Before any NAND erase, follow steps 2 to 4 of
 card, check its hashes and sizes, and run the restore installer with
 `--dry-run`. Do **not** run the actual restore.
 
-## 7. Collect one results package and STOP for Auditor
+## 7. Collect results and STOP for Auditor
 
 ```bash
 set -eu -o pipefail
@@ -339,6 +339,20 @@ collect_results() (
     set -eu
     umask 077
     cd "$BACKUP_DIR"
+    mode=new
+    if [ "$#" -eq 1 ] && [ "$1" = --append ]; then
+        mode=append
+        if [ ! -f auditor-results.txt ] || [ -L auditor-results.txt ]; then
+            echo "STOP: append requires an existing regular auditor-results.txt." >&2
+            exit 1
+        fi
+    elif [ "$#" -ne 0 ]; then
+        echo "Usage: collect_results [--append]" >&2
+        exit 1
+    elif [ -e auditor-results.txt ] || [ -L auditor-results.txt ]; then
+        echo "STOP: auditor-results.txt already exists; run collect_results --append to add a report." >&2
+        exit 1
+    fi
     grep -q 'NAND ECC verified: 4-bit / 512 B' dry-run.txt
     grep -qx 'BOTH BACKUPS MATCH' compare-result.txt
     grep -qx 'SECOND DISK COPY VERIFIED' second-disk-result.txt
@@ -372,32 +386,42 @@ collect_results() (
     find "$BACKUP_DIR" -type f -exec chmod 600 {} +
 
     # Only verification metadata goes into this package; no dump is included.
+    write_results() {
+            echo "===== Initial installer dry run ====="
+            cat dry-run.txt
+            for run in backup-1 backup-2; do
+                echo "===== $run ECC counters before ====="
+                cat "$run/ecc-before.txt"
+                echo "===== $run ECC counters after ====="
+                cat "$run/ecc-after.txt"
+                echo "===== $run sizes ====="
+                cat "$run/SIZES.txt"
+                echo "===== $run SHA-256 hashes ====="
+                cat "$run/HASHES.txt"
+            done
+            echo "===== Comparison ====="
+            grep -x 'BOTH BACKUPS MATCH' compare-result.txt
+            echo "===== Second disk ====="
+            grep -x 'SECOND DISK COPY VERIFIED' second-disk-result.txt
+            echo "===== Restore dry run ====="
+            cat restore-dry-run.txt
+            echo "===== Uncorrectable reads ====="
+            echo "UNCORRECTABLE READS TOTAL: $uncorrectable"
+    }
     set -C
-    {
-        echo "===== Initial installer dry run ====="
-        cat dry-run.txt
-        for run in backup-1 backup-2; do
-            echo "===== $run ECC counters before ====="
-            cat "$run/ecc-before.txt"
-            echo "===== $run ECC counters after ====="
-            cat "$run/ecc-after.txt"
-            echo "===== $run sizes ====="
-            cat "$run/SIZES.txt"
-            echo "===== $run SHA-256 hashes ====="
-            cat "$run/HASHES.txt"
-        done
-        echo "===== Comparison ====="
-        grep -x 'BOTH BACKUPS MATCH' compare-result.txt
-        echo "===== Second disk ====="
-        grep -x 'SECOND DISK COPY VERIFIED' second-disk-result.txt
-        echo "===== Restore dry run ====="
-        cat restore-dry-run.txt
-        echo "===== Uncorrectable reads ====="
-        echo "UNCORRECTABLE READS TOTAL: $uncorrectable"
-    } > auditor-results.txt
+    if [ "$mode" = append ]; then
+        {
+            echo
+            echo "===== Additional results collection ====="
+            write_results
+        } >> auditor-results.txt
+    else
+        write_results > auditor-results.txt
+    fi
     chmod 600 auditor-results.txt
     cat auditor-results.txt
-    if ! grep -qx 'UNCORRECTABLE READS TOTAL: 0' auditor-results.txt; then
+    last_total=$(tail -n 1 auditor-results.txt)
+    if [ "$last_total" != 'UNCORRECTABLE READS TOTAL: 0' ]; then
         echo "STOP: uncorrectable reads were recorded; do not install." >&2
         exit 1
     fi
@@ -409,6 +433,16 @@ collect_results
 `UNCORRECTABLE READS TOTAL: N` is the sum of the uncorrectable ECC counters
 saved before and after both backup runs. It must be
 `UNCORRECTABLE READS TOTAL: 0`. If it is not zero, collection fails; do not install.
+
+To collect another report without replacing earlier ones, run the following in
+the same Bash terminal after defining `collect_results` above. The new report is
+appended to `auditor-results.txt`. Send the whole file to Auditor. Running
+`collect_results` without an argument never overwrites an existing report.
+
+```bash
+set -eu -o pipefail
+collect_results --append
+```
 
 Send only `auditor-results.txt` from `BACKUP_DIR`
 to Auditor. Do not send the NAND dump files.
@@ -454,8 +488,8 @@ are in RAM and disappear on reboot.
 
 ## Restoring NAND
 
-The private restore-card image is `mujina-s9-sdcard-rc3b-restore.img`, supplied
-beside `mujina-s9-sdcard-rc3b.img`. It contains the same RC3 boot files and root
+The private restore-card image is `mujina-s9-release-20261229-restore.img`, supplied
+beside `mujina-s9-release-20261229.img`. It contains the same Release 2026-12-29 boot files and root
 filesystem, plus an empty 320 MiB ext4 third partition. Restoration has been tested with local mocks, not on a miner.
 
 Use `scp -O` for every file transfer. **The original NAND dump must never be
@@ -463,14 +497,14 @@ opened or inspected. Check its hashes and sizes only.**
 
 **1. Write a separate restore card before taking the backup.**
 
-On the computer, in the folder containing the RC3 images, verify the image:
+On the computer, in the folder containing the Release 2026-12-29 images, verify the image:
 
 ```bash
 set -eu -o pipefail
-grep ' mujina-s9-sdcard-rc3b-restore.img$' SHA256SUMS | sha256sum -c -
+grep ' mujina-s9-release-20261229-restore.img$' SHA256SUMS | sha256sum -c -
 ```
 
-Write `mujina-s9-sdcard-rc3b-restore.img` to a separate microSD card of at least
+Write `mujina-s9-release-20261229-restore.img` to a separate microSD card of at least
 1 GB using the normal image-writing procedure. Writing replaces everything on
 the selected card. The card becomes a private copy as soon as a backup is
 stored on it. Boot the miner from this card with JP4 in the SD position to take

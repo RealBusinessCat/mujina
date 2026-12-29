@@ -1,4 +1,4 @@
-Mujina S9 RC3d for Antminer S9 - SD card
+Mujina S9 Release 2026-12-29 for Antminer S9 - SD card
 ========================================
 
 SECURITY

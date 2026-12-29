@@ -1,8 +1,8 @@
 # Build the Mujina S9 SD and NAND image
 
-This release candidate uses the unchanged mujina-s9-fpga Build 4 bitstream
+Release 2026-12-29 uses the unchanged mujina-s9-fpga Build 4 bitstream
 and the frozen mujina-minerd source at
-`e4ee656e6cc1077f09a37bda2abda7146117da14`. The recipe itself can also build
+`14b3f6bc6cc6d24ef4a045f2cc9f9fb7ce674ac8`. The recipe itself can also build
 the miner from its own checkout.
 
 ## First access
@@ -102,6 +102,14 @@ Open <http://<miner-ip>/> from the same network. `MUJINA_API_LISTEN` in
 - Local-only access: `MUJINA_API_LISTEN=127.0.0.1:80`.
 
 After changing the setting, run `/etc/init.d/mujina-minerd restart`.
+
+If `MUJINA_API_LISTEN` is empty, invalid, or misspelled, the init script uses
+`127.0.0.1:80` and writes a warning to the system log and `/boot/mujina.log`.
+The fallback overrides any other listener entries in the same file. If the
+setting is absent entirely, the default remains `0.0.0.0:80`.
+Valid values are an IPv4 address or hostname, optionally followed by `:port`,
+or a bracketed IPv6 address followed by `:port`. Ports must be from 1 to 65535.
+
 For local-only access from another computer, use an SSH tunnel:
 
 ```sh
@@ -135,8 +143,7 @@ u-boot-tools, and `mkfs.ubifs` and `ubinize` from mtd-utils.
 Build inputs:
 
 - `--base`: the base SD image from `build-image.sh`.
-- `--miner`: a stripped, static ARMv7 `mujina-minerd`. For the release
-  candidate, check out `e4ee656e6cc1077f09a37bda2abda7146117da14` and run:
+- `--miner`: a stripped, static ARMv7 `mujina-minerd`. For Release 2026-12-29, check out `14b3f6bc6cc6d24ef4a045f2cc9f9fb7ce674ac8` and run:
 
   ```sh
   export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_LINKER=armv7l-linux-musleabihf-gcc
@@ -149,7 +156,7 @@ Build inputs:
     /path/to/target/armv7-unknown-linux-musleabihf/release/mujina-minerd
   ```
 
-  The RC3d ARM `mujina-minerd` binary has SHA-256 `2b3d7312a736986f1e00b5639245fa48007f5b224b6a397fe65b7310b7180651`.
+  The Release 2026-12-29 ARM `mujina-minerd` binary has SHA-256 `96d858b04ff5db7acef9588d81995649cab3bd56a1531428f7ced99cc4dbcf31`.
 
 - `--guard`: build with `make -C contrib/antminer-s9/guard arm CROSS=armv7l-linux-musleabihf-gcc`.
 - `--ssh-keys`: build the stripped static ARM SSH key importer with
@@ -179,7 +186,7 @@ python3 contrib/antminer-s9/image/package-rc.py \
   --out /path/to/output --work /path/to/work
 
 sudo sh contrib/antminer-s9/image/verify-image.sh --with-nand \
-  /path/to/output/mujina-s9-sdcard-rc3.img
+  /path/to/output/mujina-s9-release-20261229.img
 ```
 
 ## FPGA Build 4
@@ -194,6 +201,13 @@ worst hold slack 0.023 ns.
 | `system.bit` | `08e62eac5ebd143a1ce780666ad7ca5a8d9acee38d9c4a9532dd3e5e44138d00` |
 | `system.bin` | `c785383e2aefa800039c7848640d569d2d46e2b2fe5035c748a3390934aec3aa` |
 | `system.bit.gz` | `bd1206a9fcb1258bcbec9b79271f17471fafedb96a449d60bce9bbe6e8fdcfef` |
+
+Verify the packed and unpacked bitstream with:
+
+```sh
+sha256sum system.bit.gz
+gzip -dc system.bit.gz | sha256sum
+```
 
 The 10-second FPGA watchdog and `mujina-s9-guard` are unchanged from
 Build 4. The programmable logic uses FCLK1 at 100 MHz; the device tree
@@ -239,7 +253,19 @@ the installer stops before erasing NAND. If writing or verifying NAND
 credentials fails, the installer reports failure; keep booting from SD.
 A custom `--map` restore writes its payloads exactly as supplied and keeps
 the credentials stored in those backup payloads.
-The installer does not copy pool settings or SSH server configuration.
+Every default NAND installation also copies these files from the SD card's
+`/boot` to the same paths in the NAND filesystem and verifies each copy:
+
+- `/boot/mac-address.txt`: the miner's Ethernet MAC address.
+- `/boot/mujina-tune.conf`: the saved autotuning profile.
+- `/boot/mujina.env`: pool, worker, listener and other miner settings, including
+  any pool credentials stored there.
+
+`/boot/mujina.env` and `/boot/mujina-tune.conf` are stored on NAND with mode 600;
+`/boot/mac-address.txt` uses mode 644. An absent source file is skipped.
+A symbolic link or another non-regular source or destination file causes the
+copy to fail. The installer does not copy SSH server configuration.
+A custom `--map` restore does not transfer these files from SD.
 
 The explicit `--map` option writes only the listed partitions and is
 meant for restoring a backup; a restored backup also restores its old

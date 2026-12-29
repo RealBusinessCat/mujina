@@ -93,8 +93,8 @@ validate_kv() {
 			case "$val" in *..*) return 1 ;; esac
 			printf '%s' "$val" | grep -qE '^/[A-Za-z0-9._/-]+$' ;;
 		MUJINA_API_LISTEN)
-			# host[:port], IPv4[:port] or [IPv6][:port]; no shell metacharacters.
-			printf '%s' "$val" | grep -qE '^([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?$' ;;
+			# Numeric IPv4 or IPv6, hostname, and optional port in 1-65535.
+			valid_api_listen "$val" ;;
 		MUJINA_S9_I2C_BUS)
 			# Device path under /dev without ".." components.
 			case "$val" in *..*) return 1 ;; esac
@@ -102,6 +102,102 @@ validate_kv() {
 		*)
 			return 0 ;;
 	esac
+}
+
+# Validate listen addresses without resolving names or executing input.
+valid_api_listen() {
+	printf '%s\n' "$1" | awk '
+function ipv4(s,    a,n,i) {
+ n=split(s,a,".")
+ if (n!=4) return 0
+ for(i=1;i<=4;i++) {
+  if(a[i] !~ /^[0-9]+$/ || length(a[i])>3 || a[i]+0>255) return 0
+  if(length(a[i])>1 && substr(a[i],1,1)=="0") return 0
+ }
+ return 1
+}
+function groups(s,    a,n,i) {
+ if(s=="") return 0
+ if(substr(s,1,1)==":" || substr(s,length(s),1)==":") return -1
+ n=split(s,a,":")
+ for(i=1;i<=n;i++)
+  if(a[i] !~ /^[0-9A-Fa-f]+$/ || length(a[i])>4) return -1
+ return n
+}
+function ipv6(s,    i,last,p,l,r) {
+ if(s=="" || s ~ /[^0-9A-Fa-f:.]/) return 0
+ if(index(s,".")) {
+  last=0
+  for(i=1;i<=length(s);i++) if(substr(s,i,1)==":") last=i
+  if(!ipv4(substr(s,last+1))) return 0
+  s=substr(s,1,last) "0:0"
+ }
+ p=index(s,"::")
+ if(p) {
+  l=groups(substr(s,1,p-1)); r=groups(substr(s,p+2))
+  return l>=0 && r>=0 && l+r<8
+ }
+ return groups(s)==8
+}
+function host(s,    a,n,i) {
+ if(s ~ /^[0-9.]+$/) return ipv4(s)
+ if(length(s)>253 || s=="") return 0
+ n=split(s,a,".")
+ if(substr(s,1,1)=="." || substr(s,length(s),1)==".") return 0
+ for(i=1;i<=n;i++) {
+  if(length(a[i])<1 || length(a[i])>63) return 0
+  if(a[i] !~ /^[A-Za-z0-9]/ || a[i] !~ /[A-Za-z0-9]$/ || a[i] ~ /[^A-Za-z0-9-]/) return 0
+ }
+ return 1
+}
+function port(s) {
+ return s ~ /^[0-9]+$/ && length(s)<=5 && s+0>=1 && s+0<=65535
+}
+{
+ s=$0; has_port=0
+ if(substr(s,1,1)=="[") {
+  p=index(s,"]")
+  if(!p || substr(s,p+1,1)!=":") exit 1
+  h=substr(s,2,p-2); n=substr(s,p+2); has_port=1
+  ok=ipv6(h)
+ } else {
+  p=index(s,":")
+  if(p) { h=substr(s,1,p-1); n=substr(s,p+1); has_port=1 }
+  else h=s
+  ok=host(h)
+ }
+ if(ok && (!has_port || port(n))) exit 0
+ exit 1
+}
+'
+}
+
+# Recognize the listener setting and close misspellings of its name.
+listener_setting() {
+	printf '%s\n' "$1" | awk '
+{
+ if(index($0,"MUJINA_API_LISTEN=")==1) { print "exact"; exit }
+ k=toupper($0)
+ sub(/^EXPORT[ \t]+/,"",k)
+ sub(/[=:].*/,"",k)
+ sub(/[ \t].*/,"",k)
+ target="MUJINA_API_LISTEN"
+ n=length(k); m=length(target)
+ if(n<14 || n>21) exit
+ for(j=0;j<=m;j++) d[0,j]=j
+ for(i=1;i<=n;i++) {
+  d[i,0]=i
+  for(j=1;j<=m;j++) {
+   cost=(substr(k,i,1)==substr(target,j,1)?0:1)
+   v=d[i-1,j]+1
+   if(d[i,j-1]+1<v) v=d[i,j-1]+1
+   if(d[i-1,j-1]+cost<v) v=d[i-1,j-1]+cost
+   d[i,j]=v
+  }
+ }
+ if(d[n,m]<=3) print "typo"
+}
+'
 }
 
 start_service() {
@@ -115,6 +211,7 @@ start_service() {
 	fi
 
 	# Parse KEY=value lines (CRLF-safe); only allowlisted MUJINA_* keys are passed on.
+	local api_bad="" listener_kind="" remaining_count="" next_value=""
 	local clean="" pool="" api_listen="" config_path="" line="" key="" val=""
 	clean="$(mktemp /tmp/mujina.env.XXXXXX)" || return 1
 	chmod 600 "$clean"
@@ -124,6 +221,28 @@ start_service() {
 		line="$(printf '%s' "$line" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
 		case "$line" in
 			""|\#*) continue ;;
+		esac
+		# Fail closed for a misspelled listener setting or an invalid value.
+		# Do not log the supplied value; it may contain private information.
+		listener_kind=$(listener_setting "$line")
+		if [ -n "$listener_kind" ]; then
+			val=
+			case "$line" in
+				*=*) val="${line#*=}" ;;
+			esac
+			case "$val" in
+			\"*\") val="${val#\"}"; val="${val%\"}" ;;
+			\'*\') val="${val#\'}"; val="${val%\'}" ;;
+			esac
+			if [ "$listener_kind" != exact ] || ! valid_api_listen "$val"; then
+				api_bad=1
+				note "WARNING: invalid or misspelled MUJINA_API_LISTEN setting in $ENVFILE; web UI and API will listen only on 127.0.0.1:80"
+			fi
+			if [ "$listener_kind" != exact ]; then
+				continue
+			fi
+		fi
+		case "$line" in
 			*=*) ;;
 			*) continue ;;
 		esac
@@ -158,6 +277,21 @@ start_service() {
 	# Web UI / JSON feed / metrics: listen on all network interfaces, port 80,
 	# unless mujina.env sets MUJINA_API_LISTEN. The UI settings form saves
 	# to /boot/mujina.env unless MUJINA_CONFIG_PATH says otherwise.
+	if [ -n "$api_bad" ]; then
+		# Remove every listener value so no duplicate entry overrides the fallback.
+		remaining_count=$#
+		while [ "$remaining_count" -gt 0 ]; do
+			next_value="$1"
+			shift
+			case "$next_value" in
+				MUJINA_API_LISTEN=*) ;;
+				*) set -- "$@" "$next_value" ;;
+			esac
+			remaining_count=$((remaining_count - 1))
+		done
+		api_listen=127.0.0.1:80
+		set -- "$@" "MUJINA_API_LISTEN=$api_listen"
+	fi
 	[ -n "$api_listen" ] || set -- "$@" "MUJINA_API_LISTEN=0.0.0.0:80"
 	[ -n "$config_path" ] || set -- "$@" "MUJINA_CONFIG_PATH=/boot/mujina.env"
 
@@ -172,7 +306,15 @@ start_service() {
 		return 0
 	fi
 
-	note "starting mujina-minerd (pool: ${pool:-none}, web UI: ${api_listen:-0.0.0.0:80})"
+	# Log only the pool's scheme and address, without its authority key.
+	pool_log=none
+	if [ -n "$pool" ]; then
+		pool_scheme=${pool%%://*}
+		pool_address=${pool#*://}
+		pool_address=${pool_address%%/*}
+		pool_log="$pool_scheme://$pool_address"
+	fi
+	note "starting mujina-minerd (pool: $pool_log, web UI: ${api_listen:-0.0.0.0:80})"
 	procd_open_instance miner
 	procd_set_param command "$PROG"
 	procd_set_param env "$@" MUJINA_S9_ENABLE=1 MUJINA_USB_DISABLE=1

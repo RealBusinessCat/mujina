@@ -122,5 +122,57 @@ start_service
                 self.assertEqual(self.run_init(generic + f"\nMUJINA_API_LISTEN={address}\r\n"),
                                  [f"MUJINA_API_LISTEN={address}"])
 
+    def test_invalid_listener_settings_fall_back_to_local_only(self):
+        invalid = [
+            "MUJINA_API_LISTEN=",
+            'MUJINA_API_LISTEN=""',
+            "MUJINA_API_LISTEN=127.0.0..1:80",
+            "MUJINA_API_LISTEN=256.0.0.1:80",
+            "MUJINA_API_LISTEN=0.0.0.0:0",
+            "MUJINA_API_LISTEN=0.0.0.0:65536",
+            "MUJINA_API_LISTEN=0.0.0.0:http",
+            "MUJINA_API_LISTEN=http://0.0.0.0:80",
+            "MUJINA_API_LISTEN=[:::1]:80",
+            "MUJINA_API_LISTEN=[::1]",
+            "MUJINA_API_LISTEN=127.0.0.1;reboot",
+            "MUJINA_API_LISTN=127.0.0.1:80",
+            "mujina_api_listen=127.0.0.1:80",
+            "MUJINA_API_LISTEN 127.0.0.1:80",
+            "MUJINA_API_LISTEN:127.0.0.1:80",
+            "export MUJINA_API_LISTEN=127.0.0.1:80",
+            "MUJINA_API_LISTEN =127.0.0.1:80",
+        ]
+        log = self.root / "boot/mujina.log"
+        for entry in invalid:
+            with self.subTest(entry=entry):
+                log.unlink(missing_ok=True)
+                self.assertEqual(self.run_init(entry + "\n"), ["MUJINA_API_LISTEN=127.0.0.1:80"])
+                text = log.read_text()
+                self.assertIn("WARNING: invalid or misspelled MUJINA_API_LISTEN", text)
+                self.assertIn("127.0.0.1:80", text)
+        # Any invalid entry keeps the listener local, regardless of ordering.
+        for entries in (
+            ["MUJINA_API_LISTEN=0.0.0.0:80", "MUJINA_API_LISTEN=bad:99999"],
+            ["MUJINA_API_LISTEN=bad:99999", "MUJINA_API_LISTEN=0.0.0.0:80"],
+        ):
+            self.assertEqual(self.run_init("\n".join(entries)), ["MUJINA_API_LISTEN=127.0.0.1:80"])
+
+    def test_valid_listener_addresses_and_commented_typo(self):
+        log = self.root / "boot/mujina.log"
+        for address in ("127.0.0.1:80", "0.0.0.0:8080", "localhost:80",
+                        "miner.local", "[::]:80", "[::1]:65535", "[2001:db8::1]:80"):
+            with self.subTest(address=address):
+                log.unlink(missing_ok=True)
+                settings = '# MUJINA_API_LISTN=bad\nMUJINA_API_LISTEN="' + address + '"\n'
+                self.assertEqual(self.run_init(settings), ["MUJINA_API_LISTEN=" + address])
+                self.assertNotIn("WARNING: invalid or misspelled", log.read_text())
+
+    def test_startup_log_omits_authority_key(self):
+        url = 'sv2://pool-test.invalid:3336/TestAuthorityKeyValue'
+        self.run_init('MUJINA_POOL_URL=' + url + chr(10))
+        text = (self.root / "boot/mujina.log").read_text()
+        self.assertIn('pool: sv2://pool-test.invalid:3336,', text)
+        self.assertNotIn('TestAuthorityKeyValue', text)
+
 if __name__ == "__main__":
     unittest.main()

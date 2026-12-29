@@ -124,6 +124,72 @@ not revoke it; remove it from SD as well so that the next boot does not add it a
 
 See [BUILD.md](BUILD.md#first-access) and [RELEASE-NOTES.md](RELEASE-NOTES.md).
 
+## Pool connection liveness and reconnection
+
+A pool connection can stop passing traffic without closing the TCP socket.
+The miner detects this using the following timers:
+
+| Protocol | Detection of a silent pool |
+|---|---|
+| Stratum V1 | 120 seconds without a usable job. Accepted shares and other messages do not restart this timer. |
+| Stratum V2, after work | 300 seconds without a new job or an accepted share. Either one restarts this timer. |
+| Stratum V2, before any work | Detection takes longer than 5 minutes: 600 seconds without any message from the pool. Any received message restarts this timer. |
+
+Sending shares does not restart either SV2 timer.
+When the timer expires, the miner clears the old work and the dashboard badge
+shows the pool as disconnected, even if shares were submitted earlier.
+The web UI refreshes every 5 seconds. The miner then reconnects automatically.
+
+- **Stratum V2 reconnect delay:** 1, 2, 4, 8, 16, 32, then 60 seconds, with no
+  jitter. Each TCP connection attempt and each Noise handshake can take up to
+  10 seconds.
+- **Stratum V1 reconnect delay:** nominal 1, 2, 4, 8, 16, 32, then 60 seconds.
+  Each actual delay is randomized to between half and all of that value.
+  The initial TCP connection has no application-level timeout; Linux determines
+  when it fails. Configure, subscribe and authorize each wait up to 30 seconds
+  for a reply.
+- Both protocols reset the reconnect delay after a connection that lasted at
+  least 60 seconds.
+
+If the outage has ended, the first automatic reconnect after an established
+connection normally starts within 1 second after detection. While the outage
+continues, repeated failed attempts increase the delay. An established
+connection can also end sooner if Linux reports a connection error.
+
+## SV2 pool authentication
+
+After verifying the pool's authority key during the Noise handshake, the miner
+logs `SV2 pool authority key verified` with a 12-character SHA-256 fingerprint
+of the key. If no authority key is configured, it logs that the connection is
+unauthenticated. A key with an invalid checksum stops pool startup; a different
+valid key fails the handshake. In either case the miner does not open a mining
+channel.
+
+## NAND installation settings
+
+Every default NAND installation also copies these files from the SD card's
+`/boot` to the same paths in the NAND filesystem and verifies each copy:
+
+- `/boot/mac-address.txt`: the miner's Ethernet MAC address.
+- `/boot/mujina-tune.conf`: the saved autotuning profile.
+- `/boot/mujina.env`: pool, worker, listener and other miner settings, including
+  any pool credentials stored there.
+
+`/boot/mujina.env` and `/boot/mujina-tune.conf` are stored on NAND with mode 600;
+`/boot/mac-address.txt` uses mode 644. An absent source file is skipped.
+A symbolic link or another non-regular source or destination file causes the
+copy to fail. The installer does not copy SSH server configuration.
+A custom `--map` restore does not transfer these files from SD.
+
+## Web UI listener validation
+
+If `MUJINA_API_LISTEN` is empty, invalid, or misspelled, the init script uses
+`127.0.0.1:80` and writes a warning to the system log and `/boot/mujina.log`.
+The fallback overrides any other listener entries in the same file. If the
+setting is absent entirely, the default remains `0.0.0.0:80`.
+Valid values are an IPv4 address or hostname, optionally followed by `:port`,
+or a bracketed IPv6 address followed by `:port`. Ports must be from 1 to 65535.
+
 ## Quick Start
 
 Build Mujina and start it with no mining hardware. With no pool it
@@ -218,6 +284,9 @@ cargo run --bin mujina-minerd
 Both `MUJINA_POOL_URL` and `MUJINA_POOL_USER` are required; without
 either, the daemon stays idle in the "Awaiting pool setup" state.
 `MUJINA_POOL_PASS` defaults to `x`.
+
+Braiins worker names are case-sensitive: `MyWorker` and `myworker` are different
+names. Enter the worker name exactly as it is registered with the pool.
 
 ### Without a pool
 

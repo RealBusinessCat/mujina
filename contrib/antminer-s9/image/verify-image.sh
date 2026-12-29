@@ -260,8 +260,8 @@ python3 "$HERE/check-exposure.py" "$ROOT" "$WORK/p2.sqfs" "$WORK/mujina.env" &&
 	ok "no port mapping, outbound tunnel or remote-access service in the image" ||
 	bad "image contains a port-mapping, tunnel or remote-access component"
 for name in etc/openwrt_release usr/lib/os-release etc/banner etc/banner.failsafe etc/mujina-release; do
-	cmp -s "$ROOT/$name" "$HERE/rootfs/$name" && grep -q 'RC3d' "$ROOT/$name" &&
-		ok "/$name identifies RC3d" || bad "/$name does not identify RC3d"
+	cmp -s "$ROOT/$name" "$HERE/rootfs/$name" && grep -q 'Release 2026-12-29' "$ROOT/$name" &&
+		ok "/$name identifies Release 2026-12-29" || bad "/$name does not identify Release 2026-12-29"
 done
 grep -Fq '/usr/libexec/login.sh' "$ROOT/lib/preinit/99_10_failsafe_login" &&
 	ok "failsafe console requires login" || bad "failsafe console does not require login"
@@ -273,7 +273,8 @@ else
 	ok "web UI uses the init default, all network interfaces on port 80"
 fi
 grep -Fq 'set -- "$@" "MUJINA_API_LISTEN=0.0.0.0:80"' "$ROOT/etc/init.d/mujina-minerd" &&
-! grep -Fq 'MUJINA_API_LISTEN=127.0.0.1:80' "$ROOT/etc/init.d/mujina-minerd" &&
+cmp -s "$ROOT/etc/init.d/mujina-minerd" "$HERE/rootfs/etc/init.d/mujina-minerd" &&
+grep -Fq 'api_listen=127.0.0.1:80' "$ROOT/etc/init.d/mujina-minerd" &&
 	ok "init default listen address is 0.0.0.0:80" || bad "init default listen address changed"
 if grep -qE '^MUJINA_POOL_URL=.+' "$WORK/mujina.env"; then bad "generic settings contain a pool URL"; else ok "no pool configured"; fi
 

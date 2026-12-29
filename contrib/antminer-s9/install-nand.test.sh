@@ -701,7 +701,7 @@ install_to_mock_nand "SD keys"
 check_nand_keys "SD keys" "$K1
 "
 check_nand_password "SD keys" "$DEFAULT_HASH"
-[ ! -e "$E/nand-root/boot/mujina.env" ] && ok || bad "SD pool settings were copied to NAND"
+cmp -s "$E/boot/mujina.env" "$E/nand-root/boot/mujina.env" && ok || bad "SD pool settings were not copied to NAND"
 
 prep_nand nandinstalled
 mkdir -p "$E/etc/dropbear"
@@ -792,7 +792,7 @@ for scenario in default missing emptyfile corrupt truncated duplicate no_root di
    [ ! -e "$E/nand-root/etc/dropbear/authorized_keys" ] && ok || bad "$scenario: unexpected keys"
   fi
   if [ "$expected" = "$DEFAULT_HASH" ]; then
-   grep -q 'SECURITY WARNING: This image ships with the default root password' "$E/err" && ok || bad "$scenario: default password warning missing"
+   grep -Fqx 'SECURITY WARNING: By default this image accepts logins as root with the password "root" on the console and over SSH, and its web UI and API listen on your whole local network (port 80) with no login. Anyone who can reach this miner on your network can take full control of it, change its pool and payout settings, and change voltage, frequency and fan settings, which can damage the hardware. Use it only on a network you trust, never expose it to the internet, change the root password right away with `passwd`, and see [Make the web UI local-only](#make-the-web-ui-local-only) to make the web UI and API local-only. Provided under GPL-3.0-or-later with NO WARRANTY.' "$E/err" && ok || bad "$scenario: default password warning missing"
   else
    ! grep -q 'SECURITY WARNING:' "$E/err" && ok || bad "$scenario: unexpected default password warning"
   fi
@@ -864,6 +864,59 @@ for scenario in mount symlink directory; do
   grep -q 'keep booting from SD' "$E/err" && ! grep -q 'installation complete' "$E/out" && ok || bad "$scenario: wrong failure: $(cat "$E/err")"
  fi
  unset MOCK_MOUNT_FAIL
+done
+
+
+# Each optional SD configuration file is carried to NAND independently.
+for cfg in mac-address.txt mujina-tune.conf mujina.env; do
+ prep_nand "carry-$cfg"
+ N="$E/nand-root"
+ rm -f "$E/boot/mac-address.txt" "$E/boot/mujina-tune.conf" "$E/boot/mujina.env"
+ case "$cfg" in
+  mac-address.txt)
+   printf '02:00:00:00:00:77\n' > "$E/boot/$cfg"
+   mode=644 ;;
+  mujina-tune.conf)
+   printf 'voltage=9000\nfrequency=600\n' > "$E/boot/$cfg"
+   mode=600 ;;
+  mujina.env)
+   printf 'MUJINA_POOL_URL=stratum+tcp://pool.example.com:3333\r\nMUJINA_POOL_PASS=test-only\r\nMUJINA_API_LISTEN=127.0.0.1:80' > "$E/boot/$cfg"
+   mode=600 ;;
+ esac
+ for other in mac-address.txt mujina-tune.conf mujina.env; do
+  printf 'original NAND contents\n' > "$N/boot/$other"
+ done
+ install_to_mock_nand "carry $cfg"
+ cmp -s "$E/boot/$cfg" "$N/boot/$cfg" && ok || bad "$cfg was not copied exactly to NAND"
+ [ "$(stat -c '%a' "$N/boot/$cfg")" = "$mode" ] && ok || bad "$cfg NAND permissions"
+ for other in mac-address.txt mujina-tune.conf mujina.env; do
+  [ "$other" = "$cfg" ] && continue
+  [ "$(cat "$N/boot/$other")" = 'original NAND contents' ] && ok || bad "missing $other changed NAND contents"
+ done
+ ! grep -q 'test-only' "$E/out" "$E/err" && ok || bad "configuration secret printed"
+done
+
+# Refuse unsafe sources and destinations instead of following symbolic links.
+for cfg in mac-address.txt mujina-tune.conf mujina.env; do
+ for scenario in source target; do
+  prep_nand "carry-unsafe-$scenario-$cfg"
+  N="$E/nand-root"
+  printf 'test settings\n' > "$E/boot/$cfg"
+  printf 'unchanged\n' > "$E/other-config"
+  if [ "$scenario" = source ]; then
+   rm -f "$E/boot/$cfg"
+   ln -s "$E/other-config" "$E/boot/$cfg"
+  else
+   rm -f "$N/boot/$cfg"
+   ln -s "$E/other-config" "$N/boot/$cfg"
+  fi
+  if run_inst "$E" --skip-backup --yes >"$E/out" 2>"$E/err"; then
+   bad "$scenario symlink for $cfg was accepted"
+  else
+   grep -q 'keep booting from SD' "$E/err" &&
+   [ "$(cat "$E/other-config")" = unchanged ] && ok || bad "$scenario symlink for $cfg: wrong failure"
+  fi
+ done
 done
 
 # Custom-map restores remain byte-for-byte restores and say so.

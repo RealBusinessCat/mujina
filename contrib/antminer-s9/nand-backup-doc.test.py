@@ -149,7 +149,7 @@ exec sh "$MOCK_INSTALLER" "$@"
     initial[0] = "\n".join(setup[:-1])
     compare = blocks(section("## 4. Compare", "## 6. Prepare"))
     restore = blocks(section("**2. Copy the backup", "**5. Restore only"))
-    collect = blocks(section("## 7. Collect", "## 8. Only"))
+    collect = blocks(section("## 7. Collect", "## 8. Only"))[:1]
     assert "### STOP:" in section("## 7. Collect", "## 8. Only")
 
     # Every documented transfer must use the legacy SCP protocol.
@@ -240,7 +240,25 @@ R="{t}/remote"
         ])
 
     failed("collect_results", "results package does not overwrite an existing report")
-    (backup / "auditor-results.txt").rename(backup / "saved-auditor-results.txt")
+    report = backup / "auditor-results.txt"
+    initial_report = report.read_bytes()
+    r = run("collect_results --append")
+    assert r.returncode == 0, r.stdout + r.stderr
+    appended = report.read_bytes()
+    assert appended.startswith(initial_report)
+    separator = (chr(10) + "===== Additional results collection =====" + chr(10)).encode()
+    assert appended[len(initial_report):] == separator + initial_report
+    assert report.stat().st_mode & 0o777 == 0o600
+    failed("collect_results --unknown", "results package rejects unknown collection mode")
+    assert report.read_bytes() == appended
+    report.rename(backup / "saved-auditor-results.txt")
+    failed("collect_results --append", "append requires an existing report")
+    assert not report.exists()
+    report.symlink_to(backup / "saved-auditor-results.txt")
+    failed("collect_results --append", "append rejects a symbolic link")
+    report.unlink()
+    assert (backup / "saved-auditor-results.txt").read_bytes() == appended
+    print("ok: append preserves earlier results and adds a new report")
 
     remote_dump = data / "nand-orig/mtd0-boot.bin"
     original = remote_dump.read_bytes()
@@ -300,6 +318,8 @@ R="{t}/remote"
     manifest.write_text(chr(10).join(updated) + chr(10))
     r = failed("collect_results", "results package rejects a nonzero uncorrectable total")
     assert "UNCORRECTABLE READS TOTAL: 3" in (backup / "auditor-results.txt").read_text().splitlines()
+    # An earlier zero total must not hide a later nonzero total.
+    failed("collect_results --append", "appended nonzero uncorrectable total is rejected")
     (backup / "auditor-results.txt").unlink()
     ecc.write_text(old_ecc)
     manifest.write_text(old_manifest)
