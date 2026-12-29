@@ -1,378 +1,378 @@
 {
-  "CVE-2006-1058": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2006-1058",
-    "debian_tracker": "busybox source woody (not affected) busybox source sarge (not affected) busybox source (unstable) 1:1.1.3-1 low 360578",
-    "disabled_config": [],
-    "reason": "The shipped passwd generates a random salt with crypt_make_pw_salt(); default algorithm is salted SHA-256. Debian records the fix in BusyBox 1.1.3."
-  },
-  "CVE-2011-2716": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2011-2716",
-    "debian_tracker": "busybox source (unstable) 1:1.20.0-3 unimportant 635548 Notes the default action script of busybox is not vulnerable to this attack fixed in 1.20 (experimental). default script in udeb may be vulnerable.",
-    "disabled_config": [],
-    "reason": "Advisory affects BusyBox before 1.20.0. The current client passes DHCP values to scripts through environment variables, and netifd uses /lib/netifd/dhcp.script. The separate CONFIG_FEATURE_UDHCPC_SANITIZEOPT option is disabled."
-  },
-  "CVE-2013-0157": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2013-0157",
-    "debian_tracker": "util-linux source (unstable) 2.20.1-5.5 low 697464 Notes [squeeze] - util-linux <no-dsa> (Minor issue) [wheezy] - util-linux <no-dsa> (Minor issue)",
-    "disabled_config": [],
-    "reason": "The image installs only libblkid and libuuid from util-linux 2.42.4, not the affected util-linux mount and umount. Debian also records a fix in 2.20.1-5.5."
-  },
-  "CVE-2013-1813": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2013-1813",
-    "debian_tracker": "busybox source (unstable) 1:1.20.0-8 low 701965 Notes [wheezy] - busybox <no-dsa> (Minor issue) [squeeze] - busybox <no-dsa> (Minor issue)",
-    "disabled_config": [
-      "CONFIG_MDEV"
-    ],
-    "reason": "mdev is disabled and util-linux/mdev.c is not compiled."
-  },
-  "CVE-2015-1817": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2015-1817",
-    "debian_tracker": "musl source (unstable) 1.1.5-2 781497",
-    "disabled_config": [],
-    "reason": "Advisory affects musl only through 1.1.7; this release uses 1.2.6. In src/network/inet_pton.c, IPv4 and IPv6 parsing ends when more than the allowed number of components is supplied, and IPv6 writes use a bounded array."
-  },
-  "CVE-2015-5224": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2015-5224",
-    "debian_tracker": "util-linux source experimental 2.27~rc2-2 util-linux source (unstable) 2.27-1 unimportant Notes chfn/chsh not built in util-linux in Debian (--disable-chfn-chsh) https://github.com/karelzak/util-linux/commit/bde91c85bdc77975155058276f99d2e0f5eab5a9 (v2.27-rc2)",
-    "disabled_config": [],
-    "reason": "The image installs only libblkid and libuuid from util-linux 2.42.4, not the affected util-linux login utilities. Debian also records a fix in 2.27-1."
-  },
-  "CVE-2016-2779": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2016-2779",
-    "debian_tracker": "util-linux source squeeze (not affected) util-linux source wheezy (not affected) util-linux source (unstable) 2.31.1-0.1 815922 Notes [stretch] - util-linux <no-dsa> (Minor issue) [jessie] - util-linux <no-dsa> (Minor issue) [wheezy] - util-linux <not-affected> (runuser[.c] not yet present) [squeeze] - util-linux <not-affected> (runuser[.c] not yet present) Restricting ioctl on the kernel side seems the better approach, patches have been posted to kernel-hardening list https://www.openwall.com/lists/oss-security/2016/02/27/1 https://marc.info/?l=util-linux-ng&m=145694736107128&w=2 2.31 introduces a new --pty option to separate privileged and unprivileged shells (not enabled by default and the cli switch is necessary).",
-    "disabled_config": [],
-    "reason": "The image installs only libblkid and libuuid from util-linux 2.42.4, not the affected util-linux runuser. Debian also records a fix in 2.31.1-0.1."
-  },
-  "CVE-2017-14032": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2017-14032",
-    "debian_tracker": "mbedtls source stretch 2.4.2-1+deb9u1 DSA-3967-1 mbedtls source (unstable) 2.6.0-1 873557 polarssl source wheezy (not affected) polarssl source jessie (not affected) polarssl source (unstable) (unfixed) Notes [jessie] - polarssl <not-affected> (Vulnerable code not present) [wheezy] - polarssl <not-affected> (Vulnerable code not present) Affected versions: all from version 1.3.10 up and including 2.1 and later releases https://tls.mbed.org/tech-updates/security-advisories/mbedtls-security-advisory-2017-02 https://github.com/ARMmbed/mbedtls/commit/31458a18788b0cf0b722acda9bb2f2fe13a3fb32 https://github.com/ARMmbed/mbedtls/commit/d15795acd5074e0b44e71f7ede8bdfe1b48591fc",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in mbed TLS 2.6.0-1. The advisory affects 1.3 before 1.3.21 and 2.x before 2.1.9; this release uses 3.6.8."
-  },
-  "CVE-2017-15873": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2017-15873",
-    "debian_tracker": "busybox source jessie 1:1.22.0-9+deb8u2 DLA-1445-1 busybox source stretch 1:1.22.0-19+deb9u1 DLA-2559-1 busybox source (unstable) 1:1.27.2-2 879732 Notes [wheezy] - busybox <no-dsa> (Minor issue) Fixed by: https://git.busybox.net/busybox/commit/?id=0402cb32df015d9372578e3db27db47b33d5c7b0 https://bugs.busybox.net/show_bug.cgi?id=10431",
-    "disabled_config": [
-      "CONFIG_BUNZIP2",
-      "CONFIG_BZCAT"
-    ],
-    "reason": "bzip2 applets are disabled and archival/libarchive/decompress_bunzip2.c is not compiled. Debian also records a fix in 1.27.2-2."
-  },
-  "CVE-2017-15874": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2017-15874",
-    "debian_tracker": "busybox source wheezy (not affected) busybox source jessie (not affected) busybox source stretch (not affected) busybox source (unstable) 1:1.27.2-2 879732 Notes [stretch] - busybox <not-affected> (Vulnerable code not present) [jessie] - busybox <not-affected> (Vulnerable code not present) [wheezy] - busybox <not-affected> (Vulnerable code not present) https://bugs.busybox.net/show_bug.cgi?id=10436 Introduced in: https://git.busybox.net/busybox/commit/?id=3989e5adf454a3ab98412b249c2c9bd2a3175ae0 Fixed by: https://git.busybox.net/busybox/commit/?id=9ac42c500586fa5f10a1f6d22c3f797df11b1f6b",
-    "disabled_config": [
-      "CONFIG_UNLZMA"
-    ],
-    "reason": "unlzma is disabled and archival/libarchive/decompress_unlzma.c is not compiled. Debian also records a fix in 1.27.2-2."
-  },
-  "CVE-2017-3209": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2017-3209",
-    "debian_tracker": "",
-    "disabled_config": [
-      "CONFIG_FTPD"
-    ],
-    "reason": "Specific to the DBPOWER U818A drone and its anonymous FTP service. The image does not enable the BusyBox FTP server."
-  },
-  "CVE-2018-18439": {
-    "category": "Open risk",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2018-18439",
-    "debian_tracker": "u-boot source (unstable) (unfixed) unimportant Notes https://www.openwall.com/lists/oss-security/2018/11/02/2 No security impact as supported/packaged in Debian",
-    "disabled_config": [],
-    "reason": "Concerns unbounded image loading that can overwrite U-Boot memory. Debian still marks this behavior unfixed. The default SD and NAND boot paths load local files and do not use TFTP, reducing exposure. TFTP remains compiled, and a modified local image is not excluded; needs review."
-  },
-  "CVE-2018-18440": {
-    "category": "Open risk",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2018-18440",
-    "debian_tracker": "u-boot source (unstable) (unfixed) unimportant Notes https://www.openwall.com/lists/oss-security/2018/11/02/2 No security impact as supported/packaged in Debian",
-    "disabled_config": [],
-    "reason": "Concerns unbounded loading of a local filesystem image that can overwrite U-Boot memory. Debian lists this as unfixed. The normal boot reads a FIT image from MMC or NAND. Needs review."
-  },
-  "CVE-2018-3968": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2018-3968",
-    "debian_tracker": "u-boot source (unstable) 2014.07+dfsg1-1 Notes https://talosintelligence.com/vulnerability_reports/TALOS-2018-0633",
-    "disabled_config": [],
-    "reason": "Advisory is limited to U-Boot 2013.07-rc1 through 2014.07-rc2 and specific vendor devices. Debian records a fix in 2014.07+dfsg1-1."
-  },
-  "CVE-2019-11059": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2019-11059",
-    "debian_tracker": "u-boot source (unstable) 2019.01+dfsg-6 928800 Notes [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <ignored> (Minor issue) https://git.denx.de/?p=u-boot.git;a=commit;h=febbc583319b567fe3d83e521cc2ace9be8d1501",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2019.01+dfsg-6. Advisory ends with 2019.04."
-  },
-  "CVE-2019-13103": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2019-13103",
-    "debian_tracker": "u-boot source (unstable) 2020.01+dfsg-1 low Notes [buster] - u-boot <ignored> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <no-dsa> (Minor issue) https://lists.denx.de/pipermail/u-boot/2019-July/375512.html https://gitlab.denx.de/u-boot/u-boot/commit/232e2f4fd9a24bf08215ddc8c53ccadffc841fb5",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2020.01+dfsg-1. The current disk/part_dos.c limits extended partition traversal to MAX_EXT_PARTS (256)."
-  },
-  "CVE-2019-13104": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2019-13104",
-    "debian_tracker": "u-boot source (unstable) 2020.01+dfsg-1 low Notes [buster] - u-boot <ignored> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <no-dsa> (Minor issue) https://lists.denx.de/pipermail/u-boot/2019-July/375514.html https://gitlab.denx.de/u-boot/u-boot/commit/878269dbe74229005dd7f27aca66c554e31dad8e",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2020.01+dfsg-1. Advisory ends with 2019.07-rc4."
-  },
-  "CVE-2019-13105": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2019-13105",
-    "debian_tracker": "u-boot source (unstable) 2020.01+dfsg-1 low Notes [buster] - u-boot <ignored> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <no-dsa> (Minor issue) https://lists.denx.de/pipermail/u-boot/2019-July/375513.html https://gitlab.denx.de/u-boot/u-boot/commit/6e5a79de658cb1c8012c86e0837379aa6eabd024",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2020.01+dfsg-1. Advisory ends with 2019.07-rc4."
-  },
-  "CVE-2019-13106": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2019-13106",
-    "debian_tracker": "u-boot source (unstable) 2020.01+dfsg-1 low Notes [buster] - u-boot <ignored> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <no-dsa> (Minor issue) https://lists.denx.de/pipermail/u-boot/2019-July/375516.html https://gitlab.denx.de/u-boot/u-boot/commit/e205896c5383c938274262524adceb2775fb03ba",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2020.01+dfsg-1. Advisory ends with 2019.07-rc4."
-  },
-  "CVE-2020-10648": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2020-10648",
-    "debian_tracker": "u-boot source (unstable) 2020.04+dfsg-1 Notes [buster] - u-boot <ignored> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <ignored> (Minor issue) https://www.openwall.com/lists/oss-security/2020/03/18/5 https://labs.f-secure.com/advisories/das-u-boot-verified-boot-bypass/ https://lists.denx.de/pipermail/u-boot/2020-March/403409.html",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2020.04+dfsg-1. Advisory covers versions through 2020.01."
-  },
-  "CVE-2021-27097": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-27097",
-    "debian_tracker": "u-boot source experimental 2021.04~rc3+dfsg-1 u-boot source bullseye 2021.01+dfsg-5+deb11u2 DLA-4320-1 u-boot source (unstable) 2021.07+dfsg-2 983270 Notes [buster] - u-boot <no-dsa> (Minor issue) [stretch] - u-boot <postponed> (Minor issue; can be fixed in next DLA) https://github.com/u-boot/u-boot/commit/8a7d4cf9820ea16fabd25a6379351b4dc291204b https://github.com/u-boot/u-boot/commit/6f3c2d8aa5e6cbd80b5e869bbbddecb66c329d01 https://github.com/u-boot/u-boot/commit/c5819701a3de61e2ba2ef7ad0b616565b32305e5 https://github.com/u-boot/u-boot/commit/124c255731c76a2b09587378b2bcce561bcd3f2d https://github.com/u-boot/u-boot/commit/b6f4c757959f8850e1299a77c8e5713da78e8ec0 (full changeset incl. CVE-2021-27138)",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2021.07+dfsg-2. Advisory affects versions before 2021.04-rc2."
-  },
-  "CVE-2021-27138": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-27138",
-    "debian_tracker": "u-boot source experimental 2021.04~rc3+dfsg-1 u-boot source bullseye 2021.01+dfsg-5+deb11u2 DLA-4320-1 u-boot source (unstable) 2021.07+dfsg-2 983269 Notes [buster] - u-boot <no-dsa> (Minor issue) [stretch] - u-boot <postponed> (Minor issue; can be fixed in next DLA) https://github.com/u-boot/u-boot/commit/79af75f7776fc20b0d7eb6afe1e27c00fdb4b9b4 https://github.com/u-boot/u-boot/commit/3f04db891a353f4b127ed57279279f851c6b4917 https://github.com/u-boot/u-boot/commit/b6f4c757959f8850e1299a77c8e5713da78e8ec0 (full changeset incl. CVE-2021-27097)",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2021.07+dfsg-2. Advisory affects versions before 2021.04-rc2."
-  },
-  "CVE-2021-42373": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-42373",
-    "debian_tracker": "busybox source (unstable) 1:1.35.0-1 unimportant 999567 Notes https://jfrog.com/blog/unboxing-busybox-14-new-vulnerabilities-uncovered-by-claroty-and-jfrog/ Crash in CLI tool, no security impact",
-    "disabled_config": [
-      "CONFIG_MAN"
-    ],
-    "reason": "The affected man applet is disabled and not compiled."
-  },
-  "CVE-2021-42375": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-42375",
-    "debian_tracker": "busybox source (unstable) 1:1.35.0-1 unimportant 999567 Notes https://jfrog.com/blog/unboxing-busybox-14-new-vulnerabilities-uncovered-by-claroty-and-jfrog/ Crash in CLI tool, no security impact",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.35.0-1. The CNA record limits affected versions to before 1.34.0."
-  },
-  "CVE-2021-42377": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-42377",
-    "debian_tracker": "busybox source (unstable) 1:1.35.0-1 unimportant 999567 Notes https://jfrog.com/blog/unboxing-busybox-14-new-vulnerabilities-uncovered-by-claroty-and-jfrog/ CONFIG_HUSH is not set to build hush",
-    "disabled_config": [
-      "CONFIG_HUSH"
-    ],
-    "reason": "hush is disabled and not compiled; the shell is ash."
-  },
-  "CVE-2021-42383": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-42383",
-    "debian_tracker": "busybox source (unstable) 1:1.35.0-1 999567 Notes [bullseye] - busybox <postponed> (Minor issue, requires passing arbitrary awk program, no identified patch) [buster] - busybox <postponed> (Minor issue, requires passing arbitrary awk program, no identified patch) [stretch] - busybox <postponed> (Minor issue, requires passing arbitrary awk program, no identified patch) https://jfrog.com/blog/unboxing-busybox-14-new-vulnerabilities-uncovered-by-claroty-and-jfrog/",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.35.0-1. The CNA record limits affected versions to before 1.34.0."
-  },
-  "CVE-2022-1304": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-1304",
-    "debian_tracker": "e2fsprogs source bullseye 1.46.2-2+deb11u1 DLA-3910-1 e2fsprogs source (unstable) 1.46.6~rc1-1 1010263 Notes [buster] - e2fsprogs <no-dsa> (Minor issue) [stretch] - e2fsprogs <no-dsa> (Minor issue) https://bugzilla.redhat.com/show_bug.cgi?id=2069726 https://bugzilla.redhat.com/show_bug.cgi?id=2068113 https://lore.kernel.org/linux-ext4/20220421173148.20193-1-lczerner@redhat.com/T/#u Fixed by: https://git.kernel.org/pub/scm/fs/ext2/e2fsprogs.git/commit/?h=maint&id=ab51d587bb9b229b1fade1afd02e1574c1ba5c76",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in e2fsprogs 1.46.6~rc1-1. The advisory names e2fsprogs 1.46.5; this release uses 1.47.4."
-  },
-  "CVE-2022-30065": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-30065",
-    "debian_tracker": "busybox source (unstable) 1:1.36.1-1 unimportant Notes https://bugs.busybox.net/show_bug.cgi?id=14781 https://git.busybox.net/busybox/commit/?id=e63d7cdfdac78c6fd27e9e63150335767592b85e (1_36_0) Crash in CLI tool, no security impact",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.36.1-1. Debian identifies the upstream fix as applying from 1.36.0."
-  },
-  "CVE-2022-30552": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-30552",
-    "debian_tracker": "u-boot source experimental 2022.07~rc4+dfsg-1 u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 1014470 Notes [buster] - u-boot <no-dsa> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) https://research.nccgroup.com/2022/06/03/technical-advisory-multiple-vulnerabilities-in-u-boot-cve-2022-30790-cve-2022-30552/ Fixed by: https://source.denx.de/u-boot/u-boot/-/commit/b85d130ea0cac152c21ec38ac9417b31d41b5552 (v2022.07-rc4)",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2022.07+dfsg-1. Advisory names 2022.01."
-  },
-  "CVE-2022-30767": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-30767",
-    "debian_tracker": "u-boot source experimental 2022.07~rc4+dfsg-1 u-boot source stretch (not affected) u-boot source buster (not affected) u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 1014471 Notes [buster] - u-boot <not-affected> (Incorrect fix for CVE-2019-14196 not applied) [stretch] - u-boot <not-affected> (Incorrect fix for CVE-2019-14196 not applied) Introduced by: https://github.com/u-boot/u-boot/commit/5d14ee4e53a81055d34ba280cb8fd90330f22a96 (v2019.10-rc4) https://lists.denx.de/pipermail/u-boot/2022-May/483952.html https://securitylab.github.com/research/uboot-rce-nfs-vulnerability/ Issue exists because of an incorrect fix for CVE-2019-14196. Fixed by: https://source.denx.de/u-boot/u-boot/-/commit/bdbf7a05e26f3c5fd437c99e2755ffde186ddc80 (v202",
-    "disabled_config": [
-      "CONFIG_CMD_NFS"
-    ],
-    "reason": "NFS is disabled; net/nfs.c is not compiled in either the SD or NAND bootloader."
-  },
-  "CVE-2022-30790": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-30790",
-    "debian_tracker": "u-boot source experimental 2022.07~rc4+dfsg-1 u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 1014470 Notes [buster] - u-boot <no-dsa> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) https://research.nccgroup.com/2022/06/03/technical-advisory-multiple-vulnerabilities-in-u-boot-cve-2022-30790-cve-2022-30552/ Fixed by: https://source.denx.de/u-boot/u-boot/-/commit/b85d130ea0cac152c21ec38ac9417b31d41b5552 (v2022.07-rc4)",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2022.07+dfsg-1. Advisory names 2022.01."
-  },
-  "CVE-2022-33103": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-33103",
-    "debian_tracker": "u-boot source buster (not affected) u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 1014528 Notes [buster] - u-boot <not-affected> (SquashFS support added in 2020.10) https://lore.kernel.org/all/CALO=DHFB+yBoXxVr5KcsK0iFdg+e7ywko4-e+72kjbcS8JBfPw@mail.gmail.com/ https://lore.kernel.org/all/20220609140206.297405-1-miquel.raynal@bootlin.com/ Fixed by: https://source.denx.de/u-boot/u-boot/-/commit/2ac0baab4aff1a0b45067d0b62f00c15f4e86856 (v2022.07-rc5)",
-    "disabled_config": [
-      "CONFIG_FS_SQUASHFS"
-    ],
-    "reason": "SquashFS is disabled and fs/squashfs is not compiled in either bootloader."
-  },
-  "CVE-2022-33967": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-33967",
-    "debian_tracker": "u-boot source buster (not affected) u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 Notes [buster] - u-boot <not-affected> (SquashFS support added in 2020.10) https://lists.denx.de/pipermail/u-boot/2022-June/487467.html https://source.denx.de/u-boot/u-boot/-/commit/7f7fb9937c6cb49dd35153bd6708872b390b0a44 (v2022.07-rc6)",
-    "disabled_config": [
-      "CONFIG_FS_SQUASHFS"
-    ],
-    "reason": "SquashFS is disabled and fs/squashfs is not compiled in either bootloader."
-  },
-  "CVE-2022-34835": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-34835",
-    "debian_tracker": "u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 1014529 Notes [buster] - u-boot <no-dsa> (Minor issue) https://lists.denx.de/pipermail/u-boot/2022-June/486113.html https://source.denx.de/u-boot/u-boot/-/commit/8f8c04bf1ebbd2f72f1643e7ad9617dafa6e5409 (v2022.07-rc6)",
-    "disabled_config": [
-      "CONFIG_CMD_I2C"
-    ],
-    "reason": "The i2c command is disabled and cmd/i2c.c is not compiled in either bootloader."
-  },
-  "CVE-2023-39810": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2023-39810",
-    "debian_tracker": "busybox source (unstable) 1:1.37.0-7 1055307 Notes [trixie] - busybox <no-dsa> (Minor issue) [bookworm] - busybox <no-dsa> (Minor issue) [bullseye] - busybox <postponed> (Minor issue) [buster] - busybox <postponed> (Minor issue) https://www.pentagrid.ch/en/blog/busybox-cpio-directory-traversal-vulnerability/ https://bugs.busybox.net/show_bug.cgi?id=16033 Fixed by: https://git.busybox.net/busybox/commit/?id=9a8796436b9b0641e13480811902ea2ac57881d3",
-    "disabled_config": [
-      "CONFIG_CPIO"
-    ],
-    "reason": "The affected cpio applet is disabled and not compiled."
-  },
-  "CVE-2023-42363": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2023-42363",
-    "debian_tracker": "busybox source bookworm 1:1.35.0-4+deb12u1 busybox source (unstable) 1:1.37.0-1 1059050 Notes [bullseye] - busybox <ignored> (Minor issue) [buster] - busybox <ignored> (Minor issue) https://bugs.busybox.net/show_bug.cgi?id=15865 The above ticket contains a poc, poc triggers on bookworm but not on bullseye. The poc starts triggering with https://git.busybox.net/busybox/commit/?id=a885ce1af05c4eaa5ebcf883cb3da3433ca1c48b (1_34_0) https://git.busybox.net/busybox/commit/?id=fb08d43d44d1fea1f741fafb9aa7e1958a5f69aa (1_37_0)",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.37.0-1. Current xasprintf() uses vasprintf() and aborts if formatting fails."
-  },
-  "CVE-2023-42364": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2023-42364",
-    "debian_tracker": "busybox source bullseye 1:1.30.1-6+deb11u1 DLA-4019-1 busybox source bookworm 1:1.35.0-4+deb12u1 busybox source (unstable) 1:1.37.0-1 1059051 Notes [buster] - busybox <no-dsa> (Minor issue) https://bugs.busybox.net/show_bug.cgi?id=15868 Fixed by: https://git.busybox.net/busybox/commit/editors/awk.c?id=0256e00a9d077588bd3a39f5a1ef7e2eaa2911e4 (1_37_0) Regression: https://bugs.busybox.net/show_bug.cgi?id=15871#c6 Fixed by: https://git.busybox.net/busybox/commit/editors/awk.c?id=38335df9e9f45378c3407defd38b5b610578bdda (1_37_0)",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.37.0-1."
-  },
-  "CVE-2023-42365": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2023-42365",
-    "debian_tracker": "busybox source bullseye 1:1.30.1-6+deb11u1 DLA-4019-1 busybox source bookworm 1:1.35.0-4+deb12u1 busybox source (unstable) 1:1.37.0-1 1059052 Notes [buster] - busybox <no-dsa> (Minor issue) https://bugs.busybox.net/show_bug.cgi?id=15871 Fixed by: https://git.busybox.net/busybox/commit/editors/awk.c?id=0256e00a9d077588bd3a39f5a1ef7e2eaa2911e4 (1_37_0) Regression: https://bugs.busybox.net/show_bug.cgi?id=15871#c6 Fixed by: https://git.busybox.net/busybox/commit/editors/awk.c?id=38335df9e9f45378c3407defd38b5b610578bdda (1_37_0)",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.37.0-1."
-  },
-  "CVE-2023-42366": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2023-42366",
-    "debian_tracker": "busybox source (unstable) 1:1.37.0-8 1059053 Notes [trixie] - busybox <postponed> (Minor issue, revisit when fixed upstream) [bookworm] - busybox <postponed> (Minor issue, revisit when fixed upstream) [bullseye] - busybox <postponed> (Minor issue) [buster] - busybox <postponed> (Minor issue) https://bugs.busybox.net/show_bug.cgi?id=15874",
-    "disabled_config": [],
-    "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.37.0-8."
-  },
-  "CVE-2025-45512": {
-    "category": "Open risk",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2025-45512",
-    "debian_tracker": "u-boot source (unstable) (unfixed) unimportant Notes https://github.com/AzhariRamadhan/CVE-2025-45512 Disputable security impact and not considered a security issue by upstream; relies on system level access to bootloader for exploitation.",
-    "disabled_config": [],
-    "reason": "Advisory specifically names U-Boot 1.1.3, but describes a general lack of firmware signature verification. Whether the shipped boot path enforces signatures was not established for this finding. Needs review."
-  },
-  "CVE-2026-29007": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-29007",
-    "debian_tracker": "u-boot source (unstable) (unfixed) 1142070 Notes [trixie] - u-boot <no-dsa> (Minor issue) https://y637f9qq2x.com/posts/u-boot-tcp-nfs-vulns/ https://lists.denx.de/pipermail/u-boot/2026-May/617853.html",
-    "disabled_config": [
-      "CONFIG_PROT_TCP"
-    ],
-    "reason": "U-Boot TCP support is disabled and net/tcp.c is not compiled in either bootloader."
-  },
-  "CVE-2026-29008": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-29008",
-    "debian_tracker": "u-boot source (unstable) (unfixed) 1142070 Notes [trixie] - u-boot <no-dsa> (Minor issue) https://y637f9qq2x.com/posts/u-boot-tcp-nfs-vulns/ https://lists.denx.de/pipermail/u-boot/2026-May/617853.html",
-    "disabled_config": [
-      "CONFIG_PROT_TCP"
-    ],
-    "reason": "U-Boot TCP support is disabled and net/tcp.c is not compiled in either bootloader."
-  },
-  "CVE-2026-29009": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-29009",
-    "debian_tracker": "u-boot source (unstable) (unfixed) 1142070 Notes [trixie] - u-boot <no-dsa> (Minor issue) https://y637f9qq2x.com/posts/u-boot-tcp-nfs-vulns/ https://lists.denx.de/pipermail/u-boot/2026-May/617853.html",
-    "disabled_config": [
-      "CONFIG_CMD_NFS"
-    ],
-    "reason": "NFS is disabled; net/nfs-common.c is not compiled in either bootloader. The advisory explicitly requires CONFIG_CMD_NFS."
-  },
-  "CVE-2026-3184": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-3184",
-    "debian_tracker": "util-linux source experimental 2.42~rc1-1 util-linux source (unstable) 2.42-1 1129313 Notes [trixie] - util-linux <no-dsa> (Minor issue) [bookworm] - util-linux <ignored> (login not build from src:util-linux; only taken over in 2.40.2-3) [bullseye] - util-linux <ignored> (login not build from src:util-linux; only taken over in 2.40.2-3) https://bugzilla.redhat.com/show_bug.cgi?id=2442570 Fixed by: https://github.com/util-linux/util-linux/commit/8b29aeb081e297e48c4c1ac53d88ae07e1331984 (v2.42-rc1)",
-    "disabled_config": [],
-    "reason": "The image installs only libblkid and libuuid from util-linux 2.42.4, not the affected util-linux login. Debian also records a fix in 2.42-1."
-  },
-  "CVE-2026-38752": {
-    "category": "fixed by backported patch",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-38752",
-    "debian_tracker": "busybox source (unstable) 1:1.38.0-3 1142472 Notes [trixie] - busybox <no-dsa> (Minor issue) https://lists.busybox.net/pipermail/busybox/2026-June/092351.html",
-    "disabled_config": [],
-    "reason": "awk evaluate() now limits recursive function calls. Patch: `contrib/antminer-s9/image/openwrt/patches-busybox/810-CVE-2026-38752.patch` from [Debian busybox 1:1.38.0-3](https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0-3.debian.tar.xz).",
-    "patch": "contrib/antminer-s9/image/openwrt/patches-busybox/810-CVE-2026-38752.patch"
-  },
-  "CVE-2026-38753": {
-    "category": "fixed by backported patch",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-38753",
-    "debian_tracker": "busybox source (unstable) 1:1.38.0-3 1142472 Notes [trixie] - busybox <no-dsa> (Minor issue) https://lists.busybox.net/pipermail/busybox/2026-June/092352.html",
-    "disabled_config": [],
-    "reason": "awk awk_sub() now avoids the use-after-free. Patch: `contrib/antminer-s9/image/openwrt/patches-busybox/811-CVE-2026-38753.patch` from [Debian busybox 1:1.38.0-3](https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0-3.debian.tar.xz).",
-    "patch": "contrib/antminer-s9/image/openwrt/patches-busybox/811-CVE-2026-38753.patch"
-  },
-  "CVE-2026-38754": {
-    "category": "fixed by backported patch",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-38754",
-    "debian_tracker": "busybox source (unstable) 1:1.38.0-3 1142472 Notes [trixie] - busybox <no-dsa> (Minor issue) https://lists.busybox.net/pipermail/busybox/2026-June/092353.html",
-    "disabled_config": [],
-    "reason": "ash ifsbreakup() uses the Debian correction for IFS splitting. Patch: `contrib/antminer-s9/image/openwrt/patches-busybox/812-CVE-2026-38754.patch` from [Debian busybox 1:1.38.0-3](https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0-3.debian.tar.xz).",
-    "patch": "contrib/antminer-s9/image/openwrt/patches-busybox/812-CVE-2026-38754.patch"
-  },
-  "CVE-2026-38755": {
-    "category": "fixed by backported patch",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-38755",
-    "debian_tracker": "busybox source (unstable) 1:1.38.0-3 1142472 Notes [trixie] - busybox <no-dsa> (Minor issue) https://lists.busybox.net/pipermail/busybox/2026-June/092354.html",
-    "disabled_config": [],
-    "reason": "ash evalfun() now limits recursive shell function calls. NVD instead describes a heap overflow in evalcommand(); this build uses the patch Debian assigns to this CVE. Patch: `contrib/antminer-s9/image/openwrt/patches-busybox/813-CVE-2026-38755.patch` from [Debian busybox 1:1.38.0-3](https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0-3.debian.tar.xz).",
-    "patch": "contrib/antminer-s9/image/openwrt/patches-busybox/813-CVE-2026-38755.patch"
-  },
-  "CVE-2026-46728": {
-    "category": "Not applicable",
-    "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-46728",
-    "debian_tracker": "u-boot source bullseye 2021.01+dfsg-5+deb11u3 DLA-4642-1 u-boot source bookworm 2023.01+dfsg-2+deb12u3 DLA-4642-1 u-boot source trixie 2025.01-3+deb13u1 u-boot source (unstable) 2025.01-3.2 1136954 Notes Fixed by: https://github.com/u-boot/u-boot/commit/2092322b31cc8b1f8c9e2e238d1043ae0637b241 (v2026.04-rc4)",
-    "disabled_config": [],
-    "reason": "Advisory affects U-Boot before 2026.04; this release uses 2026.04."
-  }
+ "CVE-2006-1058": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2006-1058",
+  "debian_tracker": "busybox source woody (not affected) busybox source sarge (not affected) busybox source (unstable) 1:1.1.3-1 low 360578",
+  "disabled_config": [],
+  "reason": "The shipped passwd generates a random salt with crypt_make_pw_salt(); default algorithm is salted SHA-256. Debian records the fix in BusyBox 1.1.3."
+ },
+ "CVE-2011-2716": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2011-2716",
+  "debian_tracker": "busybox source (unstable) 1:1.20.0-3 unimportant 635548 Notes the default action script of busybox is not vulnerable to this attack fixed in 1.20 (experimental). default script in udeb may be vulnerable.",
+  "disabled_config": [],
+  "reason": "Advisory affects BusyBox before 1.20.0. The current client passes DHCP values to scripts through environment variables, and netifd uses /lib/netifd/dhcp.script. The separate CONFIG_FEATURE_UDHCPC_SANITIZEOPT option is disabled."
+ },
+ "CVE-2013-0157": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2013-0157",
+  "debian_tracker": "util-linux source (unstable) 2.20.1-5.5 low 697464 Notes [squeeze] - util-linux <no-dsa> (Minor issue) [wheezy] - util-linux <no-dsa> (Minor issue)",
+  "disabled_config": [],
+  "reason": "The image installs only libblkid and libuuid from util-linux 2.42.4, not the affected util-linux mount and umount. Debian also records a fix in 2.20.1-5.5."
+ },
+ "CVE-2013-1813": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2013-1813",
+  "debian_tracker": "busybox source (unstable) 1:1.20.0-8 low 701965 Notes [wheezy] - busybox <no-dsa> (Minor issue) [squeeze] - busybox <no-dsa> (Minor issue)",
+  "disabled_config": [
+   "CONFIG_MDEV"
+  ],
+  "reason": "mdev is disabled and util-linux/mdev.c is not compiled."
+ },
+ "CVE-2015-1817": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2015-1817",
+  "debian_tracker": "musl source (unstable) 1.1.5-2 781497",
+  "disabled_config": [],
+  "reason": "Advisory affects musl only through 1.1.7; this release uses 1.2.6. In src/network/inet_pton.c, IPv4 and IPv6 parsing ends when more than the allowed number of components is supplied, and IPv6 writes use a bounded array."
+ },
+ "CVE-2015-5224": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2015-5224",
+  "debian_tracker": "util-linux source experimental 2.27~rc2-2 util-linux source (unstable) 2.27-1 unimportant Notes chfn/chsh not built in util-linux in Debian (--disable-chfn-chsh) https://github.com/karelzak/util-linux/commit/bde91c85bdc77975155058276f99d2e0f5eab5a9 (v2.27-rc2)",
+  "disabled_config": [],
+  "reason": "The image installs only libblkid and libuuid from util-linux 2.42.4, not the affected util-linux login utilities. Debian also records a fix in 2.27-1."
+ },
+ "CVE-2016-2779": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2016-2779",
+  "debian_tracker": "util-linux source squeeze (not affected) util-linux source wheezy (not affected) util-linux source (unstable) 2.31.1-0.1 815922 Notes [stretch] - util-linux <no-dsa> (Minor issue) [jessie] - util-linux <no-dsa> (Minor issue) [wheezy] - util-linux <not-affected> (runuser[.c] not yet present) [squeeze] - util-linux <not-affected> (runuser[.c] not yet present) Restricting ioctl on the kernel side seems the better approach, patches have been posted to kernel-hardening list https://www.openwall.com/lists/oss-security/2016/02/27/1 https://marc.info/?l=util-linux-ng&m=145694736107128&w=2 2.31 introduces a new --pty option to separate privileged and unprivileged shells (not enabled by default and the cli switch is necessary).",
+  "disabled_config": [],
+  "reason": "The image installs only libblkid and libuuid from util-linux 2.42.4, not the affected util-linux runuser. Debian also records a fix in 2.31.1-0.1."
+ },
+ "CVE-2017-14032": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2017-14032",
+  "debian_tracker": "mbedtls source stretch 2.4.2-1+deb9u1 DSA-3967-1 mbedtls source (unstable) 2.6.0-1 873557 polarssl source wheezy (not affected) polarssl source jessie (not affected) polarssl source (unstable) (unfixed) Notes [jessie] - polarssl <not-affected> (Vulnerable code not present) [wheezy] - polarssl <not-affected> (Vulnerable code not present) Affected versions: all from version 1.3.10 up and including 2.1 and later releases https://tls.mbed.org/tech-updates/security-advisories/mbedtls-security-advisory-2017-02 https://github.com/ARMmbed/mbedtls/commit/31458a18788b0cf0b722acda9bb2f2fe13a3fb32 https://github.com/ARMmbed/mbedtls/commit/d15795acd5074e0b44e71f7ede8bdfe1b48591fc",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in mbed TLS 2.6.0-1. The advisory affects 1.3 before 1.3.21 and 2.x before 2.1.9; this release uses 3.6.8."
+ },
+ "CVE-2017-15873": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2017-15873",
+  "debian_tracker": "busybox source jessie 1:1.22.0-9+deb8u2 DLA-1445-1 busybox source stretch 1:1.22.0-19+deb9u1 DLA-2559-1 busybox source (unstable) 1:1.27.2-2 879732 Notes [wheezy] - busybox <no-dsa> (Minor issue) Fixed by: https://git.busybox.net/busybox/commit/?id=0402cb32df015d9372578e3db27db47b33d5c7b0 https://bugs.busybox.net/show_bug.cgi?id=10431",
+  "disabled_config": [
+   "CONFIG_BUNZIP2",
+   "CONFIG_BZCAT"
+  ],
+  "reason": "bzip2 applets are disabled and archival/libarchive/decompress_bunzip2.c is not compiled. Debian also records a fix in 1.27.2-2."
+ },
+ "CVE-2017-15874": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2017-15874",
+  "debian_tracker": "busybox source wheezy (not affected) busybox source jessie (not affected) busybox source stretch (not affected) busybox source (unstable) 1:1.27.2-2 879732 Notes [stretch] - busybox <not-affected> (Vulnerable code not present) [jessie] - busybox <not-affected> (Vulnerable code not present) [wheezy] - busybox <not-affected> (Vulnerable code not present) https://bugs.busybox.net/show_bug.cgi?id=10436 Introduced in: https://git.busybox.net/busybox/commit/?id=3989e5adf454a3ab98412b249c2c9bd2a3175ae0 Fixed by: https://git.busybox.net/busybox/commit/?id=9ac42c500586fa5f10a1f6d22c3f797df11b1f6b",
+  "disabled_config": [
+   "CONFIG_UNLZMA"
+  ],
+  "reason": "unlzma is disabled and archival/libarchive/decompress_unlzma.c is not compiled. Debian also records a fix in 1.27.2-2."
+ },
+ "CVE-2017-3209": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2017-3209",
+  "debian_tracker": "",
+  "disabled_config": [
+   "CONFIG_FTPD"
+  ],
+  "reason": "Specific to the DBPOWER U818A drone and its anonymous FTP service. The image does not enable the BusyBox FTP server."
+ },
+ "CVE-2018-18439": {
+  "category": "Open risk",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2018-18439",
+  "debian_tracker": "u-boot source (unstable) (unfixed) unimportant Notes https://www.openwall.com/lists/oss-security/2018/11/02/2 No security impact as supported/packaged in Debian",
+  "disabled_config": [],
+  "reason": "Concerns unbounded image loading that can overwrite U-Boot memory. Debian still marks this behavior unfixed. The default SD and NAND boot paths load local files and do not use TFTP, reducing exposure. TFTP remains compiled, and a modified local image is not excluded; needs review."
+ },
+ "CVE-2018-18440": {
+  "category": "Open risk",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2018-18440",
+  "debian_tracker": "u-boot source (unstable) (unfixed) unimportant Notes https://www.openwall.com/lists/oss-security/2018/11/02/2 No security impact as supported/packaged in Debian",
+  "disabled_config": [],
+  "reason": "Concerns unbounded loading of a local filesystem image that can overwrite U-Boot memory. Debian lists this as unfixed. The normal boot reads a FIT image from MMC or NAND. Needs review."
+ },
+ "CVE-2018-3968": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2018-3968",
+  "debian_tracker": "u-boot source (unstable) 2014.07+dfsg1-1 Notes https://talosintelligence.com/vulnerability_reports/TALOS-2018-0633",
+  "disabled_config": [],
+  "reason": "Advisory is limited to U-Boot 2013.07-rc1 through 2014.07-rc2 and specific vendor devices. Debian records a fix in 2014.07+dfsg1-1."
+ },
+ "CVE-2019-11059": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2019-11059",
+  "debian_tracker": "u-boot source (unstable) 2019.01+dfsg-6 928800 Notes [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <ignored> (Minor issue) https://git.denx.de/?p=u-boot.git;a=commit;h=febbc583319b567fe3d83e521cc2ace9be8d1501",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2019.01+dfsg-6. Advisory ends with 2019.04."
+ },
+ "CVE-2019-13103": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2019-13103",
+  "debian_tracker": "u-boot source (unstable) 2020.01+dfsg-1 low Notes [buster] - u-boot <ignored> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <no-dsa> (Minor issue) https://lists.denx.de/pipermail/u-boot/2019-July/375512.html https://gitlab.denx.de/u-boot/u-boot/commit/232e2f4fd9a24bf08215ddc8c53ccadffc841fb5",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2020.01+dfsg-1. The current disk/part_dos.c limits extended partition traversal to MAX_EXT_PARTS (256)."
+ },
+ "CVE-2019-13104": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2019-13104",
+  "debian_tracker": "u-boot source (unstable) 2020.01+dfsg-1 low Notes [buster] - u-boot <ignored> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <no-dsa> (Minor issue) https://lists.denx.de/pipermail/u-boot/2019-July/375514.html https://gitlab.denx.de/u-boot/u-boot/commit/878269dbe74229005dd7f27aca66c554e31dad8e",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2020.01+dfsg-1. Advisory ends with 2019.07-rc4."
+ },
+ "CVE-2019-13105": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2019-13105",
+  "debian_tracker": "u-boot source (unstable) 2020.01+dfsg-1 low Notes [buster] - u-boot <ignored> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <no-dsa> (Minor issue) https://lists.denx.de/pipermail/u-boot/2019-July/375513.html https://gitlab.denx.de/u-boot/u-boot/commit/6e5a79de658cb1c8012c86e0837379aa6eabd024",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2020.01+dfsg-1. Advisory ends with 2019.07-rc4."
+ },
+ "CVE-2019-13106": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2019-13106",
+  "debian_tracker": "u-boot source (unstable) 2020.01+dfsg-1 low Notes [buster] - u-boot <ignored> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <no-dsa> (Minor issue) https://lists.denx.de/pipermail/u-boot/2019-July/375516.html https://gitlab.denx.de/u-boot/u-boot/commit/e205896c5383c938274262524adceb2775fb03ba",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2020.01+dfsg-1. Advisory ends with 2019.07-rc4."
+ },
+ "CVE-2020-10648": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2020-10648",
+  "debian_tracker": "u-boot source (unstable) 2020.04+dfsg-1 Notes [buster] - u-boot <ignored> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) [jessie] - u-boot <ignored> (Minor issue) https://www.openwall.com/lists/oss-security/2020/03/18/5 https://labs.f-secure.com/advisories/das-u-boot-verified-boot-bypass/ https://lists.denx.de/pipermail/u-boot/2020-March/403409.html",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2020.04+dfsg-1. Advisory covers versions through 2020.01."
+ },
+ "CVE-2021-27097": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-27097",
+  "debian_tracker": "u-boot source experimental 2021.04~rc3+dfsg-1 u-boot source bullseye 2021.01+dfsg-5+deb11u2 DLA-4320-1 u-boot source (unstable) 2021.07+dfsg-2 983270 Notes [buster] - u-boot <no-dsa> (Minor issue) [stretch] - u-boot <postponed> (Minor issue; can be fixed in next DLA) https://github.com/u-boot/u-boot/commit/8a7d4cf9820ea16fabd25a6379351b4dc291204b https://github.com/u-boot/u-boot/commit/6f3c2d8aa5e6cbd80b5e869bbbddecb66c329d01 https://github.com/u-boot/u-boot/commit/c5819701a3de61e2ba2ef7ad0b616565b32305e5 https://github.com/u-boot/u-boot/commit/124c255731c76a2b09587378b2bcce561bcd3f2d https://github.com/u-boot/u-boot/commit/b6f4c757959f8850e1299a77c8e5713da78e8ec0 (full changeset incl. CVE-2021-27138)",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2021.07+dfsg-2. Advisory affects versions before 2021.04-rc2."
+ },
+ "CVE-2021-27138": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-27138",
+  "debian_tracker": "u-boot source experimental 2021.04~rc3+dfsg-1 u-boot source bullseye 2021.01+dfsg-5+deb11u2 DLA-4320-1 u-boot source (unstable) 2021.07+dfsg-2 983269 Notes [buster] - u-boot <no-dsa> (Minor issue) [stretch] - u-boot <postponed> (Minor issue; can be fixed in next DLA) https://github.com/u-boot/u-boot/commit/79af75f7776fc20b0d7eb6afe1e27c00fdb4b9b4 https://github.com/u-boot/u-boot/commit/3f04db891a353f4b127ed57279279f851c6b4917 https://github.com/u-boot/u-boot/commit/b6f4c757959f8850e1299a77c8e5713da78e8ec0 (full changeset incl. CVE-2021-27097)",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2021.07+dfsg-2. Advisory affects versions before 2021.04-rc2."
+ },
+ "CVE-2021-42373": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-42373",
+  "debian_tracker": "busybox source (unstable) 1:1.35.0-1 unimportant 999567 Notes https://jfrog.com/blog/unboxing-busybox-14-new-vulnerabilities-uncovered-by-claroty-and-jfrog/ Crash in CLI tool, no security impact",
+  "disabled_config": [
+   "CONFIG_MAN"
+  ],
+  "reason": "The affected man applet is disabled and not compiled."
+ },
+ "CVE-2021-42375": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-42375",
+  "debian_tracker": "busybox source (unstable) 1:1.35.0-1 unimportant 999567 Notes https://jfrog.com/blog/unboxing-busybox-14-new-vulnerabilities-uncovered-by-claroty-and-jfrog/ Crash in CLI tool, no security impact",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.35.0-1. The CNA record limits affected versions to before 1.34.0."
+ },
+ "CVE-2021-42377": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-42377",
+  "debian_tracker": "busybox source (unstable) 1:1.35.0-1 unimportant 999567 Notes https://jfrog.com/blog/unboxing-busybox-14-new-vulnerabilities-uncovered-by-claroty-and-jfrog/ CONFIG_HUSH is not set to build hush",
+  "disabled_config": [
+   "CONFIG_HUSH"
+  ],
+  "reason": "hush is disabled and not compiled; the shell is ash."
+ },
+ "CVE-2021-42383": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2021-42383",
+  "debian_tracker": "busybox source (unstable) 1:1.35.0-1 999567 Notes [bullseye] - busybox <postponed> (Minor issue, requires passing arbitrary awk program, no identified patch) [buster] - busybox <postponed> (Minor issue, requires passing arbitrary awk program, no identified patch) [stretch] - busybox <postponed> (Minor issue, requires passing arbitrary awk program, no identified patch) https://jfrog.com/blog/unboxing-busybox-14-new-vulnerabilities-uncovered-by-claroty-and-jfrog/",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.35.0-1. The CNA record limits affected versions to before 1.34.0."
+ },
+ "CVE-2022-1304": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-1304",
+  "debian_tracker": "e2fsprogs source bullseye 1.46.2-2+deb11u1 DLA-3910-1 e2fsprogs source (unstable) 1.46.6~rc1-1 1010263 Notes [buster] - e2fsprogs <no-dsa> (Minor issue) [stretch] - e2fsprogs <no-dsa> (Minor issue) https://bugzilla.redhat.com/show_bug.cgi?id=2069726 https://bugzilla.redhat.com/show_bug.cgi?id=2068113 https://lore.kernel.org/linux-ext4/20220421173148.20193-1-lczerner@redhat.com/T/#u Fixed by: https://git.kernel.org/pub/scm/fs/ext2/e2fsprogs.git/commit/?h=maint&id=ab51d587bb9b229b1fade1afd02e1574c1ba5c76",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in e2fsprogs 1.46.6~rc1-1. The advisory names e2fsprogs 1.46.5; this release uses 1.47.4."
+ },
+ "CVE-2022-30065": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-30065",
+  "debian_tracker": "busybox source (unstable) 1:1.36.1-1 unimportant Notes https://bugs.busybox.net/show_bug.cgi?id=14781 https://git.busybox.net/busybox/commit/?id=e63d7cdfdac78c6fd27e9e63150335767592b85e (1_36_0) Crash in CLI tool, no security impact",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.36.1-1. Debian identifies the upstream fix as applying from 1.36.0."
+ },
+ "CVE-2022-30552": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-30552",
+  "debian_tracker": "u-boot source experimental 2022.07~rc4+dfsg-1 u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 1014470 Notes [buster] - u-boot <no-dsa> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) https://research.nccgroup.com/2022/06/03/technical-advisory-multiple-vulnerabilities-in-u-boot-cve-2022-30790-cve-2022-30552/ Fixed by: https://source.denx.de/u-boot/u-boot/-/commit/b85d130ea0cac152c21ec38ac9417b31d41b5552 (v2022.07-rc4)",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2022.07+dfsg-1. Advisory names 2022.01."
+ },
+ "CVE-2022-30767": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-30767",
+  "debian_tracker": "u-boot source experimental 2022.07~rc4+dfsg-1 u-boot source stretch (not affected) u-boot source buster (not affected) u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 1014471 Notes [buster] - u-boot <not-affected> (Incorrect fix for CVE-2019-14196 not applied) [stretch] - u-boot <not-affected> (Incorrect fix for CVE-2019-14196 not applied) Introduced by: https://github.com/u-boot/u-boot/commit/5d14ee4e53a81055d34ba280cb8fd90330f22a96 (v2019.10-rc4) https://lists.denx.de/pipermail/u-boot/2022-May/483952.html https://securitylab.github.com/research/uboot-rce-nfs-vulnerability/ Issue exists because of an incorrect fix for CVE-2019-14196. Fixed by: https://source.denx.de/u-boot/u-boot/-/commit/bdbf7a05e26f3c5fd437c99e2755ffde186ddc80 (v202",
+  "disabled_config": [
+   "CONFIG_CMD_NFS"
+  ],
+  "reason": "NFS is disabled; net/nfs.c is not compiled in either the SD or NAND bootloader."
+ },
+ "CVE-2022-30790": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-30790",
+  "debian_tracker": "u-boot source experimental 2022.07~rc4+dfsg-1 u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 1014470 Notes [buster] - u-boot <no-dsa> (Minor issue) [stretch] - u-boot <no-dsa> (Minor issue) https://research.nccgroup.com/2022/06/03/technical-advisory-multiple-vulnerabilities-in-u-boot-cve-2022-30790-cve-2022-30552/ Fixed by: https://source.denx.de/u-boot/u-boot/-/commit/b85d130ea0cac152c21ec38ac9417b31d41b5552 (v2022.07-rc4)",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in U-Boot 2022.07+dfsg-1. Advisory names 2022.01."
+ },
+ "CVE-2022-33103": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-33103",
+  "debian_tracker": "u-boot source buster (not affected) u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 1014528 Notes [buster] - u-boot <not-affected> (SquashFS support added in 2020.10) https://lore.kernel.org/all/CALO=DHFB+yBoXxVr5KcsK0iFdg+e7ywko4-e+72kjbcS8JBfPw@mail.gmail.com/ https://lore.kernel.org/all/20220609140206.297405-1-miquel.raynal@bootlin.com/ Fixed by: https://source.denx.de/u-boot/u-boot/-/commit/2ac0baab4aff1a0b45067d0b62f00c15f4e86856 (v2022.07-rc5)",
+  "disabled_config": [
+   "CONFIG_FS_SQUASHFS"
+  ],
+  "reason": "SquashFS is disabled and fs/squashfs is not compiled in either bootloader."
+ },
+ "CVE-2022-33967": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-33967",
+  "debian_tracker": "u-boot source buster (not affected) u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 Notes [buster] - u-boot <not-affected> (SquashFS support added in 2020.10) https://lists.denx.de/pipermail/u-boot/2022-June/487467.html https://source.denx.de/u-boot/u-boot/-/commit/7f7fb9937c6cb49dd35153bd6708872b390b0a44 (v2022.07-rc6)",
+  "disabled_config": [
+   "CONFIG_FS_SQUASHFS"
+  ],
+  "reason": "SquashFS is disabled and fs/squashfs is not compiled in either bootloader."
+ },
+ "CVE-2022-34835": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2022-34835",
+  "debian_tracker": "u-boot source bullseye 2021.01+dfsg-5+deb11u1 DLA-4150-1 u-boot source (unstable) 2022.07+dfsg-1 1014529 Notes [buster] - u-boot <no-dsa> (Minor issue) https://lists.denx.de/pipermail/u-boot/2022-June/486113.html https://source.denx.de/u-boot/u-boot/-/commit/8f8c04bf1ebbd2f72f1643e7ad9617dafa6e5409 (v2022.07-rc6)",
+  "disabled_config": [
+   "CONFIG_CMD_I2C"
+  ],
+  "reason": "The i2c command is disabled and cmd/i2c.c is not compiled in either bootloader."
+ },
+ "CVE-2023-39810": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2023-39810",
+  "debian_tracker": "busybox source (unstable) 1:1.37.0-7 1055307 Notes [trixie] - busybox <no-dsa> (Minor issue) [bookworm] - busybox <no-dsa> (Minor issue) [bullseye] - busybox <postponed> (Minor issue) [buster] - busybox <postponed> (Minor issue) https://www.pentagrid.ch/en/blog/busybox-cpio-directory-traversal-vulnerability/ https://bugs.busybox.net/show_bug.cgi?id=16033 Fixed by: https://git.busybox.net/busybox/commit/?id=9a8796436b9b0641e13480811902ea2ac57881d3",
+  "disabled_config": [
+   "CONFIG_CPIO"
+  ],
+  "reason": "The affected cpio applet is disabled and not compiled."
+ },
+ "CVE-2023-42363": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2023-42363",
+  "debian_tracker": "busybox source bookworm 1:1.35.0-4+deb12u1 busybox source (unstable) 1:1.37.0-1 1059050 Notes [bullseye] - busybox <ignored> (Minor issue) [buster] - busybox <ignored> (Minor issue) https://bugs.busybox.net/show_bug.cgi?id=15865 The above ticket contains a poc, poc triggers on bookworm but not on bullseye. The poc starts triggering with https://git.busybox.net/busybox/commit/?id=a885ce1af05c4eaa5ebcf883cb3da3433ca1c48b (1_34_0) https://git.busybox.net/busybox/commit/?id=fb08d43d44d1fea1f741fafb9aa7e1958a5f69aa (1_37_0)",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.37.0-1. Current xasprintf() uses vasprintf() and aborts if formatting fails."
+ },
+ "CVE-2023-42364": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2023-42364",
+  "debian_tracker": "busybox source bullseye 1:1.30.1-6+deb11u1 DLA-4019-1 busybox source bookworm 1:1.35.0-4+deb12u1 busybox source (unstable) 1:1.37.0-1 1059051 Notes [buster] - busybox <no-dsa> (Minor issue) https://bugs.busybox.net/show_bug.cgi?id=15868 Fixed by: https://git.busybox.net/busybox/commit/editors/awk.c?id=0256e00a9d077588bd3a39f5a1ef7e2eaa2911e4 (1_37_0) Regression: https://bugs.busybox.net/show_bug.cgi?id=15871#c6 Fixed by: https://git.busybox.net/busybox/commit/editors/awk.c?id=38335df9e9f45378c3407defd38b5b610578bdda (1_37_0)",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.37.0-1."
+ },
+ "CVE-2023-42365": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2023-42365",
+  "debian_tracker": "busybox source bullseye 1:1.30.1-6+deb11u1 DLA-4019-1 busybox source bookworm 1:1.35.0-4+deb12u1 busybox source (unstable) 1:1.37.0-1 1059052 Notes [buster] - busybox <no-dsa> (Minor issue) https://bugs.busybox.net/show_bug.cgi?id=15871 Fixed by: https://git.busybox.net/busybox/commit/editors/awk.c?id=0256e00a9d077588bd3a39f5a1ef7e2eaa2911e4 (1_37_0) Regression: https://bugs.busybox.net/show_bug.cgi?id=15871#c6 Fixed by: https://git.busybox.net/busybox/commit/editors/awk.c?id=38335df9e9f45378c3407defd38b5b610578bdda (1_37_0)",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.37.0-1."
+ },
+ "CVE-2023-42366": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2023-42366",
+  "debian_tracker": "busybox source (unstable) 1:1.37.0-8 1059053 Notes [trixie] - busybox <postponed> (Minor issue, revisit when fixed upstream) [bookworm] - busybox <postponed> (Minor issue, revisit when fixed upstream) [bullseye] - busybox <postponed> (Minor issue) [buster] - busybox <postponed> (Minor issue) https://bugs.busybox.net/show_bug.cgi?id=15874",
+  "disabled_config": [],
+  "reason": "Fixed before the shipped version. Debian records a fix in BusyBox 1.37.0-8."
+ },
+ "CVE-2025-45512": {
+  "category": "Open risk",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2025-45512",
+  "debian_tracker": "u-boot source (unstable) (unfixed) unimportant Notes https://github.com/AzhariRamadhan/CVE-2025-45512 Disputable security impact and not considered a security issue by upstream; relies on system level access to bootloader for exploitation.",
+  "disabled_config": [],
+  "reason": "Advisory specifically names U-Boot 1.1.3, but describes a general lack of firmware signature verification. Whether the shipped boot path enforces signatures was not established for this finding. Needs review."
+ },
+ "CVE-2026-29007": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-29007",
+  "debian_tracker": "u-boot source (unstable) (unfixed) 1142070 Notes [trixie] - u-boot <no-dsa> (Minor issue) https://y637f9qq2x.com/posts/u-boot-tcp-nfs-vulns/ https://lists.denx.de/pipermail/u-boot/2026-May/617853.html",
+  "disabled_config": [
+   "CONFIG_PROT_TCP"
+  ],
+  "reason": "U-Boot TCP support is disabled and net/tcp.c is not compiled in either bootloader."
+ },
+ "CVE-2026-29008": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-29008",
+  "debian_tracker": "u-boot source (unstable) (unfixed) 1142070 Notes [trixie] - u-boot <no-dsa> (Minor issue) https://y637f9qq2x.com/posts/u-boot-tcp-nfs-vulns/ https://lists.denx.de/pipermail/u-boot/2026-May/617853.html",
+  "disabled_config": [
+   "CONFIG_PROT_TCP"
+  ],
+  "reason": "U-Boot TCP support is disabled and net/tcp.c is not compiled in either bootloader."
+ },
+ "CVE-2026-29009": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-29009",
+  "debian_tracker": "u-boot source (unstable) (unfixed) 1142070 Notes [trixie] - u-boot <no-dsa> (Minor issue) https://y637f9qq2x.com/posts/u-boot-tcp-nfs-vulns/ https://lists.denx.de/pipermail/u-boot/2026-May/617853.html",
+  "disabled_config": [
+   "CONFIG_CMD_NFS"
+  ],
+  "reason": "NFS is disabled; net/nfs-common.c is not compiled in either bootloader. The advisory explicitly requires CONFIG_CMD_NFS."
+ },
+ "CVE-2026-3184": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-3184",
+  "debian_tracker": "util-linux source experimental 2.42~rc1-1 util-linux source (unstable) 2.42-1 1129313 Notes [trixie] - util-linux <no-dsa> (Minor issue) [bookworm] - util-linux <ignored> (login not build from src:util-linux; only taken over in 2.40.2-3) [bullseye] - util-linux <ignored> (login not build from src:util-linux; only taken over in 2.40.2-3) https://bugzilla.redhat.com/show_bug.cgi?id=2442570 Fixed by: https://github.com/util-linux/util-linux/commit/8b29aeb081e297e48c4c1ac53d88ae07e1331984 (v2.42-rc1)",
+  "disabled_config": [],
+  "reason": "The image installs only libblkid and libuuid from util-linux 2.42.4, not the affected util-linux login. Debian also records a fix in 2.42-1."
+ },
+ "CVE-2026-38752": {
+  "category": "fixed by backported patch",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-38752",
+  "debian_tracker": "busybox source (unstable) 1:1.38.0-3 1142472 Notes [trixie] - busybox <no-dsa> (Minor issue) https://lists.busybox.net/pipermail/busybox/2026-June/092351.html",
+  "disabled_config": [],
+  "reason": "awk evaluate() now limits recursive function calls. Patch: `contrib/antminer-s9/image/openwrt/patches-busybox/810-CVE-2026-38752.patch` from [Debian busybox 1:1.38.0-3](https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0-3.debian.tar.xz).",
+  "patch": "contrib/antminer-s9/image/openwrt/patches-busybox/810-CVE-2026-38752.patch"
+ },
+ "CVE-2026-38753": {
+  "category": "fixed by backported patch",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-38753",
+  "debian_tracker": "busybox source (unstable) 1:1.38.0-3 1142472 Notes [trixie] - busybox <no-dsa> (Minor issue) https://lists.busybox.net/pipermail/busybox/2026-June/092352.html",
+  "disabled_config": [],
+  "reason": "awk awk_sub() now avoids the use-after-free. Patch: `contrib/antminer-s9/image/openwrt/patches-busybox/811-CVE-2026-38753.patch` from [Debian busybox 1:1.38.0-3](https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0-3.debian.tar.xz).",
+  "patch": "contrib/antminer-s9/image/openwrt/patches-busybox/811-CVE-2026-38753.patch"
+ },
+ "CVE-2026-38754": {
+  "category": "fixed by backported patch",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-38754",
+  "debian_tracker": "busybox source (unstable) 1:1.38.0-3 1142472 Notes [trixie] - busybox <no-dsa> (Minor issue) https://lists.busybox.net/pipermail/busybox/2026-June/092353.html",
+  "disabled_config": [],
+  "reason": "ash ifsbreakup() uses the Debian correction for IFS splitting. Patch: `contrib/antminer-s9/image/openwrt/patches-busybox/812-CVE-2026-38754.patch` from [Debian busybox 1:1.38.0-3](https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0-3.debian.tar.xz).",
+  "patch": "contrib/antminer-s9/image/openwrt/patches-busybox/812-CVE-2026-38754.patch"
+ },
+ "CVE-2026-38755": {
+  "category": "fixed by backported patch",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-38755",
+  "debian_tracker": "busybox source (unstable) 1:1.38.0-3 1142472 Notes [trixie] - busybox <no-dsa> (Minor issue) https://lists.busybox.net/pipermail/busybox/2026-June/092354.html",
+  "disabled_config": [],
+  "reason": "ash evalfun() now limits recursive shell function calls. NVD instead describes a heap overflow in evalcommand(); this build uses the patch Debian assigns to this CVE. Patch: `contrib/antminer-s9/image/openwrt/patches-busybox/813-CVE-2026-38755.patch` from [Debian busybox 1:1.38.0-3](https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.38.0-3.debian.tar.xz).",
+  "patch": "contrib/antminer-s9/image/openwrt/patches-busybox/813-CVE-2026-38755.patch"
+ },
+ "CVE-2026-46728": {
+  "category": "Not applicable",
+  "debian_source": "https://security-tracker.debian.org/tracker/CVE-2026-46728",
+  "debian_tracker": "u-boot source bullseye 2021.01+dfsg-5+deb11u3 DLA-4642-1 u-boot source bookworm 2023.01+dfsg-2+deb12u3 DLA-4642-1 u-boot source trixie 2025.01-3+deb13u1 u-boot source (unstable) 2025.01-3.2 1136954 Notes Fixed by: https://github.com/u-boot/u-boot/commit/2092322b31cc8b1f8c9e2e238d1043ae0637b241 (v2026.04-rc4)",
+  "disabled_config": [],
+  "reason": "Advisory affects U-Boot before 2026.04; this release uses 2026.04."
+ }
 }
